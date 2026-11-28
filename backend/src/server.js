@@ -545,37 +545,94 @@ async function listen(
   // Bind to a dual-stack address when possible so that `localhost` (which
   // resolves to ::1 on many systems) reaches the API instead of failing with
   // "could not be reached" because the server only listened on IPv4.
+  //
+  // IMPORTANT: in some container runtimes (e.g. Render) the kernel has
+  // net.ipv6.bindv6only=1, so binding to '::' (even with ipv6Only:false) ends
+  // up accepting IPv6 traffic only. The platform's health checks reach the
+  // container over IPv4 (127.0.0.1 / container IP), which then get
+  // "connection refused" and the backend is reported unhealthy. We therefore
+  // verify that an IPv4 client can actually connect to a '::' listener; if it
+  // cannot, we fall back to an explicit '0.0.0.0' (IPv4) bind. This keeps the
+  // IPv6 localhost convenience where the OS supports dual-stack while never
+  // breaking IPv4-only environments.
   const requestedHost = String(host || '').trim();
-  const candidateHosts = [];
+  const net = require('node:net');
+
+  const bind = (bindHost) =>
+    new Promise((resolve, reject) => {
+      const s = app.listen(
+        {
+          port,
+          host: bindHost,
+          backlog: 2048,
+          ipv6Only: false,
+        },
+        () => resolve(s)
+      );
+      s.once('error', reject);
+    });
+
+  const ipv4Reachable = (p) =>
+    new Promise((resolve) => {
+      const socket = net.createConnection({ host: '127.0.0.1', port: p });
+      const timer = setTimeout(() => {
+        socket.destroy();
+        resolve(false);
+      }, 1000);
+      socket.on('connect', () => {
+        clearTimeout(timer);
+        socket.end();
+        resolve(true);
+      });
+      socket.on('error', () => {
+        clearTimeout(timer);
+        resolve(false);
+      });
+    });
+
+  // Build the ordered list of candidate bind hosts.
+  const candidates = [];
+  const addCandidate = (h) => {
+    if (h && !candidates.includes(h)) candidates.push(h);
+  };
   if (!requestedHost || requestedHost === '0.0.0.0') {
-    candidateHosts.push('::');
+    // Prefer dual-stack '::' first (covers IPv6 localhost + IPv4 when the OS
+    // supports it), but always keep an explicit IPv4 bind as a fallback.
+    addCandidate('::');
+    addCandidate('0.0.0.0');
   } else {
-    candidateHosts.push(requestedHost);
-  }
-  if (requestedHost !== '0.0.0.0') {
-    candidateHosts.push('0.0.0.0');
+    addCandidate(requestedHost);
+    addCandidate('0.0.0.0');
   }
 
   let lastError = null;
-  for (const candidateHost of candidateHosts) {
+  for (const candidateHost of candidates) {
+    let server = null;
     try {
-      const server = await new Promise((resolve, reject) => {
-        const s = app.listen(
-          {
-            port,
-            host: candidateHost,
-            backlog: 2048,
-            ipv6Only: false,
-          },
-          () => resolve(s)
-        );
-        s.once('error', reject);
-      });
-      return server;
+      server = await bind(candidateHost);
     } catch (err) {
       lastError = err;
+      continue;
     }
+
+    // If we bound to '::', confirm an IPv4 client can actually reach it.
+    // When the OS is IPv6-only (bindv6only=1) this fails and we fall through
+    // to the explicit '0.0.0.0' bind instead of returning an IPv6-only socket.
+    if (candidateHost === '::') {
+      const ok = await ipv4Reachable(port);
+      if (!ok) {
+        try {
+          if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+          await new Promise((resolve) => server.close(resolve));
+        } catch (_) {}
+        lastError = new Error('IPv4 clients cannot reach the :: listener (bindv6only?)');
+        continue;
+      }
+    }
+
+    return server;
   }
+
   throw lastError || new Error('Failed to bind HTTP server');
 }
 
