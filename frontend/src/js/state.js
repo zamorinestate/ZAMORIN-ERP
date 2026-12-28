@@ -24,6 +24,8 @@ export const state = {
   originalRole: null,
   activeWorkspace: null,
   supervisedEmployeeId: null,
+  currentCafeId: null,
+  selectedCafeId: null,
   isTrainingMode: false,
   route: "dashboard",
   attendance: {

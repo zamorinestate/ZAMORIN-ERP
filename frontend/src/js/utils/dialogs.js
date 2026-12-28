@@ -10,7 +10,7 @@ export function askText({ title = "Enter a value", label = "", value = "", type 
     const finish = (v) => { if (!done) { done = true; resolve(v); } };
     openModal({
       title: esc(title), saveLabel: okLabel, maxWidth: "420px",
-      body: `<label class="p3-f" for="dlg-in"><span>${esc(label)}</span><input id="dlg-in" class="input" type="${type}" value="${esc(value)}" placeholder="${esc(placeholder)}"${min != null ? ` min="${min}"` : ""}${step ? ` step="${step}"` : ""}></label><div id="dlg-err" role="alert" style="color:var(--err);font-size:12px;min-height:16px"></div>`,
+      body: `<label class="p3-f" for="dlg-in"><span>${esc(label)}</span><input id="dlg-in" class="z-input" type="${type}" value="${esc(value)}" placeholder="${esc(placeholder)}"${min != null ? ` min="${min}"` : ""}${step ? ` step="${step}"` : ""}></label><div id="dlg-err" role="alert" style="color:var(--err);font-size:12px;min-height:16px"></div>`,
       onSave: () => {
         const v = document.querySelector("#dlg-in")?.value.trim() ?? "";
         const err = (required && !v) ? "This field is required." : (validate ? validate(v) : "");

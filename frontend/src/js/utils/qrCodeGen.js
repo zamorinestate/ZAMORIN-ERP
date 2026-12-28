@@ -549,7 +549,7 @@ export function openQrViewerModal({ cafeName = 'Zamorin Café', cafeId = '', qrU
   const svg = generateQrSvg(qrUrl, { size: 240 });
   modalMount.innerHTML = `
     <div class="modal-backdrop" style="position:fixed;inset:0;background:rgba(12,11,10,0.85);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);">
-      <div class="modal-card card" style="width:480px;max-width:96vw;background:var(--surface-raised, #242220);border:1px solid var(--bronze-500, #b17d38);box-shadow:var(--shadow-2xl);border-radius:12px;padding:26px;color:var(--ink, #ede8e1);text-align:center;">
+      <div class="modal-card z-card" style="width:480px;max-width:96vw;background:var(--surface-raised, #242220);border:1px solid var(--bronze-500, #b17d38);box-shadow:var(--shadow-2xl);border-radius:12px;padding:26px;color:var(--ink, #ede8e1);text-align:center;">
         
         <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;border-bottom:1px solid var(--line, #33302c);padding-bottom:12px;">
           <div style="text-align:left;">
@@ -561,7 +561,7 @@ export function openQrViewerModal({ cafeName = 'Zamorin Café', cafeId = '', qrU
               ID: ${cleanCafeId} · Version: v${qrVersion}
             </div>
           </div>
-          <button class="btn btn-xs btn-ghost" id="zamorin-qr-modal-close-x" type="button" style="font-size:16px;line-height:1;cursor:pointer;">✕</button>
+          <button class="z-btn z-btn-xs z-btn-ghost" id="zamorin-qr-modal-close-x" type="button" style="font-size:16px;line-height:1;cursor:pointer;">✕</button>
         </div>
 
         <!-- Rendered QR Box -->
@@ -576,21 +576,21 @@ export function openQrViewerModal({ cafeName = 'Zamorin Café', cafeId = '', qrU
 
         <!-- Action Controls -->
         <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:8px;margin-bottom:14px;">
-          <button class="btn btn-sm btn-secondary" id="zamorin-qr-btn-fs" type="button" style="display:flex;align-items:center;justify-content:center;gap:6px;">
+          <button class="z-btn z-btn-sm z-btn-secondary" id="zamorin-qr-btn-fs" type="button" style="display:flex;align-items:center;justify-content:center;gap:6px;">
             <span>⛶</span> Full Screen
           </button>
-          <button class="btn btn-sm btn-secondary" id="zamorin-qr-btn-dl" type="button" style="display:flex;align-items:center;justify-content:center;gap:6px;">
+          <button class="z-btn z-btn-sm z-btn-secondary" id="zamorin-qr-btn-dl" type="button" style="display:flex;align-items:center;justify-content:center;gap:6px;">
             <span>⬇</span> SVG
           </button>
-          <button class="btn btn-sm btn-secondary" id="zamorin-qr-btn-dl-png" type="button" style="display:flex;align-items:center;justify-content:center;gap:6px;">
+          <button class="z-btn z-btn-sm z-btn-secondary" id="zamorin-qr-btn-dl-png" type="button" style="display:flex;align-items:center;justify-content:center;gap:6px;">
             <span>🖼️</span> PNG
           </button>
-          <button class="btn btn-sm btn-secondary" id="zamorin-qr-btn-print" type="button" style="display:flex;align-items:center;justify-content:center;gap:6px;">
+          <button class="z-btn z-btn-sm z-btn-secondary" id="zamorin-qr-btn-print" type="button" style="display:flex;align-items:center;justify-content:center;gap:6px;">
             <span>🖨</span> Print Pack
           </button>
         </div>
 
-        <button class="btn btn-sm btn-ghost" id="zamorin-qr-modal-close-btn" type="button" style="width:100%;">Close</button>
+        <button class="z-btn z-btn-sm z-btn-ghost" id="zamorin-qr-modal-close-btn" type="button" style="width:100%;">Close</button>
       </div>
     </div>
   `;

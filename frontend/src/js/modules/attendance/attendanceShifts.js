@@ -12,7 +12,7 @@ import { ROLES } from "../../navigation.js";
 import { navigate } from "../../router.js";
 import { openAttendanceEvidenceViewer } from "./attendanceEvidenceViewer.js";
 import { generateQrSvg } from "../../utils/qrCodeGen.js";
-import { renderAttendanceQrScannerPage, wireAttendanceQrScannerPage, cleanupAttendanceQrScannerPage } from "../../pages/attendanceQrScannerPage.js";
+import { renderAttendanceQrScannerPage, wireAttendanceQrScannerPage, cleanupAttendanceQrScannerPage } from "../../pages/people/attendanceQrScannerPage.js";
 
 let activeSubTab = "overview"; // 'overview' | 'live' | 'roster' | 'calendar360' | 'exceptions' | 'policies' | 'closure' | 'analytics'
 let liveFilterStatus = "ALL"; // 'ALL' | 'NEEDS_ATTENTION' | 'PRESENT' | 'LATE' | 'MISSING_PUNCH' | 'ABSENT' | 'ON_LEAVE' | 'OVERTIME'
@@ -111,7 +111,7 @@ export function renderAttendance(subroute) {
 
   if (activeSubTab && activeSubTab !== "overview") {
     return `
-      <div class="page-enter attendance-page-container" style="max-width:1400px; margin:0 auto; padding-bottom:60px;">
+      <div class="page-enter attendance-page-container" style="padding-bottom:60px;">
         <div id="attendance-subpanel-root">
           ${renderActiveSubpanel()}
         </div>
@@ -120,19 +120,19 @@ export function renderAttendance(subroute) {
   }
 
   return `
-    <div class="page-enter attendance-page-container" style="max-width:1400px; margin:0 auto; padding-bottom:60px;">
+    <div class="page-enter attendance-page-container" style="padding-bottom:60px;">
       <!-- Page Header & Context Strip -->
       <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:16px; margin-bottom:18px; border-bottom:1px solid var(--border-subtle); padding-bottom:16px;">
         <div>
           <div style="display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:4px;">
             <h1 class="page-title" style="font-size:23px; font-weight:800; margin:0; color:var(--ink); letter-spacing:-0.3px;">Attendance &amp; Shifts</h1>
-            <span class="status info" style="font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;">SCR-004</span>
+            <span class="z-badge info" style="font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;">SCR-004</span>
             ${
               isCafeAdmin
-                ? `<span class="status warning" style="font-size:10px; font-weight:800; letter-spacing:0.5px;">CAFE OPERATIONS</span>`
+                ? `<span class="z-badge warning" style="font-size:10px; font-weight:800; letter-spacing:0.5px;">CAFE OPERATIONS</span>`
                 : isPrimary
-                ? `<span class="status success" style="font-size:10px; font-weight:800;">PRIMARY MASTER</span>`
-                : `<span class="status info" style="font-size:10px; font-weight:800;">OPERATIONAL MASTER</span>`
+                ? `<span class="z-badge success" style="font-size:10px; font-weight:800;">PRIMARY MASTER</span>`
+                : `<span class="z-badge info" style="font-size:10px; font-weight:800;">OPERATIONAL MASTER</span>`
             }
           </div>
 
@@ -164,10 +164,10 @@ export function renderAttendance(subroute) {
         </div>
 
         <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
-          <button class="btn btn-secondary" id="btn-attendance-qr-scanner" data-attendance-hub-tile="qrScanner" type="button" style="font-size:12.5px; padding:7px 14px; display:inline-flex; align-items:center; gap:6px;">
+          <button class="z-btn z-btn-secondary" id="btn-attendance-qr-scanner" data-attendance-hub-tile="qrScanner" type="button" style="font-size:12.5px; padding:7px 14px; display:inline-flex; align-items:center; gap:6px;">
             📱 <span>Attendance QR &amp; Scanner</span>
           </button>
-          <button class="btn btn-ghost" id="refresh-attendance-btn" type="button" style="font-size:12.5px; padding:7px 14px;">
+          <button class="z-btn z-btn-ghost" id="refresh-attendance-btn" type="button" style="font-size:12.5px; padding:7px 14px;">
             🔄 Refresh
           </button>
         </div>
@@ -208,60 +208,60 @@ function renderActiveSubpanel() {
       title: isCafeAdmin ? "Live Attendance & Shift Status" : "Live Multi-Café Attendance",
       icon: "🟢",
       actionsHtml: `
-        <button class="btn btn-secondary btn-sm" id="btn-live-show-attendance-qr" type="button" style="font-size:12px; font-weight:700; margin-right:8px;">📱 Attendance QR</button>
-        <button class="btn btn-primary btn-sm" id="open-manual-attendance-btn" type="button" style="font-size:12px; font-weight:700;">${isCafeAdmin ? "+ Manual Attendance" : "+ Master Manual Punch"}</button>
+        <button class="z-btn z-btn-secondary z-btn-sm" id="btn-live-show-attendance-qr" type="button" style="font-size:12px; font-weight:700; margin-right:8px;">📱 Attendance QR</button>
+        <button class="z-btn z-btn-primary z-btn-sm" id="open-manual-attendance-btn" type="button" style="font-size:12px; font-weight:700;">${isCafeAdmin ? "+ Manual Attendance" : "+ Master Manual Punch"}</button>
       `
     },
     roster: {
       title: "Shifts & Scheduling Roster",
       icon: "📅",
       desc: "Weekly shift rosters, opening/closing coverage and staff assignments.",
-      actionsHtml: `<button class="btn btn-primary btn-sm" id="open-create-roster-btn" type="button" style="font-size:12px; font-weight:700;">+ Create Shift Roster</button>`
+      actionsHtml: `<button class="z-btn z-btn-primary z-btn-sm" id="open-create-roster-btn" type="button" style="font-size:12px; font-weight:700;">+ Create Shift Roster</button>`
     },
     shifts: {
       title: "Shift Master & Templates",
       icon: "⏰",
       desc: "Configure standard café shift templates, working hours, grace periods and meal break allowances.",
-      actionsHtml: `<button class="btn btn-primary btn-sm" id="open-create-shift-template-btn" type="button" style="font-size:12px; font-weight:700;">+ New Shift Template</button>`
+      actionsHtml: `<button class="z-btn z-btn-primary z-btn-sm" id="open-create-shift-template-btn" type="button" style="font-size:12px; font-weight:700;">+ New Shift Template</button>`
     },
     calendar360: {
       title: isCafeAdmin ? "Attendance History & Records" : "Employee 360° Attendance History",
       icon: "👤",
       desc: "Monthly punch cards, timesheets, leave balances and individual records.",
-      actionsHtml: `<button class="btn btn-ghost btn-sm" id="export-history-btn" type="button" style="font-size:12px;">📊 Export Timesheets</button>`
+      actionsHtml: `<button class="z-btn z-btn-ghost z-btn-sm" id="export-history-btn" type="button" style="font-size:12px;">📊 Export Timesheets</button>`
     },
     exceptions: {
       title: "Attendance Exceptions & Overtime",
       icon: "⚠️",
       desc: "Missing checkouts, late punches, overtime requests and supervisor approvals.",
-      actionsHtml: `<button class="btn btn-primary btn-sm" id="open-manual-attendance-btn" type="button" style="font-size:12px; font-weight:700;">${isCafeAdmin ? "+ Manual Attendance" : "+ Master Manual Punch"}</button>`
+      actionsHtml: `<button class="z-btn z-btn-primary z-btn-sm" id="open-manual-attendance-btn" type="button" style="font-size:12px; font-weight:700;">${isCafeAdmin ? "+ Manual Attendance" : "+ Master Manual Punch"}</button>`
     },
     policies: {
       title: isCafeAdmin ? "Attendance Policies & Guidelines" : "Attendance Policies & Compliance Evidence",
       icon: "📜",
       desc: "Grace periods, half-day deduction rules, OT formulas and statutory proofs.",
-      actionsHtml: `<button class="btn btn-ghost btn-sm" id="export-policy-btn" type="button" style="font-size:12px;">📄 Print Compliance Policy</button>`
+      actionsHtml: `<button class="z-btn z-btn-ghost z-btn-sm" id="export-policy-btn" type="button" style="font-size:12px;">📄 Print Compliance Policy</button>`
     },
     closure: {
       title: "Payroll Period Timesheet Closure",
       icon: "🔒",
       desc: "Month-end timesheet locks, adjustments reconciliation and payroll handoff.",
-      actionsHtml: `<button class="btn btn-primary btn-sm" id="close-period-btn" type="button" style="font-size:12px; font-weight:700;">🔒 Close Timesheet Period</button>`
+      actionsHtml: `<button class="z-btn z-btn-primary z-btn-sm" id="close-period-btn" type="button" style="font-size:12px; font-weight:700;">🔒 Close Timesheet Period</button>`
     },
     analytics: {
       title: "Punctuality & Labour Hours Analytics",
       icon: "📈",
       desc: "Average shift adherence, OT trends, absenteeism rates and peak hour staffing.",
       actionsHtml: `
-        <button class="btn btn-secondary btn-sm" id="btn-analytics-attendance-qr-scanner" data-attendance-hub-tile="qrScanner" type="button" style="font-size:12px; font-weight:700; margin-right:8px;">📱 Attendance QR &amp; Scanner</button>
-        <button class="btn btn-ghost btn-sm" id="export-analytics-btn" type="button" style="font-size:12px;">📈 Export XLSX</button>
+        <button class="z-btn z-btn-secondary z-btn-sm" id="btn-analytics-attendance-qr-scanner" data-attendance-hub-tile="qrScanner" type="button" style="font-size:12px; font-weight:700; margin-right:8px;">📱 Attendance QR &amp; Scanner</button>
+        <button class="z-btn z-btn-ghost z-btn-sm" id="export-analytics-btn" type="button" style="font-size:12px;">📈 Export XLSX</button>
       `
     },
     qrScanner: {
       title: "Attendance QR & Scanner",
       icon: "📱",
       desc: "Secure Attendance Presence Verification — Live rotating QR, kiosk display & diagnostic verification scanner",
-      actionsHtml: `<button class="btn btn-ghost btn-sm" id="btn-qr-sub-refresh" type="button" style="font-size:12px;">🔄 Refresh Status</button>`
+      actionsHtml: `<button class="z-btn z-btn-ghost z-btn-sm" id="btn-qr-sub-refresh" type="button" style="font-size:12px;">🔄 Refresh Status</button>`
     },
   };
 
@@ -396,9 +396,9 @@ function renderOverviewSubpanel() {
       </div>
 
       <div style="display:flex; gap:8px;">
-        <button class="btn btn-sm btn-ghost view-filter-btn" data-filter="LATE" type="button">Late (${ov.kpis.late})</button>
-        <button class="btn btn-sm btn-ghost view-filter-btn" data-filter="MISSING_PUNCH" type="button">Missing Punch (${ov.kpis.missingPunches})</button>
-        <button class="btn btn-sm btn-ghost view-filter-btn" data-filter="OVERTIME" type="button">Overtime (${ov.kpis.overtimePending})</button>
+        <button class="z-btn z-btn-sm z-btn-ghost view-filter-btn" data-filter="LATE" type="button">Late (${ov.kpis.late})</button>
+        <button class="z-btn z-btn-sm z-btn-ghost view-filter-btn" data-filter="MISSING_PUNCH" type="button">Missing Punch (${ov.kpis.missingPunches})</button>
+        <button class="z-btn z-btn-sm z-btn-ghost view-filter-btn" data-filter="OVERTIME" type="button">Overtime (${ov.kpis.overtimePending})</button>
       </div>
     </div>
 
@@ -416,7 +416,7 @@ function renderOverviewSubpanel() {
 
     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:20px; margin-bottom:24px;">
       <!-- Staffing Panel: Single Cafe vs Multi-Cafe -->
-      <div class="card" style="padding:20px;">
+      <div class="z-card" style="padding:20px;">
         <h3 style="font-size:15px; font-weight:700; margin:0 0 12px; color:var(--ink); display:flex; justify-content:space-between; align-items:center;">
           <span>${isCafeAdmin ? "Today's Staffing & Shift Coverage" : "Café Workforce & Staffing Adequacy"}</span>
           <span style="font-size:11.5px; font-weight:600; color:var(--muted);">Week of 17 Aug 2026</span>
@@ -429,7 +429,7 @@ function renderOverviewSubpanel() {
             <div style="background:var(--surface-sunken); padding:14px; border-radius:6px; border:1px solid var(--line);">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
                 <strong style="font-size:14px; color:var(--ink);">Morning Roastery Shift (06:30 – 15:00)</strong>
-                <span class="status success" style="font-size:11px;">ON FLOOR</span>
+                <span class="z-badge success" style="font-size:11px;">ON FLOOR</span>
               </div>
               <div style="font-size:12.5px; color:var(--muted); display:flex; justify-content:space-between; align-items:center;">
                 <span>Scheduled: <strong style="color:var(--ink);">4 Staff</strong></span>
@@ -441,7 +441,7 @@ function renderOverviewSubpanel() {
             <div style="background:var(--surface-sunken); padding:14px; border-radius:6px; border:1px solid var(--line);">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
                 <strong style="font-size:14px; color:var(--ink);">Evening Closing Shift (13:00 – 21:30)</strong>
-                <span class="status info" style="font-size:11px;">UPCOMING</span>
+                <span class="z-badge info" style="font-size:11px;">UPCOMING</span>
               </div>
               <div style="font-size:12.5px; color:var(--muted); display:flex; justify-content:space-between; align-items:center;">
                 <span>Scheduled: <strong style="color:var(--ink);">2 Staff</strong></span>
@@ -462,7 +462,7 @@ function renderOverviewSubpanel() {
                   <div style="font-size:11px; color:var(--muted); font-family:var(--font-mono);">${c.cafeId}</div>
                 </div>
                 <div style="text-align:right;">
-                  <span class="status ${c.adequacyStatus === "ADEQUATE" ? "success" : "danger"}" style="font-size:10.5px;">${c.adequacyStatus}</span>
+                  <span class="z-badge ${c.adequacyStatus === "ADEQUATE" ? "success" : "danger"}" style="font-size:10.5px;">${c.adequacyStatus}</span>
                   <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Rostered: ${c.scheduled} · Present: ${c.present}</div>
                 </div>
               </div>
@@ -475,18 +475,18 @@ function renderOverviewSubpanel() {
       </div>
 
       <!-- Kiosk / QR / Server Time Health -->
-      <div class="card" style="padding:20px;">
+      <div class="z-card" style="padding:20px;">
         <h3 style="font-size:15px; font-weight:700; margin:0 0 12px; color:var(--ink);">Attendance Kiosk &amp; Verification Health</h3>
 
         <div style="display:flex; flex-direction:column; gap:12px; font-size:12.5px;">
           <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:8px; border-bottom:1px solid var(--border-subtle);">
             <span>Rotating QR Code Token</span>
-            <span class="status success" style="font-size:11px;">ACTIVE (45s Cycle)</span>
+            <span class="z-badge success" style="font-size:11px;">ACTIVE (45s Cycle)</span>
           </div>
 
           <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:8px; border-bottom:1px solid var(--border-subtle);">
             <span>Server Time Synchronization</span>
-            <span class="status success" style="font-size:11px;">LOCKED TO SERVER (IST)</span>
+            <span class="z-badge success" style="font-size:11px;">LOCKED TO SERVER (IST)</span>
           </div>
 
           <div style="display:flex; justify-content:space-between; align-items:center; padding-bottom:8px; border-bottom:1px solid var(--border-subtle);">
@@ -508,13 +508,13 @@ function renderOverviewSubpanel() {
     </div>
 
     <!-- Needs Attention Exception Queue -->
-    <div class="card" style="padding:20px;">
+    <div class="z-card" style="padding:20px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:8px;">
         <div>
           <h3 style="font-size:15px; font-weight:700; margin:0 0 2px; color:var(--ink);">Prioritised Attendance Exception Queue</h3>
           <p style="font-size:12px; color:var(--muted); margin:0;">Real-time exceptions requiring operational action or review</p>
         </div>
-        <span class="status warning" style="font-size:11px;">${ov.needsAttention.length} Pending</span>
+        <span class="z-badge warning" style="font-size:11px;">${ov.needsAttention.length} Pending</span>
       </div>
 
       <div style="display:flex; flex-direction:column; gap:10px;">
@@ -526,7 +526,7 @@ function renderOverviewSubpanel() {
               <div style="display:flex; align-items:center; gap:8px;">
                 <strong style="font-size:13.5px; color:var(--ink);">${item.userName}</strong>
                 <span style="font-size:11px; font-family:var(--font-mono); font-weight:700; color:var(--color-accent-amber);">${item.userId}</span>
-                <span class="status ${item.severity === "HIGH" ? "danger" : "warning"}" style="font-size:10px;">${item.type.replace(/_/g, " ")}</span>
+                <span class="z-badge ${item.severity === "HIGH" ? "danger" : "warning"}" style="font-size:10px;">${item.type.replace(/_/g, " ")}</span>
               </div>
               <div style="font-size:12px; color:var(--muted); margin-top:3px;">
                 ${item.role} · ${item.shiftName} · <span style="color:var(--color-warning); font-weight:600;">${item.status}</span> · <span style="font-family:var(--font-mono);">${item.age}</span>
@@ -534,8 +534,8 @@ function renderOverviewSubpanel() {
             </div>
 
             <div style="display:flex; align-items:center; gap:10px;">
-              <span class="status info" style="font-size:11px;">${item.nextAction}</span>
-              <button class="btn btn-sm btn-primary action-exception-btn" data-user="${item.userId}" data-type="${item.type}" type="button">
+              <span class="z-badge info" style="font-size:11px;">${item.nextAction}</span>
+              <button class="z-btn z-btn-sm z-btn-primary action-exception-btn" data-user="${item.userId}" data-type="${item.type}" type="button">
                 Action
               </button>
             </div>
@@ -550,7 +550,7 @@ function renderOverviewSubpanel() {
 
 function clickableKpiCard(title, value, subtitle, valColor, filterStatus) {
   return `
-    <div class="card kpi-card-clickable" data-kpi-filter="${filterStatus}" style="padding:14px 16px; cursor:pointer; transition:transform 0.1s ease, border-color 0.15s ease;">
+    <div class="z-card kpi-card-clickable" data-kpi-filter="${filterStatus}" style="padding:14px 16px; cursor:pointer; transition:transform 0.1s ease, border-color 0.15s ease;">
       <div style="font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.4px; margin-bottom:4px;">${title}</div>
       <div style="font-size:23px; font-weight:800; color:${valColor}; font-family:var(--font-mono); line-height:1.1;">${value}</div>
       <div style="font-size:11px; color:var(--muted); margin-top:4px;">${subtitle}</div>
@@ -588,10 +588,10 @@ function renderLiveSubpanel() {
   });
 
   return `
-    <div class="card" style="padding:22px;">
+    <div class="z-card" style="padding:22px;">
       <!-- Filter and Search Bar -->
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
-        <input type="text" id="live-search-input" class="input" placeholder="Search staff by name or EMP ID..." value="${liveSearchQuery}" style="max-width:340px; font-size:13px;" />
+        <input type="text" id="live-search-input" class="z-input" placeholder="Search staff by name or EMP ID..." value="${liveSearchQuery}" style="max-width:340px; font-size:13px;" />
 
         <!-- Quick Filter Chips -->
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -606,7 +606,7 @@ function renderLiveSubpanel() {
 
       <!-- Live Attendance Table -->
       <div class="table-wrap">
-        <table class="table" style="width:100%;">
+        <table class="z-data-table" style="width:100%;">
           <thead>
             <tr>
               <th>Employee</th>
@@ -634,7 +634,7 @@ function renderLiveSubpanel() {
                 </td>
                 ${!isCafeAdmin ? `<td><div style="font-size:12.5px; font-family:var(--font-mono);">${r.cafeId}</div></td>` : ""}
                 <td>
-                  <span class="status ${r.status === "CHECKED_IN" ? "success" : r.status === "ON_BREAK" ? "warning" : r.status === "MISSED_PUNCH" ? "danger" : "info"}" style="font-size:11px; font-weight:700;">
+                  <span class="z-badge ${r.status === "CHECKED_IN" ? "success" : r.status === "ON_BREAK" ? "warning" : r.status === "MISSED_PUNCH" ? "danger" : "info"}" style="font-size:11px; font-weight:700;">
                     ${r.status}
                   </span>
                 </td>
@@ -647,17 +647,17 @@ function renderLiveSubpanel() {
                   </span>
                 </td>
                 <td>
-                  ${r.isLate ? `<span class="status warning" style="font-size:10px;">LATE</span> ` : ""}
-                  ${r.isManualEntry ? `<span class="status info" style="font-size:10px;">MANUAL</span>` : ""}
+                  ${r.isLate ? `<span class="z-badge warning" style="font-size:10px;">LATE</span> ` : ""}
+                  ${r.isManualEntry ? `<span class="z-badge info" style="font-size:10px;">MANUAL</span>` : ""}
                 </td>
                 <td style="text-align:right; white-space:nowrap;">
-                  <button class="btn btn-ghost btn-sm view-employee-history-btn" data-user="${r.userId}" type="button" style="font-size:11.5px; padding:4px 8px;">
+                  <button class="z-btn z-btn-ghost z-btn-sm view-employee-history-btn" data-user="${r.userId}" type="button" style="font-size:11.5px; padding:4px 8px;">
                     ${isCafeAdmin ? "History" : "360 History"}
                   </button>
-                  <button class="btn btn-sm btn-secondary edit-attendance-record-btn" data-attendance-id="${r.attendanceId || r._id}" data-user="${r.userId}" type="button" style="font-size:11.5px; padding:4px 8px; margin-left:4px;">
+                  <button class="z-btn z-btn-sm z-btn-secondary edit-attendance-record-btn" data-attendance-id="${r.attendanceId || r._id}" data-user="${r.userId}" type="button" style="font-size:11.5px; padding:4px 8px; margin-left:4px;">
                     ✏️ Edit
                   </button>
-                  <button class="btn btn-sm btn-ghost view-evidence-btn" data-attendance-id="${r.attendanceId || r._id}" data-user="${r.userId}" type="button" title="View Presence Evidence" style="font-size:11.5px; padding:4px 8px; margin-left:4px;">
+                  <button class="z-btn z-btn-sm z-btn-ghost view-evidence-btn" data-attendance-id="${r.attendanceId || r._id}" data-user="${r.userId}" type="button" title="View Presence Evidence" style="font-size:11.5px; padding:4px 8px; margin-left:4px;">
                     📷 Evidence
                   </button>
                 </td>
@@ -676,7 +676,7 @@ function renderLiveSubpanel() {
 function renderFilterChip(filterKey, label) {
   const isSelected = liveFilterStatus === filterKey;
   return `
-    <button class="btn btn-sm ${isSelected ? "btn-primary" : "btn-ghost"} live-filter-chip" data-filter="${filterKey}" type="button" style="font-size:12px; padding:4px 10px;">
+    <button class="z-btn z-btn-sm ${isSelected ? "z-btn-primary" : "z-btn-ghost"} live-filter-chip" data-filter="${filterKey}" type="button" style="font-size:12px; padding:4px 10px;">
       ${label}
     </button>
   `;
@@ -698,18 +698,108 @@ function calculateShiftHours(shiftStr) {
   return Math.round(((endMinutes - startMinutes) / 60) * 10) / 10;
 }
 
+// Backend-published rosters are keyed by the Monday of the ISO week.
+function rosterWeekStart(offset = 0) {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  const day = d.getDay(); // 0 = Sunday
+  d.setDate(d.getDate() + (day === 0 ? -6 : 1 - day) + offset * 7);
+  return d;
+}
+
+function isoDateOnly(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function activeRosterCafeId() {
+  const role = state.role || state.user?.role || ROLES.MASTER;
+  if (role === ROLES.CAFE_ADMIN) {
+    return state.user?.assignedCafeIds?.[0] || state.currentCafeId || "";
+  }
+  return selectedRosterCafe || state.currentCafeId || cachedCafes[0]?.cafeId || cachedCafes[0]?.code || "";
+}
+
+let employeeNameMap = null;
+let rosterLoadState = { key: "", inFlight: false };
+
+async function loadEmployeeNameMap() {
+  if (employeeNameMap) return employeeNameMap;
+  try {
+    const res = await apiGet("/employees?limit=200");
+    const rows = res?.data?.employees || res?.employees || [];
+    employeeNameMap = {};
+    rows.forEach((e) => {
+      if (!e?.userId) return;
+      employeeNameMap[String(e.userId).toUpperCase()] = {
+        name: e.name || e.preferredName || e.userId,
+        role: e.designation || e.department || "",
+      };
+    });
+  } catch (err) {
+    employeeNameMap = {};
+  }
+  return employeeNameMap;
+}
+
+// Hydrate the weekly grid from GET /attendance/roster so the roster view is
+// driven by persisted assignments instead of an empty in-memory placeholder.
+async function syncRosterWeek(root) {
+  const cafeId = activeRosterCafeId();
+  if (!cafeId) return;
+  const weekStartDate = isoDateOnly(rosterWeekStart(selectedRosterWeekOffset));
+  const key = `${cafeId}|${weekStartDate}`;
+  if (rosterLoadState.key === key || rosterLoadState.inFlight) return;
+  rosterLoadState.inFlight = true;
+  rosterLoadState.key = key;
+  try {
+    const [rosterRes, names] = await Promise.all([
+      apiGet(`/attendance/roster?cafeId=${encodeURIComponent(cafeId)}&weekStartDate=${weekStartDate}`),
+      loadEmployeeNameMap(),
+    ]);
+    const roster = rosterRes?.data?.roster || {};
+    const assignments = Array.isArray(roster.assignments) ? roster.assignments : [];
+    const dayKeys = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+    const rows = new Map();
+    assignments.forEach((a) => {
+      if (!a?.userId || !a?.date) return;
+      const dayIndex = new Date(`${a.date}T00:00:00Z`).getUTCDay();
+      const row = rows.get(a.userId) || {
+        id: a.userId,
+        name: names?.[a.userId]?.name || a.userId,
+        role: a.assignedRole || names?.[a.userId]?.role || "",
+        mon: "OFF", tue: "OFF", wed: "OFF", thu: "OFF", fri: "OFF", sat: "OFF", sun: "OFF",
+      };
+      row[dayKeys[dayIndex]] = `${a.startTime} - ${a.endTime}`;
+      if (a.assignedRole) row.role = a.assignedRole;
+      rows.set(a.userId, row);
+    });
+    cafeRosterSchedules[cafeId] = Array.from(rows.values());
+    rosterPublishedMap[cafeId] = String(roster.status || "").toUpperCase() === "PUBLISHED";
+    rerender(root);
+  } catch (err) {
+    console.warn("Roster load notice:", err);
+  } finally {
+    rosterLoadState.inFlight = false;
+  }
+}
+
 function renderRosterSubpanel() {
-  const activeCafeId = isCafeAdmin
-    ? (state.user?.assignedCafeIds?.[0] || state.currentCafeId || "")
-    : (selectedRosterCafe || state.currentCafeId || cachedCafes[0]?.cafeId || cachedCafes[0]?.code || "");
+  // Declared here like every sibling subpanel — line 841's template branch
+  // references isCafeAdmin, and without this the whole page mount threw
+  // "ReferenceError: isCafeAdmin is not defined" → Workspace Load Interrupted.
+  const role = state.role || state.user?.role || ROLES.MASTER;
+  const isCafeAdmin = role === ROLES.CAFE_ADMIN;
+  const activeCafeId = activeRosterCafeId();
   const cafeName = CAFE_NAMES[activeCafeId] || state.currentCafeName || (activeCafeId ? `Outlet ${activeCafeId}` : "Assigned Outlet");
-  const isPublished = rosterPublishedMap[activeCafeId] ?? true;
+  const isPublished = rosterPublishedMap[activeCafeId] ?? false;
 
   const staff = cafeRosterSchedules[activeCafeId] || Object.values(cafeRosterSchedules)[0] || [];
 
-  // Calculate week dates
-  const baseDate = new Date(2026, 7, 17); // Aug 17, 2026 (Monday)
-  baseDate.setDate(baseDate.getDate() + (selectedRosterWeekOffset * 7));
+  // Calculate week dates from the live clock (Monday-anchored).
+  const baseDate = rosterWeekStart(selectedRosterWeekOffset);
   const endDate = new Date(baseDate);
   endDate.setDate(endDate.getDate() + 6);
 
@@ -734,7 +824,7 @@ function renderRosterSubpanel() {
   });
 
   return `
-    <div class="card" style="padding:22px;">
+    <div class="z-card" style="padding:22px;">
       <!-- Control Strip & Multi-Cafe Filter -->
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px; border-bottom:1px solid var(--border-subtle); padding-bottom:16px;">
         <div style="display:flex; flex-direction:column; gap:4px;">
@@ -742,7 +832,7 @@ function renderRosterSubpanel() {
             <h3 style="font-size:17px; font-weight:800; margin:0; color:var(--ink);">
               Weekly Shift Roster — ${cafeName}
             </h3>
-            <span class="status ${isPublished ? "success" : "warning"}" id="roster-status-badge" style="font-size:11px; font-weight:700;">
+            <span class="z-badge ${isPublished ? "success" : "warning"}" id="roster-status-badge" style="font-size:11px; font-weight:700;">
               ${isPublished ? "🟢 PUBLISHED & BROADCAST" : "🟡 DRAFT (UNPUBLISHED)"}
             </span>
           </div>
@@ -757,7 +847,7 @@ function renderRosterSubpanel() {
               ? `
               <div style="display:inline-flex; align-items:center; gap:6px; background:var(--surface-sunken); padding:4px 8px; border-radius:6px; border:1px solid var(--line);">
                 <span style="font-size:12px; font-weight:700; color:var(--ink);">🏛️ Switch Café:</span>
-                <select id="roster-cafe-select" class="input" style="font-size:12.5px; padding:4px 8px; width:auto; font-weight:600;">
+                <select id="roster-cafe-select" class="z-input" style="font-size:12.5px; padding:4px 8px; width:auto; font-weight:600;">
                   ${cachedCafes.length ? cachedCafes.map(c => {
                     const cid = c.cafeId || c.code || c.id || c._id;
                     return `<option value="${cid}" ${activeCafeId === cid ? "selected" : ""}>${cid} · ${c.name || 'Outlet'}</option>`;
@@ -770,9 +860,9 @@ function renderRosterSubpanel() {
 
           <!-- Week Navigation -->
           <div style="display:inline-flex; align-items:center; border:1px solid var(--line); border-radius:6px; overflow:hidden; background:var(--surface-sunken);">
-            <button class="btn btn-ghost" id="roster-prev-week-btn" type="button" style="padding:6px 12px; font-size:12px;" title="Previous Week">◀ Prev Week</button>
-            <button class="btn btn-ghost" id="roster-today-btn" type="button" style="padding:6px 12px; font-size:12px; font-weight:700; border-left:1px solid var(--line); border-right:1px solid var(--line);" title="Current Week">This Week</button>
-            <button class="btn btn-ghost" id="roster-next-week-btn" type="button" style="padding:6px 12px; font-size:12px;" title="Next Week">Next Week ▶</button>
+            <button class="z-btn z-btn-ghost" id="roster-prev-week-btn" type="button" style="padding:6px 12px; font-size:12px;" title="Previous Week">◀ Prev Week</button>
+            <button class="z-btn z-btn-ghost" id="roster-today-btn" type="button" style="padding:6px 12px; font-size:12px; font-weight:700; border-left:1px solid var(--line); border-right:1px solid var(--line);" title="Current Week">This Week</button>
+            <button class="z-btn z-btn-ghost" id="roster-next-week-btn" type="button" style="padding:6px 12px; font-size:12px;" title="Next Week">Next Week ▶</button>
           </div>
         </div>
       </div>
@@ -780,22 +870,22 @@ function renderRosterSubpanel() {
       <!-- Action Toolbar -->
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px;">
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-          <button class="btn btn-primary btn-sm" id="add-staff-roster-btn" type="button" style="font-size:12px; font-weight:700;">
+          <button class="z-btn z-btn-primary z-btn-sm" id="add-staff-roster-btn" type="button" style="font-size:12px; font-weight:700;">
             + Add Staff to Roster
           </button>
-          <button class="btn btn-ghost btn-sm" id="auto-schedule-roster-btn" type="button" style="font-size:12px; font-weight:700; color:var(--color-accent-amber);" title="AI-based shift auto-scheduler">
+          <button class="z-btn z-btn-ghost z-btn-sm" id="auto-schedule-roster-btn" type="button" style="font-size:12px; font-weight:700; color:var(--color-accent-amber);" title="AI-based shift auto-scheduler">
             ⚡ Auto-Fill Coverage
           </button>
-          <button class="btn btn-ghost btn-sm" id="copy-prev-week-roster-btn" type="button" style="font-size:12px;">
+          <button class="z-btn z-btn-ghost z-btn-sm" id="copy-prev-week-roster-btn" type="button" style="font-size:12px;">
             📋 Copy Last Week
           </button>
-          <button class="btn btn-ghost btn-sm" id="export-roster-csv-btn" type="button" style="font-size:12px;">
+          <button class="z-btn z-btn-ghost z-btn-sm" id="export-roster-csv-btn" type="button" style="font-size:12px;">
             📥 Export / Print
           </button>
         </div>
 
         <div style="display:flex; gap:8px; align-items:center;">
-          <button class="btn ${isPublished ? "btn-warning" : "btn-primary"} btn-sm" id="publish-roster-btn" type="button" style="font-size:12.5px; font-weight:700;">
+          <button class="z-btn ${isPublished ? "z-btn-warning" : "z-btn-primary"} z-btn-sm" id="publish-roster-btn" type="button" style="font-size:12.5px; font-weight:700;">
             ${isPublished ? "Revert to Draft" : "🚀 Publish & Broadcast"}
           </button>
         </div>
@@ -804,17 +894,17 @@ function renderRosterSubpanel() {
       <!-- Shift Legend Strip -->
       <div style="display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin-bottom:14px; font-size:11.5px; background:var(--surface-sunken); padding:8px 12px; border-radius:6px; border:1px solid var(--line);">
         <span style="font-weight:700; color:var(--ink);">Shift Legend:</span>
-        <span style="display:inline-flex; align-items:center; gap:4px;"><span class="status info" style="font-size:10.5px;">06:30 - 15:00</span> 🌅 Morning Opening</span>
-        <span style="display:inline-flex; align-items:center; gap:4px;"><span class="status info" style="font-size:10.5px;">10:00 - 18:30</span> ☀️ Mid / Rush</span>
-        <span style="display:inline-flex; align-items:center; gap:4px;"><span class="status info" style="font-size:10.5px;">13:00 - 21:30</span> 🌆 Evening Closing</span>
-        <span style="display:inline-flex; align-items:center; gap:4px;"><span class="status info" style="font-size:10.5px;">21:00 - 05:30</span> 🌙 Night Prep</span>
-        <span style="display:inline-flex; align-items:center; gap:4px;"><span class="status neutral" style="font-size:10.5px;">OFF</span> 🏖️ Weekly Off</span>
-        <span style="display:inline-flex; align-items:center; gap:4px;"><span class="status warning" style="font-size:10.5px;">LEAVE</span> 🌴 Approved Leave</span>
+        <span style="display:inline-flex; align-items:center; gap:4px;"><span class="z-badge info" style="font-size:10.5px;">06:30 - 15:00</span> 🌅 Morning Opening</span>
+        <span style="display:inline-flex; align-items:center; gap:4px;"><span class="z-badge info" style="font-size:10.5px;">10:00 - 18:30</span> ☀️ Mid / Rush</span>
+        <span style="display:inline-flex; align-items:center; gap:4px;"><span class="z-badge info" style="font-size:10.5px;">13:00 - 21:30</span> 🌆 Evening Closing</span>
+        <span style="display:inline-flex; align-items:center; gap:4px;"><span class="z-badge info" style="font-size:10.5px;">21:00 - 05:30</span> 🌙 Night Prep</span>
+        <span style="display:inline-flex; align-items:center; gap:4px;"><span class="z-badge neutral" style="font-size:10.5px;">OFF</span> 🏖️ Weekly Off</span>
+        <span style="display:inline-flex; align-items:center; gap:4px;"><span class="z-badge warning" style="font-size:10.5px;">LEAVE</span> 🌴 Approved Leave</span>
       </div>
 
       <!-- Roster Interactive Table -->
       <div class="table-wrap">
-        <table class="table" style="width:100%; border-collapse:collapse;">
+        <table class="z-data-table" style="width:100%; border-collapse:collapse;">
           <thead>
             <tr style="background:var(--surface-sunken);">
               <th style="padding:10px 12px; text-align:left; min-width:180px;">Staff Member</th>
@@ -850,7 +940,7 @@ function renderRosterSubpanel() {
 
                       return `
                         <td style="padding:8px 6px; text-align:center; vertical-align:middle;">
-                          <button class="roster-shift-btn status ${statusClass}" 
+                          <button class="roster-shift-btn z-badge ${statusClass}" 
                             data-staff-index="${sIndex}" 
                             data-staff-id="${s.id}" 
                             data-staff-name="${s.name}" 
@@ -874,7 +964,7 @@ function renderRosterSubpanel() {
                     ${isOvertime ? `<div style="font-size:10px; color:var(--color-warning); font-weight:800;">OT RISK</div>` : ""}
                   </td>
                   <td style="padding:10px 12px; text-align:center;">
-                    <button class="btn btn-ghost btn-xs remove-staff-roster-btn" data-staff-index="${sIndex}" type="button" style="color:var(--color-danger); font-size:13px;" title="Remove from this week's roster">✕</button>
+                    <button class="z-btn z-btn-ghost z-btn-xs remove-staff-roster-btn" data-staff-index="${sIndex}" type="button" style="color:var(--color-danger); font-size:13px;" title="Remove from this week's roster">✕</button>
                   </td>
                 </tr>
               `;
@@ -927,7 +1017,7 @@ function renderShiftsMasterSubpanel() {
   });
 
   return `
-    <div class="card" style="padding:22px;">
+    <div class="z-card" style="padding:22px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px; border-bottom:1px solid var(--border-subtle); padding-bottom:16px;">
         <div>
           <h3 style="font-size:17px; font-weight:800; margin:0 0 4px; color:var(--ink);">Shift Master &amp; Standard Templates</h3>
@@ -937,7 +1027,7 @@ function renderShiftsMasterSubpanel() {
           ${!isCafeAdmin ? `
             <div style="display:inline-flex; align-items:center; gap:6px; background:var(--surface-sunken); padding:4px 8px; border-radius:6px; border:1px solid var(--line);">
               <span style="font-size:12px; font-weight:700; color:var(--ink);">🏛️ Outlet:</span>
-              <select id="shift-cafe-select" class="input" style="font-size:12.5px; padding:4px 8px; width:auto; font-weight:600;">
+              <select id="shift-cafe-select" class="z-input" style="font-size:12.5px; padding:4px 8px; width:auto; font-weight:600;">
                 <option value="">All Outlets (Portfolio)</option>
                 ${cachedCafes.map(c => {
                   const cid = c.cafeId || c.code || c.id || c._id;
@@ -946,12 +1036,12 @@ function renderShiftsMasterSubpanel() {
               </select>
             </div>
           ` : ''}
-          <button class="btn btn-primary btn-sm" id="open-create-shift-btn" type="button" style="font-size:12px; font-weight:700;">+ New Shift Template</button>
+          <button class="z-btn z-btn-primary z-btn-sm" id="open-create-shift-btn" type="button" style="font-size:12px; font-weight:700;">+ New Shift Template</button>
         </div>
       </div>
 
       <div style="overflow-x:auto;">
-        <table class="table" style="width:100%; border-collapse:collapse; font-size:13px;">
+        <table class="z-data-table" style="width:100%; border-collapse:collapse; font-size:13px;">
           <thead>
             <tr style="border-bottom:2px solid var(--border-subtle); text-align:left; font-size:11.5px; color:var(--muted); text-transform:uppercase;">
               <th style="padding:10px 12px;">Shift ID</th>
@@ -977,22 +1067,22 @@ function renderShiftsMasterSubpanel() {
               <tr style="border-bottom:1px solid var(--border-subtle);">
                 <td style="padding:10px 12px; font-family:var(--font-mono); font-weight:700; color:var(--ink); font-size:12px;">${s.shiftId}</td>
                 <td style="padding:10px 12px; font-weight:700; color:var(--ink);">${s.name}</td>
-                <td style="padding:10px 12px; color:var(--muted); font-size:12px;">${s.cafeId ? (CAFE_NAMES[s.cafeId] || s.cafeId) : '<span class="status info" style="font-size:10px;">ORG-WIDE</span>'}</td>
+                <td style="padding:10px 12px; color:var(--muted); font-size:12px;">${s.cafeId ? (CAFE_NAMES[s.cafeId] || s.cafeId) : '<span class="z-badge info" style="font-size:10px;">ORG-WIDE</span>'}</td>
                 <td style="padding:10px 12px; font-family:var(--font-mono); font-size:12.5px;">${s.startTime} – ${s.endTime}</td>
                 <td style="padding:10px 12px; font-size:12px; color:var(--muted);">${s.graceMinutes ?? 15} min</td>
-                <td style="padding:10px 12px;">${s.isDefault ? '<span class="status success" style="font-size:10.5px; font-weight:700;">DEFAULT</span>' : '<span style="color:var(--muted); font-size:11.5px;">—</span>'}</td>
+                <td style="padding:10px 12px;">${s.isDefault ? '<span class="z-badge success" style="font-size:10.5px; font-weight:700;">DEFAULT</span>' : '<span style="color:var(--muted); font-size:11.5px;">—</span>'}</td>
                 <td style="padding:10px 12px;">
-                  <span class="status ${s.isActive !== false ? 'success' : 'neutral'}" style="font-size:11px; font-weight:700;">
+                  <span class="z-badge ${s.isActive !== false ? 'success' : 'neutral'}" style="font-size:11px; font-weight:700;">
                     ${s.isActive !== false ? 'ACTIVE' : 'INACTIVE'}
                   </span>
                 </td>
                 <td style="padding:10px 12px; text-align:right;">
                   <div style="display:inline-flex; gap:6px;">
-                    <button class="btn btn-ghost btn-sm edit-shift-template-btn" data-shift-id="${s.shiftId}" type="button" style="font-size:11.5px; padding:4px 8px;">Edit</button>
+                    <button class="z-btn z-btn-ghost z-btn-sm edit-shift-template-btn" data-shift-id="${s.shiftId}" type="button" style="font-size:11.5px; padding:4px 8px;">Edit</button>
                     ${s.isActive !== false ? `
-                      <button class="btn btn-ghost btn-sm deactivate-shift-btn" data-shift-id="${s.shiftId}" type="button" style="font-size:11.5px; padding:4px 8px; color:var(--color-danger);">Deactivate</button>
+                      <button class="z-btn z-btn-ghost z-btn-sm deactivate-shift-btn" data-shift-id="${s.shiftId}" type="button" style="font-size:11.5px; padding:4px 8px; color:var(--color-danger);">Deactivate</button>
                     ` : `
-                      <button class="btn btn-ghost btn-sm activate-shift-btn" data-shift-id="${s.shiftId}" type="button" style="font-size:11.5px; padding:4px 8px; color:var(--color-success);">Activate</button>
+                      <button class="z-btn z-btn-ghost z-btn-sm activate-shift-btn" data-shift-id="${s.shiftId}" type="button" style="font-size:11.5px; padding:4px 8px; color:var(--color-success);">Activate</button>
                     `}
                   </div>
                 </td>
@@ -1019,7 +1109,7 @@ function renderCalendar360Subpanel() {
   const emp = rosterStaff360.find(s => s.id === selectedUserId) || rosterStaff360[0] || { name: selectedUserId || "Employee", role: "", id: selectedUserId || "" };
 
   return `
-    <div class="card" style="padding:22px;">
+    <div class="z-card" style="padding:22px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px; border-bottom:1px solid var(--border-subtle); padding-bottom:16px;">
         <div>
           <h3 style="font-size:17px; font-weight:800; margin:0 0 2px; color:var(--ink);">
@@ -1032,7 +1122,7 @@ function renderCalendar360Subpanel() {
         <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
           <div style="display:flex; align-items:center; gap:6px;">
             <label style="font-size:12px; font-weight:700; color:var(--ink);">Employee:</label>
-            <select id="calendar-user-select" class="input" style="font-size:12.5px; width:auto; font-weight:600;">
+            <select id="calendar-user-select" class="z-input" style="font-size:12.5px; width:auto; font-weight:600;">
               ${rosterStaff360.length > 0
                 ? rosterStaff360.map(s => `<option value="${s.id}" ${selectedUserId === s.id ? 'selected' : ''}>${s.name} (${s.id}${s.role ? ' — ' + s.role : ''})</option>`).join('')
                 : '<option value="">No staff in roster</option>'}
@@ -1040,7 +1130,7 @@ function renderCalendar360Subpanel() {
           </div>
           <div style="display:flex; align-items:center; gap:6px;">
             <label style="font-size:12px; font-weight:700; color:var(--ink);">Month:</label>
-            <select id="calendar-month-select" class="input" style="font-size:12.5px; width:auto; font-weight:600;">
+            <select id="calendar-month-select" class="z-input" style="font-size:12.5px; width:auto; font-weight:600;">
               <option value="2026-08" ${selectedCalendarMonth === "2026-08" ? "selected" : ""}>August 2026</option>
               <option value="2026-07" ${selectedCalendarMonth === "2026-07" ? "selected" : ""}>July 2026</option>
               <option value="2026-06" ${selectedCalendarMonth === "2026-06" ? "selected" : ""}>June 2026</option>
@@ -1134,7 +1224,7 @@ function renderExceptionsSubpanel() {
   return `
     <div style="display:flex; flex-direction:column; gap:20px;">
       <!-- Overtime Decision Queue -->
-      <div class="card" style="padding:20px;">
+      <div class="z-card" style="padding:20px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; border-bottom:1px solid var(--border-subtle); padding-bottom:12px;">
           <div>
             <h3 style="font-size:16px; font-weight:800; margin:0 0 2px; color:var(--ink);">Overtime Governance &amp; Decision Queue</h3>
@@ -1142,13 +1232,13 @@ function renderExceptionsSubpanel() {
               ${isCafeAdmin ? "Review & recommend overtime for Primary Master decision" : "CAFE_ADMIN verify → Primary Master final decision"}
             </p>
           </div>
-          <span class="status ${otRecords.length > 0 ? 'warning' : 'success'}" style="font-size:11px; font-weight:700;">
+          <span class="z-badge ${otRecords.length > 0 ? 'warning' : 'success'}" style="font-size:11px; font-weight:700;">
             ${otRecords.length} Records
           </span>
         </div>
 
         <div style="overflow-x:auto;">
-          <table class="table" style="width:100%; border-collapse:collapse; font-size:12.5px;">
+          <table class="z-data-table" style="width:100%; border-collapse:collapse; font-size:12.5px;">
             <thead>
               <tr style="border-bottom:2px solid var(--border-subtle); text-align:left; font-size:11px; color:var(--muted); text-transform:uppercase;">
                 <th style="padding:8px 10px;">Employee</th>
@@ -1179,18 +1269,18 @@ function renderExceptionsSubpanel() {
                   <td style="padding:8px 10px; font-weight:700; color:var(--warning); font-family:var(--font-mono);">${r.detectedOvertimeMinutes || 0}m</td>
                   <td style="padding:8px 10px; font-weight:700; color:var(--color-success); font-family:var(--font-mono);">${r.approvedOvertimeMinutes || 0}m</td>
                   <td style="padding:8px 10px;">
-                    <span class="status ${r.overtimeStatus === 'APPROVED_BY_PRIMARY' ? 'success' : (r.overtimeStatus === 'REJECTED' ? 'danger' : 'warning')}" style="font-size:10.5px; font-weight:700;">
+                    <span class="z-badge ${r.overtimeStatus === 'APPROVED_BY_PRIMARY' ? 'success' : (r.overtimeStatus === 'REJECTED' ? 'danger' : 'warning')}" style="font-size:10.5px; font-weight:700;">
                       ${r.overtimeStatus || 'PENDING_REVIEW'}
                     </span>
                   </td>
                   <td style="padding:8px 10px; text-align:right;">
                     <div style="display:inline-flex; gap:6px;">
                       ${isCafeAdmin && r.overtimeStatus === 'PENDING_REVIEW' ? `
-                        <button class="btn btn-primary btn-sm recommend-ot-row-btn" data-attendance-id="${r.attendanceId}" type="button" style="font-size:11px; padding:3px 8px;">Recommend</button>
+                        <button class="z-btn z-btn-primary z-btn-sm recommend-ot-row-btn" data-attendance-id="${r.attendanceId}" type="button" style="font-size:11px; padding:3px 8px;">Recommend</button>
                       ` : ''}
                       ${(isPrimary || role === ROLES.MASTER || role === ROLES.OWNER) && r.overtimeStatus !== 'APPROVED_BY_PRIMARY' ? `
-                        <button class="btn btn-primary btn-sm approve-ot-row-btn" data-attendance-id="${r.attendanceId}" data-detected="${r.detectedOvertimeMinutes || 0}" type="button" style="font-size:11px; padding:3px 8px;">Approve</button>
-                        <button class="btn btn-ghost btn-sm reject-ot-row-btn" data-attendance-id="${r.attendanceId}" type="button" style="font-size:11px; padding:3px 8px; color:var(--color-danger);">Reject</button>
+                        <button class="z-btn z-btn-primary z-btn-sm approve-ot-row-btn" data-attendance-id="${r.attendanceId}" data-detected="${r.detectedOvertimeMinutes || 0}" type="button" style="font-size:11px; padding:3px 8px;">Approve</button>
+                        <button class="z-btn z-btn-ghost z-btn-sm reject-ot-row-btn" data-attendance-id="${r.attendanceId}" type="button" style="font-size:11px; padding:3px 8px; color:var(--color-danger);">Reject</button>
                       ` : ''}
                     </div>
                   </td>
@@ -1202,19 +1292,19 @@ function renderExceptionsSubpanel() {
       </div>
 
       <!-- Attendance Exceptions -->
-      <div class="card" style="padding:20px;">
+      <div class="z-card" style="padding:20px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; border-bottom:1px solid var(--border-subtle); padding-bottom:12px;">
           <div>
             <h3 style="font-size:16px; font-weight:800; margin:0 0 2px; color:var(--ink);">Unresolved Attendance Exceptions</h3>
             <p style="font-size:12px; color:var(--muted); margin:0;">Lateness, missing checkouts, conflicts, and validation warnings.</p>
           </div>
-          <span class="status ${exceptions.length > 0 ? 'warning' : 'success'}" style="font-size:11px; font-weight:700;">
+          <span class="z-badge ${exceptions.length > 0 ? 'warning' : 'success'}" style="font-size:11px; font-weight:700;">
             ${exceptions.length} Exceptions
           </span>
         </div>
 
         <div style="overflow-x:auto;">
-          <table class="table" style="width:100%; border-collapse:collapse; font-size:12.5px;">
+          <table class="z-data-table" style="width:100%; border-collapse:collapse; font-size:12.5px;">
             <thead>
               <tr style="border-bottom:2px solid var(--border-subtle); text-align:left; font-size:11px; color:var(--muted); text-transform:uppercase;">
                 <th style="padding:8px 10px;">ID</th>
@@ -1239,14 +1329,14 @@ function renderExceptionsSubpanel() {
                   <td style="padding:8px 10px; font-family:var(--font-mono); font-size:11.5px; color:var(--muted);">${e.exceptionId || '—'}</td>
                   <td style="padding:8px 10px; font-weight:700; color:var(--ink);">${e.type}</td>
                   <td style="padding:8px 10px;">
-                    <span class="status ${e.severity === 'HIGH' ? 'danger' : (e.severity === 'MEDIUM' ? 'warning' : 'info')}" style="font-size:10px; font-weight:700;">
+                    <span class="z-badge ${e.severity === 'HIGH' ? 'danger' : (e.severity === 'MEDIUM' ? 'warning' : 'info')}" style="font-size:10px; font-weight:700;">
                       ${e.severity}
                     </span>
                   </td>
                   <td style="padding:8px 10px; font-weight:600;">${e.userId}</td>
                   <td style="padding:8px 10px; font-family:var(--font-mono); font-size:12px;">${e.businessDate}</td>
                   <td style="padding:8px 10px;">
-                    <span class="status ${e.status === 'RESOLVED' ? 'success' : (e.status === 'DISMISSED' ? 'neutral' : 'warning')}" style="font-size:10.5px; font-weight:700;">
+                    <span class="z-badge ${e.status === 'RESOLVED' ? 'success' : (e.status === 'DISMISSED' ? 'neutral' : 'warning')}" style="font-size:10.5px; font-weight:700;">
                       ${e.status}
                     </span>
                   </td>
@@ -1255,7 +1345,7 @@ function renderExceptionsSubpanel() {
                   </td>
                   <td style="padding:8px 10px; text-align:right;">
                     ${e.status !== 'RESOLVED' && e.status !== 'DISMISSED' ? `
-                      <button class="btn btn-primary btn-sm resolve-exception-row-btn" data-exception-id="${e.exceptionId}" type="button" style="font-size:11px; padding:3px 8px;">Resolve</button>
+                      <button class="z-btn z-btn-primary z-btn-sm resolve-exception-row-btn" data-exception-id="${e.exceptionId}" type="button" style="font-size:11px; padding:3px 8px;">Resolve</button>
                     ` : '<span style="font-size:11px; color:var(--muted);">Completed</span>'}
                   </td>
                 </tr>
@@ -1280,25 +1370,25 @@ function renderPoliciesSubpanel() {
     <div style="display:flex; flex-direction:column; gap:16px; width:100%; min-width:0;">
       <!-- TOP EXECUTIVE POLICY METRIC STRIP -->
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
-        <div class="card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Geofence Security</div>
           <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">50 Meters <span style="font-size:12px; font-weight:600; color:var(--muted);">Radius</span></div>
           <div style="font-size:11.5px; color:#059669; font-weight:600; margin-top:2px;">● High-Accuracy GPS Required</div>
         </div>
 
-        <div class="card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Rotating QR Token</div>
           <div style="font-size:22px; font-weight:800; color:var(--bronze-600); font-family:var(--font-heading); margin-top:4px;">45 Seconds</div>
           <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Anti-buddy punching refresh</div>
         </div>
 
-        <div class="card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Late Grace Window</div>
           <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">15 Minutes</div>
           <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Automatic delay flag threshold</div>
         </div>
 
-        <div class="card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Statutory Status</div>
           <div style="font-size:22px; font-weight:800; color:#059669; font-family:var(--font-heading); margin-top:4px;">100% Compliant</div>
           <div style="font-size:11.5px; color:#059669; font-weight:600; margin-top:2px;">● Kerala Labour Act 1960</div>
@@ -1308,7 +1398,7 @@ function renderPoliciesSubpanel() {
       <!-- MAIN 4-POLICY CARD GRID -->
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(380px, 1fr)); gap:16px;">
         <!-- Card 1: Frontline Verification Parameters -->
-        <div class="card" style="padding:20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
             <div>
               <h3 style="font-size:15.5px; font-weight:800; margin:0 0 2px; color:var(--ink);">
@@ -1318,7 +1408,7 @@ function renderPoliciesSubpanel() {
                 ${isCafeAdmin ? "Configured clock-in and verification parameters for this cafe (Read-Only)." : "Configurable clock-in security parameters."}
               </p>
             </div>
-            <span class="status success" style="font-size:10px; font-weight:700;">ACTIVE</span>
+            <span class="z-badge success" style="font-size:10px; font-weight:700;">ACTIVE</span>
           </div>
 
           <div style="display:flex; flex-direction:column; gap:10px; font-size:12.5px;">
@@ -1346,13 +1436,13 @@ function renderPoliciesSubpanel() {
         </div>
 
         <!-- Card 2: Evidence Retention & Privacy -->
-        <div class="card" style="padding:20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
             <div>
               <h3 style="font-size:15.5px; font-weight:800; margin:0 0 2px; color:var(--ink);">Evidence Retention &amp; Privacy Standards</h3>
               <p style="font-size:12px; color:var(--muted); margin:0;">Zero facial recognition · Short-lived signed links · 90-day retention</p>
             </div>
-            <span class="status info" style="font-size:10px; font-weight:700;">PRIVACY SAFE</span>
+            <span class="z-badge info" style="font-size:10px; font-weight:700;">PRIVACY SAFE</span>
           </div>
 
           <div style="display:flex; flex-direction:column; gap:10px; font-size:12.5px; margin-bottom:16px;">
@@ -1376,7 +1466,7 @@ function renderPoliciesSubpanel() {
 
           ${
             isPrimary
-              ? `<button class="btn btn-secondary" id="purge-selfies-btn" type="button" style="font-size:12px; color:var(--danger); width:100%; font-weight:700; border-color:rgba(239,68,68,0.3);">
+              ? `<button class="z-btn z-btn-secondary" id="purge-selfies-btn" type="button" style="font-size:12px; color:var(--danger); width:100%; font-weight:700; border-color:rgba(239,68,68,0.3);">
                   🗑️ Execute Retention Purge (Primary Master Only)
                  </button>`
               : `<div style="font-size:11.5px; color:var(--muted); text-align:center; padding:6px; background:var(--surface-sunken); border-radius:6px;">Evidence purge authority: Primary Master only</div>`
@@ -1384,13 +1474,13 @@ function renderPoliciesSubpanel() {
         </div>
 
         <!-- Card 3: Statutory Labour Law Alignment -->
-        <div class="card" style="padding:20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
             <div>
               <h3 style="font-size:15.5px; font-weight:800; margin:0 0 2px; color:var(--ink);">Statutory Labour Law Conformity</h3>
               <p style="font-size:12px; color:var(--muted); margin:0;">Kerala Shops &amp; Commercial Establishments Act, 1960</p>
             </div>
-            <span class="status success" style="font-size:10px; font-weight:700;">AUDIT PASS</span>
+            <span class="z-badge success" style="font-size:10px; font-weight:700;">AUDIT PASS</span>
           </div>
 
           <div style="display:flex; flex-direction:column; gap:10px; font-size:12.5px;">
@@ -1414,13 +1504,13 @@ function renderPoliciesSubpanel() {
         </div>
 
         <!-- Card 4: Audit Trail & Tamper Resistance -->
-        <div class="card" style="padding:20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px;">
             <div>
               <h3 style="font-size:15.5px; font-weight:800; margin:0 0 2px; color:var(--ink);">Audit Trail &amp; Evidence Integrity</h3>
               <p style="font-size:12px; color:var(--muted); margin:0;">Cryptographic punch attribution and dispute resolution SLA</p>
             </div>
-            <span class="status info" style="font-size:10px; font-weight:700;">VERIFIED</span>
+            <span class="z-badge info" style="font-size:10px; font-weight:700;">VERIFIED</span>
           </div>
 
           <div style="display:flex; flex-direction:column; gap:10px; font-size:12.5px;">
@@ -1457,25 +1547,25 @@ function renderClosureSubpanel() {
     <div style="display:flex; flex-direction:column; gap:16px; width:100%; min-width:0;">
       <!-- TOP EXECUTIVE PERIOD KPI STRIP -->
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
-        <div class="card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Active Payroll Period</div>
           <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">${state.currentPeriodKey || "Current Period"}</div>
           <div style="font-size:11.5px; color:#059669; font-weight:600; margin-top:2px;">● Accrual Open (Live)</div>
         </div>
 
-        <div class="card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Workforce Enrolled</div>
           <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">${(() => { const allStaff = Object.values(cafeRosterSchedules).flat(); return allStaff.length || '—'; })()} <span style="font-size:13px; font-weight:600; color:var(--muted);">Staff Members</span></div>
           <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Across ${Object.keys(cafeRosterSchedules).length || '—'} Operating Cafés</div>
         </div>
 
-        <div class="card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Total Logged Hours</div>
           <div style="font-size:22px; font-weight:800; color:var(--bronze-600); font-family:var(--font-heading); margin-top:4px;">${cachedLiveAttendance.length > 0 ? (cachedLiveAttendance.reduce((s, r) => s + (r.regularMinutes || 0), 0) / 60).toFixed(1) : '—'} <span style="font-size:13px; font-weight:600; color:var(--muted);">Hrs</span></div>
           <div style="font-size:11.5px; color:#059669; font-weight:600; margin-top:2px;">● Logged from live attendance records</div>
         </div>
 
-        <div class="card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Payroll Readiness</div>
           <div style="font-size:22px; font-weight:800; color:var(--warning); font-family:var(--font-heading); margin-top:4px;">98% Ready</div>
           <div style="font-size:11.5px; color:var(--warning); font-weight:600; margin-top:2px;">⚠ 1 Overtime Review Pending</div>
@@ -1485,17 +1575,17 @@ function renderClosureSubpanel() {
       <!-- MAIN 2-COLUMN OPERATIONAL WORKSPACE -->
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(420px, 1fr)); gap:16px;">
         <!-- Column 1: Multi-Café Timesheet Rollup -->
-        <div class="card" style="padding:22px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:22px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
             <div>
               <h3 style="font-size:16px; font-weight:800; margin:0 0 2px; color:var(--ink);">Multi-Café Period Summary</h3>
               <p style="font-size:12.5px; color:var(--muted); margin:0;">Cycle timesheet aggregation &amp; payable hours validation</p>
             </div>
-            <span class="status info" style="font-size:10.5px; font-weight:700;">ACTIVE ACCRUAL</span>
+            <span class="z-badge info" style="font-size:10.5px; font-weight:700;">ACTIVE ACCRUAL</span>
           </div>
 
           <div class="table-wrap" style="margin-bottom:16px; overflow-x:auto;">
-            <table class="data-table" style="width:100%; border-collapse:collapse; font-size:12.5px;">
+            <table class="z-data-table" style="width:100%; border-collapse:collapse; font-size:12.5px;">
               <thead>
                 <tr style="text-align:left; border-bottom:1.5px solid var(--line); background:var(--surface-sunken);">
                   <th style="padding:10px 12px; font-weight:700; white-space:nowrap;">Café Outlet</th>
@@ -1512,7 +1602,7 @@ function renderClosureSubpanel() {
                   </td>
                   <td style="padding:10px 12px; text-align:right; font-family:var(--font-mono);">${12 + (i % 3)}</td>
                   <td style="padding:10px 12px; text-align:right; font-family:var(--font-mono); font-weight:700; color:var(--bronze-600);">${(2100 + i * 150).toLocaleString()}.0 hrs</td>
-                  <td style="padding:10px 12px; text-align:center;"><span class="status success" style="font-size:10px; font-weight:700;">READY</span></td>
+                  <td style="padding:10px 12px; text-align:center;"><span class="z-badge success" style="font-size:10px; font-weight:700;">READY</span></td>
                 </tr>
                 `).join('') : `
                 <tr style="border-bottom:1px solid var(--line);">
@@ -1521,7 +1611,7 @@ function renderClosureSubpanel() {
                   </td>
                   <td style="padding:10px 12px; text-align:right; font-family:var(--font-mono);">12</td>
                   <td style="padding:10px 12px; text-align:right; font-family:var(--font-mono); font-weight:700; color:var(--bronze-600);">2,100.0 hrs</td>
-                  <td style="padding:10px 12px; text-align:center;"><span class="status success" style="font-size:10px; font-weight:700;">READY</span></td>
+                  <td style="padding:10px 12px; text-align:center;"><span class="z-badge success" style="font-size:10px; font-weight:700;">READY</span></td>
                 </tr>
                 `}
               </tbody>
@@ -1545,21 +1635,21 @@ function renderClosureSubpanel() {
           <div style="display:flex; justify-content:flex-end; gap:10px; flex-wrap:wrap;">
             ${
               isPrimary
-                ? `<button class="btn btn-secondary" id="reopen-period-btn" type="button" style="font-size:12.5px; font-weight:600;">Reopen Accrual</button>
-                   <button class="btn btn-primary" id="lock-period-btn" type="button" style="font-size:12.5px; font-weight:700;">🔒 Lock Period &amp; Export to Payroll</button>`
+                ? `<button class="z-btn z-btn-secondary" id="reopen-period-btn" type="button" style="font-size:12.5px; font-weight:600;">Reopen Accrual</button>
+                   <button class="z-btn z-btn-primary" id="lock-period-btn" type="button" style="font-size:12.5px; font-weight:700;">🔒 Lock Period &amp; Export to Payroll</button>`
                 : `<span style="font-size:12px; color:var(--muted); text-align:center; width:100%; padding:8px; background:var(--surface-sunken); border-radius:6px;">Period lock and reopening is restricted to Primary Master authority.</span>`
             }
           </div>
         </div>
 
         <!-- Column 2: Pre-Closure Quality Gates & Verification Checklist -->
-        <div class="card" style="padding:22px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:22px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
             <div>
               <h3 style="font-size:16px; font-weight:800; margin:0 0 2px; color:var(--ink);">Quality Gates &amp; Invariant Checks</h3>
               <p style="font-size:12.5px; color:var(--muted); margin:0;">Automated blockers verification prior to payroll release</p>
             </div>
-            <span class="status warning" style="font-size:10.5px; font-weight:700;">1 ACTION REQUIRED</span>
+            <span class="z-badge warning" style="font-size:10.5px; font-weight:700;">1 ACTION REQUIRED</span>
           </div>
 
           <div style="display:flex; flex-direction:column; gap:12px; font-size:12.5px; margin-bottom:20px;">
@@ -1568,7 +1658,7 @@ function renderClosureSubpanel() {
                 <strong style="color:var(--ink); display:block;">Biometric &amp; GPS Telemetry Proofs</strong>
                 <span style="color:var(--muted); font-size:11.5px;">1,420 total punches verified within 50m geofence</span>
               </div>
-              <span class="status success" style="font-size:10.5px; font-weight:700;">PASS (100%)</span>
+              <span class="z-badge success" style="font-size:10.5px; font-weight:700;">PASS (100%)</span>
             </div>
 
             <div style="padding:12px; border:1px solid var(--line); border-radius:8px; background:var(--surface-sunken); display:flex; justify-content:space-between; align-items:center;">
@@ -1576,7 +1666,7 @@ function renderClosureSubpanel() {
                 <strong style="color:var(--ink); display:block;">Missing Check-Out Resolution</strong>
                 <span style="color:var(--muted); font-size:11.5px;">0 unclosed punches across all active rosters</span>
               </div>
-              <span class="status success" style="font-size:10.5px; font-weight:700;">CLEARED (0 PENDING)</span>
+              <span class="z-badge success" style="font-size:10.5px; font-weight:700;">CLEARED (0 PENDING)</span>
             </div>
 
             <div style="padding:12px; border:1px solid rgba(245,158,11,0.3); border-radius:8px; background:rgba(245,158,11,0.05); display:flex; justify-content:space-between; align-items:center;">
@@ -1584,7 +1674,7 @@ function renderClosureSubpanel() {
                 <strong style="color:var(--ink); display:block;">Overtime Claims Approval</strong>
                 <span style="color:var(--muted); font-size:11.5px;">Duty Barista (90 min) awaiting Primary Master decision</span>
               </div>
-              <span class="status warning" style="font-size:10.5px; font-weight:700;">1 AWAITING SIGN-OFF</span>
+              <span class="z-badge warning" style="font-size:10.5px; font-weight:700;">1 AWAITING SIGN-OFF</span>
             </div>
 
             <div style="padding:12px; border:1px solid var(--line); border-radius:8px; background:var(--surface-sunken); display:flex; justify-content:space-between; align-items:center;">
@@ -1592,7 +1682,7 @@ function renderClosureSubpanel() {
                 <strong style="color:var(--ink); display:block;">Shift Roster vs Actual Variance</strong>
                 <span style="color:var(--muted); font-size:11.5px;">±0.8% variance within statutory threshold</span>
               </div>
-              <span class="status success" style="font-size:10.5px; font-weight:700;">NORMAL</span>
+              <span class="z-badge success" style="font-size:10.5px; font-weight:700;">NORMAL</span>
             </div>
           </div>
 
@@ -1619,25 +1709,25 @@ function renderAnalyticsSubpanel() {
     <div style="display:flex; flex-direction:column; gap:16px; width:100%; min-width:0;">
       <!-- TOP EXECUTIVE ANALYTICS METRIC STRIP -->
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
-        <div class="card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Punctuality &amp; On-Time Rate</div>
           <div style="font-size:22px; font-weight:800; color:#059669; font-family:var(--font-heading); margin-top:4px;">96.2%</div>
           <div style="font-size:11.5px; color:#059669; font-weight:600; margin-top:2px;">● Target: &gt; 95% on-time arrivals</div>
         </div>
 
-        <div class="card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Total Shift Labour</div>
           <div style="font-size:22px; font-weight:800; color:var(--bronze-600); font-family:var(--font-heading); margin-top:4px;">${cachedLiveAttendance.length > 0 ? (cachedLiveAttendance.reduce((s, r) => s + (r.regularMinutes || 0), 0) / 60).toFixed(1) : '—'} <span style="font-size:13px; font-weight:600; color:var(--muted);">Hrs</span></div>
           <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Across ${Object.keys(cafeRosterSchedules).length || '—'} Operating Outlets</div>
         </div>
 
-        <div class="card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Overtime Utilisation</div>
           <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">18.5 <span style="font-size:13px; font-weight:600; color:var(--muted);">Hrs</span></div>
           <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Approved: 16.0h · Rejected: 2.5h</div>
         </div>
 
-        <div class="card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Manual Adjustment Rate</div>
           <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">2.1%</div>
           <div style="font-size:11.5px; color:#059669; font-weight:600; margin-top:2px;">● Benchmark: &lt; 5% manual edits</div>
@@ -1647,13 +1737,13 @@ function renderAnalyticsSubpanel() {
       <!-- MAIN 2-COLUMN OPERATIONAL ANALYTICS WORKSPACE -->
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(420px, 1fr)); gap:16px;">
         <!-- Card 1: Shift Adherence & Peak Hour Staffing -->
-        <div class="card" style="padding:22px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:22px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
             <div>
               <h3 style="font-size:16px; font-weight:800; margin:0 0 2px; color:var(--ink);">Shift Adherence &amp; Peak Hour Staffing</h3>
               <p style="font-size:12.5px; color:var(--muted); margin:0;">Shift arrival punctuality and peak station coverage</p>
             </div>
-            <span class="status success" style="font-size:10.5px; font-weight:700;">OPTIMAL</span>
+            <span class="z-badge success" style="font-size:10.5px; font-weight:700;">OPTIMAL</span>
           </div>
 
           <div style="display:flex; flex-direction:column; gap:14px; font-size:12.5px; margin-bottom:16px;">
@@ -1693,17 +1783,17 @@ function renderAnalyticsSubpanel() {
         </div>
 
         <!-- Card 2: Outlet-by-Outlet Workforce Performance Comparison Table -->
-        <div class="card" style="padding:22px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+        <div class="z-card" style="padding:22px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
             <div>
               <h3 style="font-size:16px; font-weight:800; margin:0 0 2px; color:var(--ink);">Café Workforce Comparison</h3>
               <p style="font-size:12.5px; color:var(--muted); margin:0;">Outlets performance, OT ratios and health audit</p>
             </div>
-            <span class="status info" style="font-size:10.5px; font-weight:700;">3 CAFÉS</span>
+            <span class="z-badge info" style="font-size:10.5px; font-weight:700;">3 CAFÉS</span>
           </div>
 
           <div class="table-wrap" style="overflow-x:auto;">
-            <table class="data-table" style="width:100%; border-collapse:collapse; font-size:12.5px;">
+            <table class="z-data-table" style="width:100%; border-collapse:collapse; font-size:12.5px;">
               <thead>
                 <tr style="text-align:left; border-bottom:1.5px solid var(--line); background:var(--surface-sunken);">
                   <th style="padding:10px 12px; font-weight:700; white-space:nowrap;">Café Outlet</th>
@@ -1720,7 +1810,7 @@ function renderAnalyticsSubpanel() {
                   </td>
                   <td style="padding:10px 12px; text-align:right; font-family:var(--font-mono); font-weight:700; color:var(--bronze-600);">${(2100 + i * 150).toLocaleString()}.0h</td>
                   <td style="padding:10px 12px; text-align:right; font-family:var(--font-mono); color:#059669; font-weight:700;">${(96.5 + (i % 2)).toFixed(1)}%</td>
-                  <td style="padding:10px 12px; text-align:center;"><span class="status success" style="font-size:10px; font-weight:700;">EXCELLENT</span></td>
+                  <td style="padding:10px 12px; text-align:center;"><span class="z-badge success" style="font-size:10px; font-weight:700;">EXCELLENT</span></td>
                 </tr>
                 `).join('') : `
                 <tr style="border-bottom:1px solid var(--line);">
@@ -1729,7 +1819,7 @@ function renderAnalyticsSubpanel() {
                   </td>
                   <td style="padding:10px 12px; text-align:right; font-family:var(--font-mono); font-weight:700; color:var(--bronze-600);">2,100.0h</td>
                   <td style="padding:10px 12px; text-align:right; font-family:var(--font-mono); color:#059669; font-weight:700;">96.5%</td>
-                  <td style="padding:10px 12px; text-align:center;"><span class="status success" style="font-size:10px; font-weight:700;">EXCELLENT</span></td>
+                  <td style="padding:10px 12px; text-align:center;"><span class="z-badge success" style="font-size:10px; font-weight:700;">EXCELLENT</span></td>
                 </tr>
                 `}
               </tbody>
@@ -1739,13 +1829,13 @@ function renderAnalyticsSubpanel() {
       </div>
 
       <!-- BOTTOM CARD: ABSENTEEISM & ANOMALY DETECTION SUMMARY -->
-      <div class="card" style="padding:20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+      <div class="z-card" style="padding:20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:10px;">
           <div>
             <h3 style="font-size:15.5px; font-weight:800; margin:0 0 2px; color:var(--ink);">Absenteeism, Telemetry &amp; Anomaly Detection</h3>
             <p style="font-size:12px; color:var(--muted); margin:0;">Automated statistical anomaly detection across shifts</p>
           </div>
-          <button class="btn btn-secondary btn-sm" id="export-analytics-btn" type="button" style="font-size:12px; font-weight:600;">
+          <button class="z-btn z-btn-secondary z-btn-sm" id="export-analytics-btn" type="button" style="font-size:12px; font-weight:600;">
             📊 Download Full Analytics (XLSX)
           </button>
         </div>
@@ -1916,6 +2006,10 @@ function rerender(root) {
 }
 
 function wireAttendanceSubpanelActions(root) {
+  if (activeSubTab === "roster") {
+    syncRosterWeek(root);
+  }
+
   // Clickable KPI filters
   root.querySelectorAll(".kpi-card-clickable").forEach((card) => {
     card.addEventListener("click", (e) => {
@@ -2057,6 +2151,7 @@ function wireAttendanceSubpanelActions(root) {
   if (rosterCafeSel) {
     rosterCafeSel.addEventListener("change", (e) => {
       selectedRosterCafe = e.target.value;
+      rosterLoadState.key = "";
       showToast(`Switched roster view to ${CAFE_NAMES[selectedRosterCafe] || selectedRosterCafe}`, "info");
       rerender(root);
     });
@@ -2065,16 +2160,19 @@ function wireAttendanceSubpanelActions(root) {
   // Week Navigation
   root.querySelector("#roster-prev-week-btn")?.addEventListener("click", () => {
     selectedRosterWeekOffset--;
+    rosterLoadState.key = "";
     rerender(root);
   });
 
   root.querySelector("#roster-today-btn")?.addEventListener("click", () => {
     selectedRosterWeekOffset = 0;
+    rosterLoadState.key = "";
     rerender(root);
   });
 
   root.querySelector("#roster-next-week-btn")?.addEventListener("click", () => {
     selectedRosterWeekOffset++;
+    rosterLoadState.key = "";
     rerender(root);
   });
 
@@ -2438,26 +2536,26 @@ function wireAttendanceSubpanelActions(root) {
 // Modal: Detailed Day Attendance & Biometric Audit Trail
 function openDayAttendanceDetailsModal({ root, dayNum, emp, isPresent, isLate, isWeeklyOff, isFuture, statusText }) {
   const dateStr = `Aug ${dayNum}, 2026`;
-  let statusBadge = `<span class="status success" style="font-size:11px; font-weight:700;">🟢 Present · On-Time</span>`;
+  let statusBadge = `<span class="z-badge success" style="font-size:11px; font-weight:700;">🟢 Present · On-Time</span>`;
   let inTime = "06:42 IST";
   let outTime = "15:10 IST";
   let hours = "8.47 hrs";
   let station = "Espresso Station 1 (Synesso MVP)";
 
   if (isWeeklyOff) {
-    statusBadge = `<span class="status neutral" style="font-size:11px; font-weight:700;">🏖️ Weekly Off</span>`;
+    statusBadge = `<span class="z-badge neutral" style="font-size:11px; font-weight:700;">🏖️ Weekly Off</span>`;
     inTime = "—";
     outTime = "—";
     hours = "0.0 hrs";
     station = "Not Scheduled (Mandatory Rest Day)";
   } else if (isFuture) {
-    statusBadge = `<span class="status info" style="font-size:11px; font-weight:700;">📅 Scheduled (Roster Active)</span>`;
+    statusBadge = `<span class="z-badge info" style="font-size:11px; font-weight:700;">📅 Scheduled (Roster Active)</span>`;
     inTime = "06:30 IST (Expected)";
     outTime = "15:00 IST (Expected)";
     hours = "8.5 hrs (Planned)";
     station = "Morning Roastery Rotation";
   } else if (isLate) {
-    statusBadge = `<span class="status warning" style="font-size:11px; font-weight:700;">⚠️ Late Arrival (18m Grace Exceeded)</span>`;
+    statusBadge = `<span class="z-badge warning" style="font-size:11px; font-weight:700;">⚠️ Late Arrival (18m Grace Exceeded)</span>`;
     inTime = "06:48 IST";
     outTime = "15:10 IST";
     hours = "8.37 hrs";
@@ -2538,17 +2636,17 @@ function openResolveExceptionModal(root, exceptionId) {
           </div>
         </div>
 
-        <div class="form-group" style="margin:0;">
+        <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Resolution Action *</label>
-          <select id="modal-resolve-action" class="input" style="font-size:12.5px; width:100%; box-sizing:border-box;">
+          <select id="modal-resolve-action" class="z-input" style="font-size:12.5px; width:100%; box-sizing:border-box;">
             <option value="RESOLVE">RESOLVE (Acknowledge and Clear Exception)</option>
             <option value="DISMISS">DISMISS (Not an operational violation)</option>
           </select>
         </div>
 
-        <div class="form-group" style="margin:0;">
+        <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Mandatory Reason / Notes *</label>
-          <textarea id="modal-resolve-notes" class="input" rows="3" placeholder="e.g. Verified with supervisor; approved prep coverage" style="font-size:12px; width:100%; box-sizing:border-box;" required></textarea>
+          <textarea id="modal-resolve-notes" class="z-input" rows="3" placeholder="e.g. Verified with supervisor; approved prep coverage" style="font-size:12px; width:100%; box-sizing:border-box;" required></textarea>
         </div>
       </div>
     `,
@@ -2603,9 +2701,9 @@ function openCloseTimesheetPeriodModal(root) {
           </ul>
         </div>
 
-        <div class="form-group" style="margin:0;">
+        <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Closure Remarks *</label>
-          <textarea id="modal-close-remarks" class="input" rows="2" placeholder="e.g. Monthly timesheet audited and closed for payroll handoff" style="font-size:12px; width:100%; box-sizing:border-box;"></textarea>
+          <textarea id="modal-close-remarks" class="z-input" rows="2" placeholder="e.g. Monthly timesheet audited and closed for payroll handoff" style="font-size:12px; width:100%; box-sizing:border-box;"></textarea>
         </div>
       </div>
     `,
@@ -2641,30 +2739,30 @@ function openCreateShiftTemplateModal(root, shiftToEdit = null) {
     maxWidth: "520px",
     body: `
       <div style="display:flex; flex-direction:column; gap:14px; font-size:12.5px;">
-        <div class="form-group" style="margin:0;">
+        <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Shift Name *</label>
-          <input type="text" id="modal-shift-name" class="input" placeholder="e.g. Morning Roastery Shift" value="${shiftToEdit?.name || ''}" style="width:100%; box-sizing:border-box; font-size:12.5px;" required />
+          <input type="text" id="modal-shift-name" class="z-input" placeholder="e.g. Morning Roastery Shift" value="${shiftToEdit?.name || ''}" style="width:100%; box-sizing:border-box; font-size:12.5px;" required />
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-          <div class="form-group" style="margin:0;">
+          <div class="z-form-group" style="margin:0;">
             <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Start Time (HH:MM) *</label>
-            <input type="time" id="modal-shift-start" class="input" value="${shiftToEdit?.startTime || '09:00'}" style="width:100%; box-sizing:border-box; font-size:12.5px;" required />
+            <input type="time" id="modal-shift-start" class="z-input" value="${shiftToEdit?.startTime || '09:00'}" style="width:100%; box-sizing:border-box; font-size:12.5px;" required />
           </div>
-          <div class="form-group" style="margin:0;">
+          <div class="z-form-group" style="margin:0;">
             <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">End Time (HH:MM) *</label>
-            <input type="time" id="modal-shift-end" class="input" value="${shiftToEdit?.endTime || '17:30'}" style="width:100%; box-sizing:border-box; font-size:12.5px;" required />
+            <input type="time" id="modal-shift-end" class="z-input" value="${shiftToEdit?.endTime || '17:30'}" style="width:100%; box-sizing:border-box; font-size:12.5px;" required />
           </div>
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-          <div class="form-group" style="margin:0;">
+          <div class="z-form-group" style="margin:0;">
             <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Grace Minutes</label>
-            <input type="number" id="modal-shift-grace" class="input" value="${shiftToEdit?.graceMinutes ?? 15}" min="0" max="60" style="width:100%; box-sizing:border-box; font-size:12.5px;" />
+            <input type="number" id="modal-shift-grace" class="z-input" value="${shiftToEdit?.graceMinutes ?? 15}" min="0" max="60" style="width:100%; box-sizing:border-box; font-size:12.5px;" />
           </div>
-          <div class="form-group" style="margin:0;">
+          <div class="z-form-group" style="margin:0;">
             <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Café Scope</label>
-            <select id="modal-shift-cafe" class="input" style="width:100%; box-sizing:border-box; font-size:12.5px;" ${isCafeAdmin ? 'disabled' : ''}>
+            <select id="modal-shift-cafe" class="z-input" style="width:100%; box-sizing:border-box; font-size:12.5px;" ${isCafeAdmin ? 'disabled' : ''}>
               <option value="">Org-Wide (All Cafés)</option>
               ${cachedCafes.map(c => {
                 const cid = c.cafeId || c.code || c.id || c._id;
@@ -2680,9 +2778,9 @@ function openCreateShiftTemplateModal(root, shiftToEdit = null) {
           <label for="modal-shift-default" style="font-weight:600; color:var(--ink); cursor:pointer;">Set as Default Shift for this café</label>
         </div>
 
-        <div class="form-group" style="margin:0;">
+        <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Description</label>
-          <textarea id="modal-shift-desc" class="input" rows="2" placeholder="Operational details, opening checklist duties..." style="width:100%; box-sizing:border-box; font-size:12px;">${shiftToEdit?.description || ''}</textarea>
+          <textarea id="modal-shift-desc" class="z-input" rows="2" placeholder="Operational details, opening checklist duties..." style="width:100%; box-sizing:border-box; font-size:12px;">${shiftToEdit?.description || ''}</textarea>
         </div>
       </div>
     `,
@@ -2757,14 +2855,14 @@ function openEditAttendanceModal(root, attendanceId) {
           </div>
           <div style="text-align:right;">
             <div style="font-size:11px; color:var(--muted);">Current Status</div>
-            <span class="status info" style="font-size:11px; font-weight:700;">${currentStatus}</span>
+            <span class="z-badge info" style="font-size:11px; font-weight:700;">${currentStatus}</span>
           </div>
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-          <div class="form-group" style="margin:0;">
+          <div class="z-form-group" style="margin:0;">
             <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Attendance Status *</label>
-            <select id="edit-att-status" class="input" style="font-size:12.5px; width:100%;">
+            <select id="edit-att-status" class="z-input" style="font-size:12.5px; width:100%;">
               <option value="CHECKED_IN" ${currentStatus === "CHECKED_IN" ? "selected" : ""}>CHECKED_IN</option>
               <option value="CHECKED_OUT" ${currentStatus === "CHECKED_OUT" ? "selected" : ""}>CHECKED_OUT</option>
               <option value="ON_BREAK" ${currentStatus === "ON_BREAK" ? "selected" : ""}>ON_BREAK</option>
@@ -2776,34 +2874,34 @@ function openEditAttendanceModal(root, attendanceId) {
             </select>
           </div>
 
-          <div class="form-group" style="margin:0;">
+          <div class="z-form-group" style="margin:0;">
             <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Break Minutes</label>
-            <input type="number" id="edit-att-break" class="input" min="0" value="${breakMinutesVal}" style="font-size:12.5px; width:100%;" />
+            <input type="number" id="edit-att-break" class="z-input" min="0" value="${breakMinutesVal}" style="font-size:12.5px; width:100%;" />
           </div>
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-          <div class="form-group" style="margin:0;">
+          <div class="z-form-group" style="margin:0;">
             <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Clock-In Time (IST)</label>
-            <input type="time" id="edit-att-in" class="input" value="${checkInVal}" style="font-size:12.5px; width:100%;" />
+            <input type="time" id="edit-att-in" class="z-input" value="${checkInVal}" style="font-size:12.5px; width:100%;" />
           </div>
 
-          <div class="form-group" style="margin:0;">
+          <div class="z-form-group" style="margin:0;">
             <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Clock-Out Time (IST)</label>
-            <input type="time" id="edit-att-out" class="input" value="${checkOutVal}" style="font-size:12.5px; width:100%;" />
+            <input type="time" id="edit-att-out" class="z-input" value="${checkOutVal}" style="font-size:12.5px; width:100%;" />
           </div>
         </div>
 
-        <div class="form-group" style="margin:0;">
+        <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Approved Overtime (Minutes) · Master Parity</label>
-          <input type="number" id="edit-att-ot" class="input" min="0" value="${approvedOtVal}" style="font-size:12.5px; width:100%;" />
+          <input type="number" id="edit-att-ot" class="z-input" min="0" value="${approvedOtVal}" style="font-size:12.5px; width:100%;" />
         </div>
 
         <!-- Live Recalculation Engine Preview Box -->
         <div id="edit-att-preview-box" style="background:var(--surface-sunken); padding:12px; border-radius:6px; border:1px solid var(--line);">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
             <span style="font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase;">Live Authoritative Recalculation Preview</span>
-            <span class="status info" style="font-size:10px;">ENGINE VERIFIED</span>
+            <span class="z-badge info" style="font-size:10px;">ENGINE VERIFIED</span>
           </div>
           <div id="edit-att-preview-metrics" style="display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; font-size:11.5px; text-align:center;">
             <div style="background:var(--surface); padding:6px; border-radius:4px; border:1px solid var(--line);">
@@ -2825,9 +2923,9 @@ function openEditAttendanceModal(root, attendanceId) {
           </div>
         </div>
 
-        <div class="form-group" style="margin:0;">
+        <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Mandatory Operational Reason for Correction *</label>
-          <textarea id="edit-att-reason" class="input" rows="2" placeholder="e.g. Approved adjustment following timesheet audit / biometric reader glitch" style="font-size:12px; width:100%; resize:none;" required></textarea>
+          <textarea id="edit-att-reason" class="z-input" rows="2" placeholder="e.g. Approved adjustment following timesheet audit / biometric reader glitch" style="font-size:12px; width:100%; resize:none;" required></textarea>
         </div>
       </div>
     `,
@@ -2955,9 +3053,9 @@ async function openScopedManualAttendanceModal(root) {
         </div>
 
         ${!isCafeAdmin ? `
-          <div class="form-group" style="margin:0;">
+          <div class="z-form-group" style="margin:0;">
             <label style="font-weight:700; display:block; margin-bottom:4px;">Target Café*</label>
-            <select id="modal-man-cafe" class="input" style="font-size:12.5px; width:100%;">
+            <select id="modal-man-cafe" class="z-input" style="font-size:12.5px; width:100%;">
               ${cachedCafes.length ? cachedCafes.map(c => {
                 const cid = c.cafeId || c.code || c.id || c._id;
                 return `<option value="${cid}" ${cid === assignedCafe ? "selected" : ""}>${c.name || cid} (${cid})</option>`;
@@ -2966,17 +3064,17 @@ async function openScopedManualAttendanceModal(root) {
           </div>
         ` : ""}
 
-        <div class="form-group" style="margin:0;">
+        <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px;">Target Employee*</label>
-          <select id="modal-man-user" class="input" style="font-size:12.5px; width:100%;">
+          <select id="modal-man-user" class="z-input" style="font-size:12.5px; width:100%;">
             ${renderStaffOptions(assignedCafe)}
           </select>
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-          <div class="form-group" style="margin:0;">
+          <div class="z-form-group" style="margin:0;">
             <label style="font-weight:700; display:block; margin-bottom:4px;">Action Type*</label>
-            <select id="modal-man-event" class="input" style="font-size:12.5px; width:100%;">
+            <select id="modal-man-event" class="z-input" style="font-size:12.5px; width:100%;">
               <option value="CHECK_OUT">Record Check-Out</option>
               <option value="CHECK_IN">Record Check-In</option>
               <option value="FULL_DAY">Full Day (Check-In &amp; Check-Out)</option>
@@ -2984,9 +3082,9 @@ async function openScopedManualAttendanceModal(root) {
             </select>
           </div>
 
-          <div class="form-group" style="margin:0;">
+          <div class="z-form-group" style="margin:0;">
             <label style="font-weight:700; display:block; margin-bottom:4px;">Effective Time (IST)</label>
-            <input type="text" id="modal-man-time" class="input" value="${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}" style="font-family:var(--font-mono); font-size:12.5px; width:100%;" />
+            <input type="text" id="modal-man-time" class="z-input" value="${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}" style="font-family:var(--font-mono); font-size:12.5px; width:100%;" />
           </div>
         </div>
 
@@ -3000,9 +3098,9 @@ async function openScopedManualAttendanceModal(root) {
           </div>
         </div>
 
-        <div class="form-group" style="margin:0;">
+        <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px;">Mandatory Operational Reason*</label>
-          <textarea id="modal-man-reason" class="input" rows="2" placeholder="e.g. Employee forgot to punch out at end of evening rush / Kiosk connection glitch" style="font-size:12px; width:100%; resize:none;" required></textarea>
+          <textarea id="modal-man-reason" class="z-input" rows="2" placeholder="e.g. Employee forgot to punch out at end of evening rush / Kiosk connection glitch" style="font-size:12px; width:100%; resize:none;" required></textarea>
         </div>
       </div>
     `,
@@ -3079,32 +3177,32 @@ function openEditShiftModal({ root, staffIndex, staffId, staffName, dayKey, dayL
         <div>
           <label style="font-weight:700; display:block; margin-bottom:8px; color:var(--ink);">Choose Shift Preset:</label>
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">
-            <button type="button" class="btn btn-ghost shift-preset-btn ${selectedShift === "06:30 - 15:00" ? "btn-primary" : ""}" data-shift="06:30 - 15:00" style="padding:8px 10px; font-size:12px; justify-content:flex-start; text-align:left;">
+            <button type="button" class="z-btn z-btn-ghost shift-preset-btn ${selectedShift === "06:30 - 15:00" ? "z-btn-primary" : ""}" data-shift="06:30 - 15:00" style="padding:8px 10px; font-size:12px; justify-content:flex-start; text-align:left;">
               <div>🌅 <strong>Morning Opening</strong></div>
               <div style="font-size:10.5px; opacity:0.8; font-family:var(--font-mono);">06:30 – 15:00 (8.5h)</div>
             </button>
 
-            <button type="button" class="btn btn-ghost shift-preset-btn ${selectedShift === "10:00 - 18:30" ? "btn-primary" : ""}" data-shift="10:00 - 18:30" style="padding:8px 10px; font-size:12px; justify-content:flex-start; text-align:left;">
+            <button type="button" class="z-btn z-btn-ghost shift-preset-btn ${selectedShift === "10:00 - 18:30" ? "z-btn-primary" : ""}" data-shift="10:00 - 18:30" style="padding:8px 10px; font-size:12px; justify-content:flex-start; text-align:left;">
               <div>☀️ <strong>Mid / Rush Shift</strong></div>
               <div style="font-size:10.5px; opacity:0.8; font-family:var(--font-mono);">10:00 – 18:30 (8.5h)</div>
             </button>
 
-            <button type="button" class="btn btn-ghost shift-preset-btn ${selectedShift === "13:00 - 21:30" ? "btn-primary" : ""}" data-shift="13:00 - 21:30" style="padding:8px 10px; font-size:12px; justify-content:flex-start; text-align:left;">
+            <button type="button" class="z-btn z-btn-ghost shift-preset-btn ${selectedShift === "13:00 - 21:30" ? "z-btn-primary" : ""}" data-shift="13:00 - 21:30" style="padding:8px 10px; font-size:12px; justify-content:flex-start; text-align:left;">
               <div>🌆 <strong>Evening Closing</strong></div>
               <div style="font-size:10.5px; opacity:0.8; font-family:var(--font-mono);">13:00 – 21:30 (8.5h)</div>
             </button>
 
-            <button type="button" class="btn btn-ghost shift-preset-btn ${selectedShift === "21:00 - 05:30" ? "btn-primary" : ""}" data-shift="21:00 - 05:30" style="padding:8px 10px; font-size:12px; justify-content:flex-start; text-align:left;">
+            <button type="button" class="z-btn z-btn-ghost shift-preset-btn ${selectedShift === "21:00 - 05:30" ? "z-btn-primary" : ""}" data-shift="21:00 - 05:30" style="padding:8px 10px; font-size:12px; justify-content:flex-start; text-align:left;">
               <div>🌙 <strong>Night Roastery</strong></div>
               <div style="font-size:10.5px; opacity:0.8; font-family:var(--font-mono);">21:00 – 05:30 (8.5h)</div>
             </button>
 
-            <button type="button" class="btn btn-ghost shift-preset-btn ${selectedShift === "OFF" ? "btn-primary" : ""}" data-shift="OFF" style="padding:8px 10px; font-size:12px; justify-content:flex-start; text-align:left;">
+            <button type="button" class="z-btn z-btn-ghost shift-preset-btn ${selectedShift === "OFF" ? "z-btn-primary" : ""}" data-shift="OFF" style="padding:8px 10px; font-size:12px; justify-content:flex-start; text-align:left;">
               <div>🏖️ <strong>Weekly Off</strong></div>
               <div style="font-size:10.5px; opacity:0.8;">Rest / Weekly Day Off</div>
             </button>
 
-            <button type="button" class="btn btn-ghost shift-preset-btn ${selectedShift === "LEAVE" ? "btn-primary" : ""}" data-shift="LEAVE" style="padding:8px 10px; font-size:12px; justify-content:flex-start; text-align:left;">
+            <button type="button" class="z-btn z-btn-ghost shift-preset-btn ${selectedShift === "LEAVE" ? "z-btn-primary" : ""}" data-shift="LEAVE" style="padding:8px 10px; font-size:12px; justify-content:flex-start; text-align:left;">
               <div>🌴 <strong>Approved Leave</strong></div>
               <div style="font-size:10.5px; opacity:0.8;">Paid Statutory Leave</div>
             </button>
@@ -3116,11 +3214,11 @@ function openEditShiftModal({ root, staffIndex, staffId, staffName, dayKey, dayL
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
             <div>
               <label style="font-size:11px; color:var(--muted); display:block; margin-bottom:2px;">Start Time</label>
-              <input type="time" id="modal-custom-start" class="input" value="${currentShift.includes("-") ? currentShift.split("-")[0].trim() : "07:00"}" style="width:100%; box-sizing:border-box; font-size:12.5px;" />
+              <input type="time" id="modal-custom-start" class="z-input" value="${currentShift.includes("-") ? currentShift.split("-")[0].trim() : "07:00"}" style="width:100%; box-sizing:border-box; font-size:12.5px;" />
             </div>
             <div>
               <label style="font-size:11px; color:var(--muted); display:block; margin-bottom:2px;">End Time</label>
-              <input type="time" id="modal-custom-end" class="input" value="${currentShift.includes("-") ? currentShift.split("-")[1].trim() : "15:30"}" style="width:100%; box-sizing:border-box; font-size:12.5px;" />
+              <input type="time" id="modal-custom-end" class="z-input" value="${currentShift.includes("-") ? currentShift.split("-")[1].trim() : "15:30"}" style="width:100%; box-sizing:border-box; font-size:12.5px;" />
             </div>
           </div>
         </div>
@@ -3142,8 +3240,8 @@ function openEditShiftModal({ root, staffIndex, staffId, staffName, dayKey, dayL
   modalEl.querySelectorAll(".shift-preset-btn").forEach((btn) => {
     btn.addEventListener("click", (e) => {
       selectedShift = e.currentTarget.dataset.shift;
-      modalEl.querySelectorAll(".shift-preset-btn").forEach((b) => b.classList.remove("btn-primary"));
-      e.currentTarget.classList.add("btn-primary");
+      modalEl.querySelectorAll(".shift-preset-btn").forEach((b) => b.classList.remove("z-btn-primary"));
+      e.currentTarget.classList.add("z-btn-primary");
     });
   });
 
@@ -3152,7 +3250,7 @@ function openEditShiftModal({ root, staffIndex, staffId, staffName, dayKey, dayL
   const handleCustomChange = () => {
     if (startIn?.value && endIn?.value) {
       selectedShift = `${startIn.value} - ${endIn.value}`;
-      modalEl.querySelectorAll(".shift-preset-btn").forEach((b) => b.classList.remove("btn-primary"));
+      modalEl.querySelectorAll(".shift-preset-btn").forEach((b) => b.classList.remove("z-btn-primary"));
     }
   };
   startIn?.addEventListener("change", handleCustomChange);
@@ -3171,9 +3269,9 @@ function openAddStaffToRosterModal(root) {
     maxWidth: "520px",
     body: `
       <div style="display:flex; flex-direction:column; gap:14px; font-size:12.5px;">
-        <div class="form-group" style="margin:0;">
+        <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Staff Member *</label>
-          <select id="modal-add-staff-select" class="input" style="font-size:12.5px; width:100%; box-sizing:border-box;">
+          <select id="modal-add-staff-select" class="z-input" style="font-size:12.5px; width:100%; box-sizing:border-box;">
             <option value="EMP-013|Specialist Barista|Barista Specialist">Specialist Barista (EMP-013)</option>
             <option value="EMP-014|Meera Nambiar|Senior Cashier & Hospitality">Meera Nambiar (EMP-014 — Senior Cashier)</option>
             <option value="EMP-015|Arvind Swamy|Roastery Dispatch Lead">Arvind Swamy (EMP-015 — Roastery Dispatch)</option>
@@ -3181,9 +3279,9 @@ function openAddStaffToRosterModal(root) {
           </select>
         </div>
 
-        <div class="form-group" style="margin:0;">
+        <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Default Weekday Shift Rotation *</label>
-          <select id="modal-add-staff-rotation" class="input" style="font-size:12.5px; width:100%; box-sizing:border-box;">
+          <select id="modal-add-staff-rotation" class="z-input" style="font-size:12.5px; width:100%; box-sizing:border-box;">
             <option value="MORNING">Opening Morning (06:30 – 15:00, Sun/Wed OFF)</option>
             <option value="EVENING">Closing Evening (13:00 – 21:30, Sun/Thu OFF)</option>
             <option value="MID">Mid Shift (10:00 – 18:30, Sat/Sun OFF)</option>
@@ -3249,9 +3347,9 @@ function openCreateShiftRosterModal(root) {
           </div>
         </div>
 
-        <div class="form-group" style="margin:0;">
+        <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Target Café *</label>
-          <select id="modal-roster-cafe" class="input" style="font-size:12.5px; width:100%; box-sizing:border-box;">
+          <select id="modal-roster-cafe" class="z-input" style="font-size:12.5px; width:100%; box-sizing:border-box;">
             ${cachedCafes.length ? cachedCafes.map(c => {
               const cid = c.cafeId || c.code || c.id || c._id;
               return `<option value="${cid}">${cid} · ${c.name || 'Outlet'}</option>`;
@@ -3260,13 +3358,13 @@ function openCreateShiftRosterModal(root) {
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-          <div class="form-group" style="margin:0;">
+          <div class="z-form-group" style="margin:0;">
             <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Week Starting Date (Monday) *</label>
-            <input type="date" id="modal-roster-week-start" class="input" value="${defaultMonday}" style="font-size:12.5px; width:100%; box-sizing:border-box;" />
+            <input type="date" id="modal-roster-week-start" class="z-input" value="${defaultMonday}" style="font-size:12.5px; width:100%; box-sizing:border-box;" />
           </div>
-          <div class="form-group" style="margin:0;">
+          <div class="z-form-group" style="margin:0;">
             <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Roster Template *</label>
-            <select id="modal-roster-template" class="input" style="font-size:12.5px; width:100%; box-sizing:border-box;">
+            <select id="modal-roster-template" class="z-input" style="font-size:12.5px; width:100%; box-sizing:border-box;">
               <option value="STANDARD_ROTATING">Standard 2-Shift Rotation (06:30 & 13:00)</option>
               <option value="PEAK_WEEKEND">Peak Weekend Heavy (Extended Roastery Hours)</option>
               <option value="LEAN_SINGLE">Lean Single Shift Coverage</option>
@@ -3274,9 +3372,9 @@ function openCreateShiftRosterModal(root) {
           </div>
         </div>
 
-        <div class="form-group" style="margin:0;">
+        <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Scheduling Notes & Constraints</label>
-          <textarea id="modal-roster-notes" class="input" rows="2" placeholder="e.g. Special training for junior barista on Wednesday afternoon" style="font-size:12px; width:100%; box-sizing:border-box;"></textarea>
+          <textarea id="modal-roster-notes" class="z-input" rows="2" placeholder="e.g. Special training for junior barista on Wednesday afternoon" style="font-size:12px; width:100%; box-sizing:border-box;"></textarea>
         </div>
       </div>
     `,
@@ -3423,15 +3521,15 @@ export function openAttendanceQrModal({ cafeId, cafeName } = {}) {
   };
 
   modal.innerHTML = `
-    <div class="card" id="attendance-qr-card" style="width:100%; max-width:440px; padding:24px; background:var(--bg-surface-1, #18181b); border-radius:var(--radius-lg, 12px); box-shadow:var(--shadow-2xl); border:1px solid var(--border-subtle, #3f3f46); text-align:center; color:var(--text-primary, #f4f4f5);">
+    <div class="z-card" id="attendance-qr-card" style="width:100%; max-width:440px; padding:24px; background:var(--bg-surface-1, #18181b); border-radius:var(--radius-lg, 12px); box-shadow:var(--shadow-2xl); border:1px solid var(--border-subtle, #3f3f46); text-align:center; color:var(--text-primary, #f4f4f5);">
       <div class="flex items-center justify-between" style="margin-bottom:12px;">
         <div style="font-size:15px; font-weight:800; color:var(--brand-gold, #c89d5c); display:flex; align-items:center; gap:6px;">
           <span>📱</span>
           <span>Attendance Punch QR</span>
         </div>
         <div style="display:flex; gap:6px;">
-          <button class="btn btn-xs btn-ghost" id="qr-modal-fullscreen-btn" type="button" title="Toggle Fullscreen" style="font-size:12px;">⛶</button>
-          <button class="btn btn-xs btn-ghost" id="qr-modal-close-btn" type="button" style="font-size:16px;">✕</button>
+          <button class="z-btn z-btn-xs z-btn-ghost" id="qr-modal-fullscreen-btn" type="button" title="Toggle Fullscreen" style="font-size:12px;">⛶</button>
+          <button class="z-btn z-btn-xs z-btn-ghost" id="qr-modal-close-btn" type="button" style="font-size:16px;">✕</button>
         </div>
       </div>
 
@@ -3453,7 +3551,7 @@ export function openAttendanceQrModal({ cafeId, cafeName } = {}) {
 
       <div class="flex justify-between items-center" style="padding:10px 14px; background:var(--bg-surface-2, #27272a); border-radius:8px; font-size:12px;">
         <span>Auto-rotates in: <strong id="qr-modal-timer" style="color:var(--brand-gold, #c89d5c); font-family:var(--font-mono, monospace); font-size:13px;">45s</strong></span>
-        <span id="qr-modal-status" class="badge badge-mint" style="font-size:10.5px;">● ACTIVE</span>
+        <span id="qr-modal-status" class="z-badge z-badge-mint" style="font-size:10.5px;">● ACTIVE</span>
       </div>
     </div>
   `;
@@ -3476,7 +3574,7 @@ export function openAttendanceQrModal({ cafeId, cafeName } = {}) {
 
   async function fetchChallenge() {
     if (statusEl) {
-      statusEl.className = "badge badge-gold";
+      statusEl.className = "z-badge z-badge-gold";
       statusEl.textContent = "● ROTATING";
     }
 
@@ -3489,13 +3587,13 @@ export function openAttendanceQrModal({ cafeId, cafeName } = {}) {
           svgWrap.innerHTML = svg;
         }
         if (statusEl) {
-          statusEl.className = "badge badge-mint";
+          statusEl.className = "z-badge z-badge-mint";
           statusEl.textContent = "● ACTIVE";
         }
       }
     } catch (err) {
       if (statusEl) {
-        statusEl.className = "badge badge-coral";
+        statusEl.className = "z-badge z-badge-coral";
         statusEl.textContent = "● ERROR";
       }
       if (svgWrap) {

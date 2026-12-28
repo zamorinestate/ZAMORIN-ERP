@@ -9,12 +9,12 @@ on:
       staging_frontend_url:
         description: 'Staging Frontend URL to probe'
         required: true
-        default: 'https://zamorin-cafe-erp.vercel.app'
+        default: 'https://13-202-144-116.sslip.io'
         type: string
       staging_backend_url:
         description: 'Staging Backend URL to probe'
         required: true
-        default: 'https://zamorin-cafe-erp-staging.onrender.com'
+        default: 'https://13-202-144-116.sslip.io'
         type: string
       simulate_failure:
         description: 'Simulate alert failure to test notification pipeline (true/false)'
@@ -46,8 +46,8 @@ jobs:
 
       - name: Validate Target URL Safety & Security Policy
         run: |
-          FRONTEND="${{ inputs.staging_frontend_url || 'https://zamorin-cafe-erp.vercel.app' }}"
-          BACKEND="${{ inputs.staging_backend_url || 'https://zamorin-cafe-erp-staging.onrender.com' }}"
+          FRONTEND="${{ inputs.staging_frontend_url || 'https://13-202-144-116.sslip.io' }}"
+          BACKEND="${{ inputs.staging_backend_url || 'https://13-202-144-116.sslip.io' }}"
 
           echo "=== Auditing Synthetic Monitor Targets ==="
           echo "Frontend Target : $FRONTEND"
@@ -72,8 +72,8 @@ jobs:
 
       - name: Execute Synthetic Health & Availability Probe
         env:
-          STAGING_FRONTEND_URL: ${{ inputs.staging_frontend_url || 'https://zamorin-cafe-erp.vercel.app' }}
-          STAGING_BACKEND_URL: ${{ inputs.staging_backend_url || 'https://zamorin-cafe-erp-staging.onrender.com' }}
+          STAGING_FRONTEND_URL: ${{ inputs.staging_frontend_url || 'https://13-202-144-116.sslip.io' }}
+          STAGING_BACKEND_URL: ${{ inputs.staging_backend_url || 'https://13-202-144-116.sslip.io' }}
           SIMULATE_FAILURE: ${{ inputs.simulate_failure || 'false' }}
         run: |
           if [ "${{ inputs.simulate_failure }}" = "true" ]; then

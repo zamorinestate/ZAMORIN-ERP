@@ -54,7 +54,7 @@ export async function openAttendanceEvidenceViewer({ attendanceId, initialType =
 
   modalMount.innerHTML = `
     <div class="modal-backdrop" id="evidence-viewer-backdrop" style="position:fixed;inset:0;background:rgba(12,11,10,0.85);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);">
-      <div class="modal-card card" style="width:680px;max-width:96vw;max-height:92vh;overflow-y:auto;background:var(--surface-raised, #242220);border:1px solid var(--border-subtle, #3d3935);box-shadow:var(--shadow-2xl);border-radius:12px;padding:24px;color:var(--ink, #ede8e1);">
+      <div class="modal-card z-card" style="width:680px;max-width:96vw;max-height:92vh;overflow-y:auto;background:var(--surface-raised, #242220);border:1px solid var(--border-subtle, #3d3935);box-shadow:var(--shadow-2xl);border-radius:12px;padding:24px;color:var(--ink, #ede8e1);">
         <div style="display:flex;align-items:center;justify-content:center;padding:48px 0;">
           <div class="za-spinner" style="width:36px;height:36px;border:3px solid rgba(177,125,56,0.2);border-top-color:var(--primary, #b17d38);border-radius:50%;animation:spin 0.8s linear infinite;"></div>
           <span style="margin-left:14px;font-size:14px;color:var(--muted);">Loading Authoritative Evidence...</span>
@@ -97,7 +97,7 @@ export async function openAttendanceEvidenceViewer({ attendanceId, initialType =
 
       modalMount.innerHTML = `
         <div class="modal-backdrop" id="evidence-viewer-backdrop" style="position:fixed;inset:0;background:rgba(12,11,10,0.85);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);">
-          <div class="modal-card card" style="width:680px;max-width:96vw;max-height:92vh;overflow-y:auto;background:var(--surface-raised, #242220);border:1px solid var(--border-subtle, #3d3935);box-shadow:var(--shadow-2xl);border-radius:12px;padding:24px;color:var(--ink, #ede8e1);">
+          <div class="modal-card z-card" style="width:680px;max-width:96vw;max-height:92vh;overflow-y:auto;background:var(--surface-raised, #242220);border:1px solid var(--border-subtle, #3d3935);box-shadow:var(--shadow-2xl);border-radius:12px;padding:24px;color:var(--ink, #ede8e1);">
             
             <!-- Header -->
             <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:16px;border-bottom:1px solid var(--border-subtle, #33302c);padding-bottom:12px;">
@@ -115,15 +115,15 @@ export async function openAttendanceEvidenceViewer({ attendanceId, initialType =
                   </div>
                 </div>
               </div>
-              <button class="btn btn-xs btn-ghost" id="evidence-close-x" type="button" style="font-size:16px;line-height:1;cursor:pointer;">✕</button>
+              <button class="z-btn z-btn-xs z-btn-ghost" id="evidence-close-x" type="button" style="font-size:16px;line-height:1;cursor:pointer;">✕</button>
             </div>
 
             <!-- Punch Selector Tabs -->
             <div style="display:flex;gap:8px;margin-bottom:16px;">
-              <button class="btn btn-sm ${isCheckIn ? 'btn-primary' : 'btn-secondary'}" id="btn-select-checkin" type="button" style="font-weight:700;">
+              <button class="z-btn z-btn-sm ${isCheckIn ? 'z-btn-primary' : 'z-btn-secondary'}" id="btn-select-checkin" type="button" style="font-weight:700;">
                 🟢 Check-In Evidence
               </button>
-              <button class="btn btn-sm ${!isCheckIn ? 'btn-primary' : 'btn-secondary'}" id="btn-select-checkout" type="button" style="font-weight:700;" ${!data.checkOut ? 'disabled title="Not checked out yet"' : ''}>
+              <button class="z-btn z-btn-sm ${!isCheckIn ? 'z-btn-primary' : 'z-btn-secondary'}" id="btn-select-checkout" type="button" style="font-weight:700;" ${!data.checkOut ? 'disabled title="Not checked out yet"' : ''}>
                 🔴 Check-Out Evidence ${!data.checkOut ? '(Pending)' : ''}
               </button>
             </div>
@@ -183,7 +183,7 @@ export async function openAttendanceEvidenceViewer({ attendanceId, initialType =
 
             <!-- Action Controls -->
             <div style="display:flex;justify-content:flex-end;gap:10px;">
-              <button class="btn btn-sm btn-ghost" id="evidence-close-btn" type="button" style="padding:6px 18px;">Close</button>
+              <button class="z-btn z-btn-sm z-btn-ghost" id="evidence-close-btn" type="button" style="padding:6px 18px;">Close</button>
             </div>
           </div>
         </div>
@@ -244,10 +244,10 @@ export async function openAttendanceEvidenceViewer({ attendanceId, initialType =
   } catch (err) {
     modalMount.innerHTML = `
       <div class="modal-backdrop" style="position:fixed;inset:0;background:rgba(12,11,10,0.85);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;">
-        <div class="modal-card card" style="width:440px;background:var(--surface-raised, #242220);padding:24px;border-radius:12px;border:1px solid var(--border-subtle);text-align:center;">
+        <div class="modal-card z-card" style="width:440px;background:var(--surface-raised, #242220);padding:24px;border-radius:12px;border:1px solid var(--border-subtle);text-align:center;">
           <h3 style="color:var(--coral-400, #f87171);margin-top:0;">Failed to Load Evidence</h3>
           <p style="font-size:13px;color:var(--muted);">${escHtml(err.message || 'Evidence record could not be retrieved.')}</p>
-          <button class="btn btn-sm btn-primary" id="evidence-err-close">Close</button>
+          <button class="z-btn z-btn-sm z-btn-primary" id="evidence-err-close">Close</button>
         </div>
       </div>
     `;

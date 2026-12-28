@@ -20,7 +20,7 @@ const results = [];
 
 // ─── 1. IMPORT GRAPH NEGATIVE CONTROL ─────────────────────────────────────────
 console.log('▶ [TEST 1/4] Running Import Graph Audit Negative Control...');
-const targetJsFile = path.join(ROOT_DIR, 'frontend/src/js/pages/dashboardMaster.js');
+const targetJsFile = path.join(ROOT_DIR, 'frontend/src/js/pages/dashboards/dashboardMaster.js');
 const origJsContent = fs.readFileSync(targetJsFile, 'utf8');
 
 try {

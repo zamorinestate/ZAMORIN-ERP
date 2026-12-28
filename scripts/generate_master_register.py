@@ -23,7 +23,7 @@ def generate_register():
         
         if num in [125, 126, 192, 193, 194]:
             pkg = 'P19'
-            frontend = 'Frontend/src/js/pages/onboardingMigration.js'
+            frontend = 'Frontend/src/js/pages/admin/onboardingMigration.js'
             backend = 'Backend/src/services/controlledDataMigrationService.js, onboardingMigrationRoutes.js'
             model = 'OutletCopyLog, CafeTemplate, Cafe'
             test = 'Backend/test/p19_onboardingTemplatesMigration.test.js'
@@ -31,7 +31,7 @@ def generate_register():
             notes = 'P19 Multi-outlet copy settings, mandatory exclusion safeguards (GSTIN, PAN, terminals), immutable copy logs and history.'
         elif num == 169:
             pkg = 'P19'
-            frontend = 'Frontend/src/js/pages/onboardingMigration.js'
+            frontend = 'Frontend/src/js/pages/admin/onboardingMigration.js'
             backend = 'Backend/src/services/controlledDataMigrationService.js'
             model = 'DataMigrationRun, InventoryLot'
             test = 'Backend/test/p19_onboardingTemplatesMigration.test.js'
@@ -39,7 +39,7 @@ def generate_register():
             notes = 'P19 Opening stock batch migration with strict reconciliation of quantities and integer valuation (paise).'
         elif num == 341:
             pkg = 'P19'
-            frontend = 'Frontend/src/js/pages/onboardingMigration.js'
+            frontend = 'Frontend/src/js/pages/admin/onboardingMigration.js'
             backend = 'Backend/src/services/controlledDataMigrationService.js'
             model = 'DataMigrationRun, Customer'
             test = 'Backend/test/p19_onboardingTemplatesMigration.test.js'
@@ -79,7 +79,7 @@ def generate_register():
             notes = 'Cash open/close, split tenders, cash drops, customer dues tracking, shift handover.'
         elif 93 <= num <= 107:
             pkg = 'P15'
-            frontend = 'Frontend/src/js/pages/channelsFrontService.js'
+            frontend = 'Frontend/src/js/pages/frontdesk/channelsFrontService.js'
             backend = 'Backend/src/services/aggregatorIntakeService.js, channelOperationsController.js'
             model = 'AggregatorOrder, ChannelOrder'
             test = 'Backend/test/p15_channelsQrOrderingFrontService.test.js'
@@ -95,7 +95,7 @@ def generate_register():
             notes = 'Advance deposits, event catering, deferred fulfillment, advance slip tracking.'
         elif 120 <= num <= 139:
             pkg = 'P05'
-            frontend = 'Frontend/src/js/pages/inventory.js'
+            frontend = 'Frontend/src/js/pages/operations/inventory.js'
             backend = 'Backend/src/routes/inventoryRoutes.js, bomDepletionService.js'
             model = 'InventoryItem, BOM, CafeInventoryConfig'
             test = 'Backend/test/p0BC_posAtomicityFefoConcurrency.test.js'
@@ -103,7 +103,7 @@ def generate_register():
             notes = 'Raw materials master, recipes, unit conversions, yield factors, packaging BOM.'
         elif 140 <= num <= 165:
             pkg = 'P06 / P07 / P08'
-            frontend = 'Frontend/src/js/pages/procurement.js'
+            frontend = 'Frontend/src/js/pages/operations/procurement.js'
             backend = 'Backend/src/services/procurementApprovalService.js, grnDeliveryService.js'
             model = 'PurchaseOrder, GoodsReceiptNote, APInvoice'
             test = 'Backend/test/p0D_p1A_grnIdempotencyDiscrepancy.test.js'
@@ -111,7 +111,7 @@ def generate_register():
             notes = 'Replenishment drafts, Cafe Operations approval, vendor dispatch, receiving and GRN matching.'
         elif 166 <= num <= 184:
             pkg = 'P11'
-            frontend = 'Frontend/src/js/pages/inventory.js, quality.js'
+            frontend = 'Frontend/src/js/pages/operations/inventory.js, quality.js'
             backend = 'Backend/src/services/fefoService.js, recallTraceService.js'
             model = 'InventoryLot, WasteLog, NonConformanceReport'
             test = 'Backend/test/p0BC_posAtomicityFefoConcurrency.test.js'
@@ -119,7 +119,7 @@ def generate_register():
             notes = 'Batch tracking, expiry dates, FEFO picking, photo-verified wastage, recall tracing.'
         elif 185 <= num <= 203:
             pkg = 'P11'
-            frontend = 'Frontend/src/js/pages/inventory.js'
+            frontend = 'Frontend/src/js/pages/operations/inventory.js'
             backend = 'Backend/src/routes/stockTransferRoutes.js, inventoryCountService.js'
             model = 'StockTransfer, StockCount, StockMovement'
             test = 'Backend/test/p0D_p1A_grnIdempotencyDiscrepancy.test.js'
@@ -135,7 +135,7 @@ def generate_register():
             notes = '18-report catalogue, daily Z-report, sales vs collections, CSV/PDF exports.'
         elif 226 <= num <= 252:
             pkg = 'P14'
-            frontend = 'Frontend/src/js/pages/customers.js'
+            frontend = 'Frontend/src/js/pages/operations/customers.js'
             backend = 'Backend/src/routes/customerRoutes.js, customerLoyaltyService.js, customerWalletService.js, campaignManagementService.js'
             model = 'Customer, LoyaltyLedger, WalletLedger, GiftCard, MarketingCampaign'
             test = 'Backend/test/p14_customersLoyaltyFeedbackCampaigns.test.js'
@@ -143,7 +143,7 @@ def generate_register():
             notes = 'Customer profiles, unified history, consent & preferences, loyalty rules & ledger, wallet & gift cards, campaigns.'
         elif 253 <= num <= 274:
             pkg = 'P15'
-            frontend = 'Frontend/src/js/pages/channelsFrontService.js'
+            frontend = 'Frontend/src/js/pages/frontdesk/channelsFrontService.js'
             backend = 'Backend/src/services/qrOrderingService.js, tableService.js'
             model = 'DiningTable, TableSession, GuestVerificationChallenge'
             test = 'Backend/test/p15_channelsQrOrderingFrontService.test.js'
@@ -159,7 +159,7 @@ def generate_register():
             notes = 'Explicitly excluded: KDS persona deactivated per Zamorin 4-persona architectural freeze.'
         elif 293 <= num <= 308:
             pkg = 'P15'
-            frontend = 'Frontend/src/js/pages/channelsFrontService.js'
+            frontend = 'Frontend/src/js/pages/frontdesk/channelsFrontService.js'
             backend = 'Backend/src/services/tableReservationService.js, directOrderingService.js, frontServiceTools.js'
             model = 'Reservation, WaitlistEntry, PickupToken, OnlineChannelConfig'
             test = 'Backend/test/p15_channelsQrOrderingFrontService.test.js'
@@ -183,7 +183,7 @@ def generate_register():
             notes = 'P13 Workforce Attendance & Payroll: QR check-in, overnight shift, leave, loans, statutory rules, payslips.'
         elif 326 <= num <= 334:
             pkg = 'P16'
-            frontend = 'Frontend/src/js/pages/tasksApprovals.js, ownerAcademy.js'
+            frontend = 'Frontend/src/js/pages/operations/tasksApprovals.js, ownerAcademy.js'
             backend = 'Backend/src/routes/taskRoutes.js, taskController.js, taskManagementService.js, taskSchedulerService.js, employeeTrainingService.js'
             model = 'Task, TaskTemplate, TaskRecurrenceSchedule, TrainingCourse, EmployeeTraining, StandardOperatingProcedure'
             test = 'Backend/test/p16_tasksTrainingSopLifecycle.test.js'
@@ -218,7 +218,7 @@ def generate_register():
 
         if 93 <= num <= 95:
             pkg = 'P19'
-            frontend = 'Frontend/src/js/pages/onboardingMigration.js'
+            frontend = 'Frontend/src/js/pages/admin/onboardingMigration.js'
             backend = 'Backend/src/services/controlledDataMigrationService.js'
             model = 'DataMigrationRun, Vendor'
             test = 'Backend/test/p19_onboardingTemplatesMigration.test.js'
@@ -226,7 +226,7 @@ def generate_register():
             notes = 'P19 Supplier-material mapping bulk import/export, unit validation, rate validation, and CSV formula injection sanitization.'
         elif 99 <= num <= 104:
             pkg = 'P19'
-            frontend = 'Frontend/src/js/pages/onboardingMigration.js'
+            frontend = 'Frontend/src/js/pages/admin/onboardingMigration.js'
             backend = 'Backend/src/services/controlledDataMigrationService.js'
             model = 'Recipe, GlobalInventoryItem'
             test = 'Backend/test/p19_onboardingTemplatesMigration.test.js'
@@ -250,7 +250,7 @@ def generate_register():
             notes = 'Restaurant electronic tax documents (e-invoice, e-way bill via NIC/IRP portal API).'
         elif num == 4:
             pkg = 'P11'
-            frontend = 'Frontend/src/js/pages/inventory.js (Mobile View)'
+            frontend = 'Frontend/src/js/pages/operations/inventory.js (Mobile View)'
             backend = 'Backend/src/routes/inventoryRoutes.js'
             model = 'InventoryItem, InventoryLot, WasteLog'
             test = 'Backend/test/p0BC_posAtomicityFefoConcurrency.test.js'
@@ -314,7 +314,7 @@ def generate_register():
             notes = 'External payment terminals: UPI soundbox, Hubb Pay, Pine Labs, Razorpay device QR.'
         elif 67 <= num <= 77:
             pkg = 'P14'
-            frontend = 'Frontend/src/js/pages/customers.js'
+            frontend = 'Frontend/src/js/pages/operations/customers.js'
             backend = 'Backend/src/services/customerLoyaltyService.js, customerWalletService.js'
             model = 'Customer, LoyaltyLedger, WalletLedger'
             test = 'Backend/test/p14_customersLoyaltyFeedbackCampaigns.test.js'
@@ -330,7 +330,7 @@ def generate_register():
             notes = 'Customer complaints lifecycle, service recovery without financial bypass, cross-cafe protections.'
         elif 90 <= num <= 105:
             pkg = 'P05 / P06 / P08 / P11'
-            frontend = 'Frontend/src/js/pages/inventory.js, procurement.js'
+            frontend = 'Frontend/src/js/pages/operations/inventory.js, procurement.js'
             backend = 'Backend/src/services/fefoService.js, replenishmentRecommendationService.js'
             model = 'InventoryItem, InventoryLot, PurchaseOrder'
             test = 'Backend/test/p0D_p1A_grnIdempotencyDiscrepancy.test.js'
@@ -395,8 +395,8 @@ def generate_register():
         out.write('- **Frontend Architecture**:\n')
         out.write('  - Navigation: Centralized in `Frontend/src/js/navigation.js` and enforced by `Frontend/src/js/router.js` (106 explicit routing cases).\n')
         out.write('  - State & Caching: In-memory token storage in `apiClient.js` with single-flight deduplication, SWR caching, and automatic mutation cache invalidation.\n')
-        out.write('  - Portfolio Governance UI: Interactive executive workspace in `Frontend/src/js/pages/portfolioGovernance.js` wired to live endpoints.\n')
-        out.write('  - Onboarding & Migration Hub: Comprehensive 4-tab control plane in `Frontend/src/js/pages/onboardingMigration.js`.\n')
+        out.write('  - Portfolio Governance UI: Interactive executive workspace in `Frontend/src/js/pages/insights/portfolioGovernance.js` wired to live endpoints.\n')
+        out.write('  - Onboarding & Migration Hub: Comprehensive 4-tab control plane in `Frontend/src/js/pages/admin/onboardingMigration.js`.\n')
         out.write('  - Accessibility & Tokens: Semantic HTML5, CSS design tokens, WCAG 2.2 AA contrast compliance, and full keyboard navigation.\n\n')
         out.write('- **Backend Architecture**:\n')
         out.write('  - Runtime: Node.js 24 + Express with 75 route files and 80 modular controllers.\n')

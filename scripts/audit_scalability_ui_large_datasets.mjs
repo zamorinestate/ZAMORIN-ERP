@@ -51,7 +51,7 @@ recordCheck('No Unbounded 1,000-Row Static DOM Dump', !componentsJs.includes('<o
 
 // 2. 50,000-Employee Directory UI
 console.log('\n\x1b[36m[2/5] Auditing Workforce Directory for 50,000 Employees...\x1b[0m');
-const employeesPage = fs.readFileSync(path.join(frontendDir, 'pages/employees.js'), 'utf8');
+const employeesPage = fs.readFileSync(path.join(frontendDir, 'pages/people/employees.js'), 'utf8');
 
 const hasEmployeePagination = employeesPage.includes('page') || employeesPage.includes('limit') || employeesPage.includes('renderPagination') || employeesPage.includes('pagination');
 const hasEmployeeSearch = employeesPage.includes('search') || employeesPage.includes('filter');
@@ -61,14 +61,14 @@ recordCheck('Employee Directory Debounced Query Filter', hasEmployeeSearch, 'Ser
 
 // 3. 100,000-Device Admin UI
 console.log('\n\x1b[36m[3/5] Auditing Devices & Sessions UI for 100,000 Devices...\x1b[0m');
-const adminPage = fs.readFileSync(path.join(frontendDir, 'pages/administration.js'), 'utf8');
+const adminPage = fs.readFileSync(path.join(frontendDir, 'pages/admin/administration.js'), 'utf8');
 
 const hasDeviceControls = adminPage.includes('device') || adminPage.includes('status') || adminPage.includes('session');
 recordCheck('Device Admin UI Filter by Cafe / Status', hasDeviceControls, 'Status & Cafe scoped filtering');
 
 // 4. Multi-Café Dashboard Aggregation
 console.log('\n\x1b[36m[4/5] Auditing Multi-Café Dashboard Aggregation...\x1b[0m');
-const dashboardPage = fs.readFileSync(path.join(frontendDir, 'pages/dashboardMaster.js'), 'utf8');
+const dashboardPage = fs.readFileSync(path.join(frontendDir, 'pages/dashboards/dashboardMaster.js'), 'utf8');
 
 const hasDashboardAggregation = dashboardPage.includes('summary') || dashboardPage.includes('kpi') || dashboardPage.includes('overview');
 recordCheck('Dashboard Renders Pre-Aggregated KPI Metrics', hasDashboardAggregation, 'Compact KPI cards without raw transaction dump');

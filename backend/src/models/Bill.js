@@ -1043,9 +1043,18 @@ const billSchema = new mongoose.Schema(
     //              Operations must reconcile manually. Queryable for alert dashboards.
     // 'NOT_ATTEMPTED' = BOM not applicable (no recipe linked).
     // 'ALREADY_DEPLETED' = idempotent replay; depletion skipped safely.
+    // Post-void dispositions below record what happened to stock on cancellation.
     bomDepletionStatus: {
       type: String,
-      enum: ['NOT_ATTEMPTED', 'DEPLETED', 'FAILED', 'ALREADY_DEPLETED'],
+      enum: [
+        'NOT_ATTEMPTED',
+        'DEPLETED',
+        'FAILED',
+        'ALREADY_DEPLETED',
+        'REVERSED',
+        'WASTED_NOT_RETURNED',
+        'VOIDED_NO_RESTOCK',
+      ],
       default: 'NOT_ATTEMPTED',
       index: true,
     },

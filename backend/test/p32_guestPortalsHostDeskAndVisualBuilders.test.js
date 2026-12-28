@@ -466,7 +466,7 @@ test('P32: Guest Portals, Host Desk Reservations, Visual Builders & Service Reco
       totalVisits: 10,
     };
 
-    // Evaluator helper mirroring Frontend/src/js/pages/posTill.js
+    // Evaluator helper mirroring Frontend/src/js/pages/operations/posTill.js
     function evaluateOccasion(customer) {
       if (!customer) return null;
       const now = new Date();

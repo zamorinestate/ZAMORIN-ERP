@@ -774,7 +774,7 @@ test('Staff P2 Product Completion & Hardening Suite', async (suite) => {
   // ─────────────────────────────────────────────────────────────────────────────
 
   await suite.test('P2-SCR-1: announcements.js declares canonical screen badge EMP-SCR-002', () => {
-    const filePath = path.resolve(__dirname, '../../frontend/src/js/pages/announcements.js');
+    const filePath = path.resolve(__dirname, '../../frontend/src/js/pages/people/announcements.js');
     const content = fs.readFileSync(filePath, 'utf8');
 
     assert.ok(content.includes('EMP-SCR-002'), 'announcements.js must have EMP-SCR-002');
@@ -791,11 +791,11 @@ test('Staff P2 Product Completion & Hardening Suite', async (suite) => {
 
   await suite.test('P2-SCR-3: All 5 canonical screen badges match Gate 0 historical reconciliation', () => {
     const screenFiles = [
-      { id: 'EMP-SCR-001', file: '../../frontend/src/js/pages/staffHome.js' },
-      { id: 'EMP-SCR-002', file: '../../frontend/src/js/pages/announcements.js' },
+      { id: 'EMP-SCR-001', file: '../../frontend/src/js/pages/people/staffHome.js' },
+      { id: 'EMP-SCR-002', file: '../../frontend/src/js/pages/people/announcements.js' },
       { id: 'EMP-SCR-003', file: '../../frontend/src/js/modules/attendance/staffAttendance.js' },
-      { id: 'EMP-SCR-004', file: '../../frontend/src/js/pages/staffLeave.js' },
-      { id: 'EMP-SCR-005', file: '../../frontend/src/js/pages/staffLoansAdvances.js' },
+      { id: 'EMP-SCR-004', file: '../../frontend/src/js/pages/people/staffLeave.js' },
+      { id: 'EMP-SCR-005', file: '../../frontend/src/js/pages/people/staffLoansAdvances.js' },
     ];
 
     for (const screen of screenFiles) {
@@ -834,7 +834,7 @@ test('Staff P2 Product Completion & Hardening Suite', async (suite) => {
   });
 
   await suite.test('P2-NAV-4: staffHome.js links roster action to staff-attendance?tab=weekly-roster', () => {
-    const homePath = path.resolve(__dirname, '../../frontend/src/js/pages/staffHome.js');
+    const homePath = path.resolve(__dirname, '../../frontend/src/js/pages/people/staffHome.js');
     const content = fs.readFileSync(homePath, 'utf8');
 
     assert.ok(content.includes('staff-attendance?tab=weekly-roster'), 'staffHome.js must link to weekly-roster tab');
@@ -927,7 +927,7 @@ test('Staff P2 Product Completion & Hardening Suite', async (suite) => {
   });
 
   await suite.test('P2-A11Y-2: staffDocuments.js wires setupModalA11y for upload modal', () => {
-    const docPath = path.resolve(__dirname, '../../frontend/src/js/pages/staffDocuments.js');
+    const docPath = path.resolve(__dirname, '../../frontend/src/js/pages/people/staffDocuments.js');
     const content = fs.readFileSync(docPath, 'utf8');
 
     assert.ok(content.includes('setupModalA11y'), 'staffDocuments.js must import setupModalA11y');
@@ -935,7 +935,7 @@ test('Staff P2 Product Completion & Hardening Suite', async (suite) => {
   });
 
   await suite.test('P2-A11Y-3: employeeProfile.js wires setupModalA11y for edit, inaccuracy, and diagnostics modals', () => {
-    const profPath = path.resolve(__dirname, '../../frontend/src/js/pages/employeeProfile.js');
+    const profPath = path.resolve(__dirname, '../../frontend/src/js/pages/people/employeeProfile.js');
     const content = fs.readFileSync(profPath, 'utf8');
 
     assert.ok(content.includes('setupModalA11y'), 'employeeProfile.js must import setupModalA11y');
@@ -945,7 +945,7 @@ test('Staff P2 Product Completion & Hardening Suite', async (suite) => {
   });
 
   await suite.test('P2-A11Y-4: settingsShared.js wires setupModalA11y for support ticket modals', () => {
-    const setPath = path.resolve(__dirname, '../../frontend/src/js/pages/settingsShared.js');
+    const setPath = path.resolve(__dirname, '../../frontend/src/js/pages/admin/settingsShared.js');
     const content = fs.readFileSync(setPath, 'utf8');
 
     assert.ok(content.includes('setupModalA11y'), 'settingsShared.js must import setupModalA11y');

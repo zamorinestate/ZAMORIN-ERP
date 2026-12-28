@@ -24,6 +24,7 @@ import { startPosPhase3 } from "./utils/posPhase3.js";
 import { installAlertShim } from "./utils/dialogs.js";
 import { NAVIGATION, ROLES, isRouteAllowed } from "./navigation.js";
 import { renderShell, navigate } from "./router.js";
+import { loadCafesForSelector } from "./components.js";
 import {
   apiGet,
   apiPost,
@@ -47,14 +48,19 @@ import {
   wirePasswordResetVerify2,
   renderPasswordResetFinal2,
   wirePasswordResetFinal2,
+  renderForcedPasswordChange2,
+  wireForcedPasswordChange2,
   renderMfaChallenge2,
   wireMfaChallenge2,
   renderRegisterPage2,
   wireRegisterPage2,
+  renderStepUpModal,
+  wireStepUpModal,
+  showStepUpModal,
   showGlassAlert,
   abortActivePasskeyRequests,
 } from "./pages/login2.js?v=3.5.0";
-import { mountPublicCafeGateway } from "./pages/cafeGatewayPage.js";
+import { mountPublicCafeGateway } from "./pages/terminal/cafeGatewayPage.js";
 import "./responsiveAuditor.js";
 
 // =============================================================================
@@ -201,7 +207,9 @@ export function isLocalDevelopmentOrigin() {
   return (
     hostname === "localhost" ||
     hostname === "127.0.0.1" ||
-    hostname === "0.0.0.0"
+    hostname === "0.0.0.0" ||
+    hostname.endsWith(".sslip.io") ||
+    hostname.includes(".sslip.io")
   );
 }
 
@@ -328,6 +336,20 @@ export async function handlePasswordResetFinal({
     organisationId,
     challengeId,
     resetToken,
+    newPassword,
+  });
+
+  return result;
+}
+
+export async function handlePasswordChange({
+  organisationId,
+  currentPassword,
+  newPassword,
+}) {
+  const result = await apiPost("/auth/password/change", {
+    organisationId,
+    currentPassword,
     newPassword,
   });
 
@@ -568,6 +590,33 @@ export function mountAuthScreen(screen = "login", params = {}) {
     wireRegisterPage2(appEl, {
       onLogin: () => mountAuthScreen("login")
     });
+  } else if (screen === "password_change") {
+    appEl.innerHTML = renderForcedPasswordChange2({
+      notice: params.notice || "You must change your password before you can access the system.",
+      email: params.email || "",
+    });
+    wireForcedPasswordChange2(appEl, {
+      onSubmit: async ({ currentPassword, newPassword }) => {
+        await handlePasswordChange({
+          organisationId: params.organisationId || "ZAMORIN",
+          currentPassword,
+          newPassword,
+        });
+        // After successful password change, reload /auth/me to refresh the session
+        // with mustChangePassword cleared, then proceed to dashboard.
+        const payload = await apiGet("/auth/me");
+        if (payload?.data?.user) {
+          applyAuthenticatedUser(payload.data.user);
+          mountAuthScreen("login", { notice: "Password changed successfully. Please sign in again with your new password." });
+        } else {
+          throw new Error("Failed to refresh session after password change.");
+        }
+      },
+      onCancel: () => {
+        clearAllAuthTokens();
+        mountAuthScreen("login", { notice: "Password change was cancelled. You must change your password to access the system." });
+      }
+    });
   }
 }
 
@@ -627,7 +676,21 @@ async function handleCompleteLoginFlow({ organisationId, email, password, rememb
       setAccessToken(accessToken);
     }
     const user = res?.data?.user;
+    const mustChangePassword = Boolean(res?.data?.mustChangePassword || user?.mustChangePassword);
+
     if (user) {
+      if (mustChangePassword) {
+        // If the user must change their password (e.g. first login with temp password),
+        // force the password change screen before allowing access to the dashboard.
+        setAccessToken(accessToken);
+        mountAuthScreen("password_change", {
+          organisationId,
+          email,
+          user,
+          notice: "You must change your password before you can access the system.",
+        });
+        return { passwordChangeRequired: true, user };
+      }
       handleAuthenticatedUserSession(user);
       return { success: true, user };
     }
@@ -792,9 +855,19 @@ function renderLoadingScreen() {
 // =============================================================================
 
 if (isDirectDashboardAllowed()) {
+  // Dev origins (localhost + *.sslip.io) bypass step-up at the backend level,
+  // so this handler is a safety net only.
   setStepUpAuthenticationHandler(
-    async () => Promise.resolve()
+    async () => {
+      showToast("Step-up authentication bypassed on development origin.", "info");
+    }
   );
+} else {
+  // Production: require real step-up (MFA code) before retrying the blocked request.
+  setStepUpAuthenticationHandler(async () => {
+    const { code } = await showStepUpModal();
+    await apiPost("/auth/step-up", { code });
+  });
 }
 
 // =============================================================================
@@ -930,6 +1003,7 @@ async function boot() {
         window.history.replaceState(null, "", `/#${state.route || "dashboard"}`);
       }
     }
+    await loadCafesForSelector();
     renderShell();
     registerServiceWorker().catch(() => {});
     return;
@@ -1019,6 +1093,7 @@ async function boot() {
           window.history.replaceState(null, "", `/#${urlHash || state.route || "dashboard"}`);
         }
       }
+      await loadCafesForSelector();
       renderShell();
       registerServiceWorker().catch(() => {});
       return;

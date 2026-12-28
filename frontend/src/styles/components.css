@@ -159,7 +159,7 @@
   position: fixed;
   bottom: 20px;
   right: 20px;
-  z-index: var(--layer-toast, 9000);
+  z-index: var(--layer-toast, 10000);
   display: flex;
   flex-direction: column;
   gap: 10px;

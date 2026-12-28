@@ -1252,7 +1252,7 @@ describe('PM-02M-R1: 29. LocalStorage Security Audit (SENSITIVE_REPORT_PAYLOAD_S
   it('verifies frontend reportsAnalytics.js does NOT persist sensitive report data to localStorage', () => {
     const fs = require('fs');
     const path = require('path');
-    const frontendFile = path.join(__dirname, '../../frontend/src/js/pages/reportsAnalytics.js');
+    const frontendFile = path.join(__dirname, '../../frontend/src/js/pages/insights/reportsAnalytics.js');
 
     assert.ok(fs.existsSync(frontendFile), 'reportsAnalytics.js must exist');
     const content = fs.readFileSync(frontendFile, 'utf8');

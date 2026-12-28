@@ -45,7 +45,7 @@ test('PM-05 PARITY: 1. Invariant: PRIMARY_MASTER_FUNCTIONAL_SUPERSET = 1', () =>
 
 test('PM-05 PARITY: 2. Invariant: SHARED_CAPABILITY_SINGLE_CANONICAL_IMPLEMENTATION = 1', () => {
   // Verify that frontend personal ledger has a single canonical implementation
-  const personalLedgerFile = path.resolve(__dirname, '../../frontend/src/js/pages/personalLedger.js');
+  const personalLedgerFile = path.resolve(__dirname, '../../frontend/src/js/pages/finance/personalLedger.js');
 
   assert.ok(fs.existsSync(personalLedgerFile), 'personalLedger.js must exist as single canonical implementation');
 

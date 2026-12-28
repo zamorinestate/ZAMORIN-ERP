@@ -408,6 +408,180 @@ class TableService {
   }
 
   /**
+   * Closes an active table session without billing.
+   * Used when a table session was opened but no items were ordered,
+   * or when staff need to release an occupied table without creating a bill.
+   * Frees the table back to AVAILABLE status.
+   */
+  static async closeTableSession({
+    sessionId,
+    tableId,
+    cafeId,
+    organisationId,
+    authContext = {},
+  }) {
+    assertCafeAccess(authContext, cafeId);
+
+    const normCafeId = cafeId.trim().toUpperCase();
+
+    // Build query filter - use sessionId if provided, otherwise look up by tableId
+    const queryFilter = { cafeId: normCafeId, organisationId };
+    if (sessionId) {
+      queryFilter.sessionId = sessionId;
+    } else if (tableId) {
+      queryFilter.tableId = tableId;
+    } else {
+      throw new ApiError(400, 'SESSION_OR_TABLE_ID_REQUIRED', 'Either sessionId or tableId is required.');
+    }
+
+    const session = await TableSession.findOne(queryFilter);
+    if (!session) {
+      throw new ApiError(404, 'SESSION_NOT_FOUND', `Table session not found for ${sessionId || tableId}.`);
+    }
+
+    if (session.status === 'CLOSED' || session.status === 'CANCELLED') {
+      return { session, alreadyClosed: true };
+    }
+
+    session.status = 'CLOSED';
+    session.closedAt = new Date();
+    session.closedByUserId = authContext.userId || null;
+    await session.save();
+
+    // Release table to AVAILABLE
+    await DiningTable.updateOne(
+      { tableId: session.tableId, cafeId: normCafeId, organisationId },
+      { $set: { status: 'AVAILABLE', activeSessionId: null } }
+    );
+
+    await auditService.recordAuditEvent({
+      organisationId,
+      cafeId: normCafeId,
+      actorUserId: authContext.userId || null,
+      actorRole: authContext.role || 'CAFE_ADMIN',
+      module: 'TABLES',
+      action: 'TABLE_SESSION_CLOSED',
+      entityType: 'TABLE_SESSION',
+      entityId: session.sessionId,
+      reason: `Closed table session ${session.tableNumber} without billing`,
+      result: 'SUCCESS',
+    }).catch(() => {});
+
+    return { session, alreadyClosed: false };
+  }
+
+  /**
+   * Add line items to an active table session's rounds.
+   * Used by Captain App "Fire KOT" to add items to a table session.
+   */
+  static async addItemsToSession({
+    tableId,
+    cafeId,
+    organisationId,
+    lineItems = [],
+    authContext = {},
+  }) {
+    assertCafeAccess(authContext, cafeId);
+
+    const normCafeId = cafeId.trim().toUpperCase();
+
+    // Find the table
+    const table = await DiningTable.findOne({
+      tableId,
+      cafeId: normCafeId,
+      organisationId,
+    });
+    if (!table) {
+      throw new ApiError(404, 'TABLE_NOT_FOUND', `Table ${tableId} not found.`);
+    }
+
+    // Find or create an active session for this table
+    let session = await TableSession.findOne({
+      tableId,
+      cafeId: normCafeId,
+      organisationId,
+      status: 'ACTIVE',
+    });
+
+    if (!session) {
+      // No active session - create one
+      session = await TableSession.create({
+        organisationId,
+        cafeId: normCafeId,
+        tableId,
+        tableNumber: table.tableNumber,
+        covers: 1,
+        status: 'ACTIVE',
+        customerName: 'Walk-in Customer',
+        customerPhone: '',
+        sessionId: `SESS-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+        rounds: [],
+        cumulativeTotalPaisa: 0,
+        openedByUserId: authContext.userId || null,
+      });
+    }
+
+    // Add line items as a new round
+    const roundNumber = (session.rounds || []).length + 1;
+    const roundLineItems = lineItems.map((li) => {
+      const rawPrice = Number(li.unitPricePaisa);
+      const unitPricePaisa = Number.isFinite(rawPrice) ? Math.round(rawPrice) : 0;
+      const rawQuantity = Number(li.quantity);
+      const quantity = Number.isFinite(rawQuantity) ? Math.max(1, Math.floor(rawQuantity)) : 1;
+      return {
+        menuItemId: String(li.menuItemId || li.itemId || '').trim().toUpperCase(),
+        itemNameSnapshot: li.itemNameSnapshot || li.name || 'Item',
+        quantity,
+        unitPricePaisa,
+        lineSubtotalPaisa: unitPricePaisa * quantity,
+        taxRatePercent: typeof li.taxRatePercent === 'number' ? li.taxRatePercent : 5,
+        cgstPaisa: 0,
+        sgstPaisa: 0,
+        lineTotalPaisa: unitPricePaisa * quantity,
+        modifiers: li.modifiers || {},
+        variantSnapshot: li.variantSnapshot || null,
+        comboSnapshot: li.comboSnapshot || null,
+        itemNotes: li.itemNotes || '',
+      };
+    });
+    const roundSubtotalPaisa = roundLineItems.reduce((sum, li) => sum + li.lineSubtotalPaisa, 0);
+    const roundTaxPaisa = roundLineItems.reduce((sum, li) => sum + li.cgstPaisa + li.sgstPaisa, 0);
+    const roundTotalPaisa = roundSubtotalPaisa + roundTaxPaisa;
+
+    const round = {
+      roundId: `ROUND-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`,
+      roundNumber,
+      channel: 'TABLE_CAPTAIN',
+      submittedAt: new Date(),
+      lineItems: roundLineItems,
+      roundSubtotalPaisa,
+      roundTaxPaisa,
+      roundTotalPaisa,
+      status: 'RECEIVED',
+    };
+
+    session.rounds.push(round);
+
+    // Update cumulative total
+    session.cumulativeTotalPaisa = (session.cumulativeTotalPaisa || 0) + round.lineItems.reduce(
+      (sum, li) => sum + li.lineSubtotalPaisa,
+      0
+    );
+
+    await session.save();
+
+    // Update table status to OCCUPIED if not already
+    if (table.status !== 'OCCUPIED') {
+      await DiningTable.updateOne(
+        { tableId, cafeId: normCafeId, organisationId },
+        { $set: { status: 'OCCUPIED', activeSessionId: session.sessionId } }
+      );
+    }
+
+    return session;
+  }
+
+  /**
    * F027: Table Merging
    * Merges one or more source tables into a target table, consolidating
    * active sessions, order rounds, line items, and covers.

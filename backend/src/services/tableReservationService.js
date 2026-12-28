@@ -353,6 +353,24 @@ class TableReservationService {
       return existingWaiting; // Idempotently return existing waitlist ticket
     }
 
+    // Waitlist is only for when no tables can accommodate the party.
+    // If an available table fits the party size, seat the walk-in directly instead.
+    const availableTables = await DiningTable.find({
+      organisationId,
+      cafeId: normCafeId,
+      status: 'AVAILABLE',
+      seatingCapacity: { $gte: partyCount },
+    }).lean();
+
+    if (availableTables && availableTables.length > 0) {
+      const tableList = availableTables.map((t) => t.tableNumber).join(', ');
+      throw new ApiError(
+        409,
+        'TABLES_AVAILABLE',
+        `Tables are available (${tableList}). Seat the walk-in party directly instead of waitlisting.`
+      );
+    }
+
     // Determine next sequential queue number for today
     const today = new Date().toISOString().slice(0, 10);
     const countToday = await WaitlistEntry.countDocuments({

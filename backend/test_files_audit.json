@@ -295,6 +295,6 @@
     "vendorPermissionPolicy.test.js"
   ],
   "subdirs": [
-    "integration\\appUpdates.test.js"
+    "integration/appUpdates.test.js"
   ]
 }

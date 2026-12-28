@@ -22,11 +22,11 @@ const path = require('node:path');
 
 const navSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/navigation.js'), 'utf8');
 const routerSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/router.js'), 'utf8');
-const complaintsSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerComplaints.js'), 'utf8');
-const menuPricingSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerMenuPricing.js'), 'utf8');
-const loyaltySource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerCustomerLoyalty.js'), 'utf8');
-const utilitiesWasteSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerUtilitiesWaste.js'), 'utf8');
-const governanceSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerGovernanceDelegation.js'), 'utf8');
+const complaintsSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerComplaints.js'), 'utf8');
+const menuPricingSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerMenuPricing.js'), 'utf8');
+const loyaltySource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerCustomerLoyalty.js'), 'utf8');
+const utilitiesWasteSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerUtilitiesWaste.js'), 'utf8');
+const governanceSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerGovernanceDelegation.js'), 'utf8');
 
 // =============================================================================
 // 1. ROUTE & NAVIGATION ACCESS GOVERNANCE TESTS (Stages 11-15)

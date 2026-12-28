@@ -2,7 +2,7 @@
 // ZAMORIN CAFÉ ERP — SERVICE WORKER (PWA & OFFLINE KIOSK ENGINE)
 // =============================================================================
 
-const CACHE_VERSION = 'zamorin-pwa-v2.9.0-v4.0.0-tailwind';
+const CACHE_VERSION = 'zamorin-pwa-v2.9.0-v4.0.1-tailwind-1.0.4-cachebust-20261212-swfix';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 
@@ -81,9 +81,20 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       caches.match(event.request).then((cached) => {
         const fetchPromise = fetch(event.request).then((networkResponse) => {
+          // Only cache responses with the correct Content-Type for JS/CSS assets.
+          // Prevents caching HTML error pages (e.g. 404 fallbacks) as JS/CSS,
+          // which causes "disallowed MIME type" blank-screen errors on reload.
           if (networkResponse && networkResponse.status === 200) {
-            const clone = networkResponse.clone();
-            caches.open(STATIC_CACHE).then((cache) => cache.put(event.request, clone));
+            const ct = networkResponse.headers.get('content-type') || '';
+            const isJs = url.pathname.endsWith('.js') && ct.includes('javascript');
+            const isCss = url.pathname.endsWith('.css') && ct.includes('css');
+            const isOther = !url.pathname.endsWith('.js') && !url.pathname.endsWith('.css');
+            if (isJs || isCss || isOther) {
+              const clone = networkResponse.clone();
+              caches.open(STATIC_CACHE).then((cache) => cache.put(event.request, clone));
+            } else {
+              console.warn('[SW] Not caching non-asset response for', url.pathname, ct);
+            }
           }
           return networkResponse;
         }).catch(() => cached);

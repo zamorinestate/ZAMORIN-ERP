@@ -14,11 +14,11 @@ function readFrontend(relativePath) {
 
 const navigationSource = readFrontend('navigation.js');
 const routerSource = readFrontend('router.js');
-const pageSource = readFrontend('pages/staffLoansAdvances.js');
+const pageSource = readFrontend('pages/people/staffLoansAdvances.js');
 
 test('Loans/Advances self-service route is wired to the canonical page', () => {
   assert.ok(
-    routerSource.includes('./pages/staffLoansAdvances.js')
+    routerSource.includes('./pages/people/staffLoansAdvances.js')
   );
   assert.ok(
     routerSource.includes('case "staff-loans-advances":')

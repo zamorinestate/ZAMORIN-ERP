@@ -21,9 +21,9 @@ const path = require('node:path');
 
 const navSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/navigation.js'), 'utf8');
 const routerSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/router.js'), 'utf8');
-const foodSafetySource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerFoodSafety.js'), 'utf8');
-const riskAuditSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerRiskAudit.js'), 'utf8');
-const planningSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerPlanning.js'), 'utf8');
+const foodSafetySource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerFoodSafety.js'), 'utf8');
+const riskAuditSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerRiskAudit.js'), 'utf8');
+const planningSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerPlanning.js'), 'utf8');
 
 // =============================================================================
 // 1. ROUTE & NAVIGATION ACCESS GOVERNANCE TESTS (Requirement 35)

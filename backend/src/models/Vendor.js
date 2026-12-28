@@ -484,6 +484,26 @@ const vendorSchema = new mongoose.Schema(
       default: [],
     },
 
+    // ── Cross-Outlet Fallback Supplier Configuration (F145) ──────────────────
+    // Maps each café to a fallback vendor to use when the primary is unavailable.
+    // Per the freeze: this only configures which supplier to fall back to inside
+    // approved substitutes; it never creates POs or bypasses the MASTER approval lifecycle.
+    crossOutletFallback: {
+      type: [
+        {
+          cafeId: { type: String, trim: true, uppercase: true, required: true },
+          fallbackVendorId: { type: String, trim: true, uppercase: true, required: true },
+          fallbackReason: { type: String, trim: true, maxlength: 200, default: '' },
+          isActive: { type: Boolean, default: true },
+          createdBy: { type: String, trim: true, uppercase: true },
+          createdAt: { type: Date, default: Date.now },
+          updatedBy: { type: String, trim: true, uppercase: true },
+          updatedAt: { type: Date },
+        },
+      ],
+      default: [],
+    },
+
     // ── Catalogue, Qualifications, Holds ──────────────────────────────────────
     itemCatalogue: {
       type: [supplierItemCatalogueSchema],
@@ -630,6 +650,41 @@ const vendorSchema = new mongoose.Schema(
     },
 
     lastModifiedByUserId: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: null,
+    },
+
+    // ── Demo provenance ──────────────────────────────────────────────────────
+    // Rows written by the draft generator are flagged so the client can correct
+    // them and so a re-seed never overwrites a client-verified record.
+    dataProvenance: {
+      type: String,
+      enum: ['CLIENT', 'GENERATED', 'CLIENT_CORRECTED'],
+      default: 'CLIENT',
+      index: true,
+    },
+
+    reviewStatus: {
+      type: String,
+      enum: ['DRAFT', 'CONFIRMED'],
+      default: 'CONFIRMED',
+      index: true,
+    },
+
+    draftSeed: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+
+    reviewedAt: {
+      type: Date,
+      default: null,
+    },
+
+    reviewedBy: {
       type: String,
       trim: true,
       uppercase: true,

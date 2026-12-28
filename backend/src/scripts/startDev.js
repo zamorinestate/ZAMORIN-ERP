@@ -43,9 +43,15 @@ async function main() {
   let uri = process.env.MONGODB_URI;
   let mongod = null;
 
+  // FORCE_IN_MEMORY_DB=true skips both the configured URI and the local-port
+  // detection, always spinning up a self-contained mongodb-memory-server.
+  // Used by scripts/audit_api_performance.mjs so benchmarks never depend on
+  // the state of an external/local mongod (e.g. an uninitialized replSet).
+  const forceInMemory = process.env.FORCE_IN_MEMORY_DB === 'true';
+
   // Try primary URI if provided, otherwise detect local or spin up in-memory Mongo
   let connected = false;
-  if (uri && process.env.USE_IN_MEMORY_DB !== 'true') {
+  if (uri && !forceInMemory && process.env.USE_IN_MEMORY_DB !== 'true') {
     try {
       console.log('[dev] Attempting connection to configured MONGODB_URI...');
       await connectDatabase({ uri, serverSelectionTimeoutMs: 2500 });
@@ -58,15 +64,18 @@ async function main() {
   }
 
   if (!connected) {
-    const net = require('net');
-    const isLocalMongo = await new Promise((resolve) => {
-      const socket = new net.Socket();
-      socket.setTimeout(800);
-      socket.on('connect', () => { socket.destroy(); resolve(true); });
-      socket.on('timeout', () => { socket.destroy(); resolve(false); });
-      socket.on('error', () => { resolve(false); });
-      socket.connect(27017, '127.0.0.1');
-    });
+    let isLocalMongo = false;
+    if (!forceInMemory) {
+      const net = require('net');
+      isLocalMongo = await new Promise((resolve) => {
+        const socket = new net.Socket();
+        socket.setTimeout(800);
+        socket.on('connect', () => { socket.destroy(); resolve(true); });
+        socket.on('timeout', () => { socket.destroy(); resolve(false); });
+        socket.on('error', () => { resolve(false); });
+        socket.connect(27017, '127.0.0.1');
+      });
+    }
 
     if (isLocalMongo) {
       uri = 'mongodb://127.0.0.1:27017/zamorin_cafe_erp';

@@ -78,6 +78,16 @@ const {
   reconcileDispatchJob,
   exportSupplierMatrixHandler,
   importSupplierMatrixHandler,
+  // Custom Payment Types (F144)
+  listCustomPaymentTypes,
+  createCustomPaymentType,
+  updateCustomPaymentType,
+  deleteCustomPaymentType,
+  // Cross-Outlet Fallback Supplier (F145)
+  listFallbackSuppliers,
+  createFallbackSupplier,
+  updateFallbackSupplier,
+  deleteFallbackSupplier,
 } = require('../controllers/procurementController');
 
 const UPLOAD_STAGING_DIR = path.join(os.tmpdir(), 'zamorin_procurement_staging');
@@ -526,6 +536,50 @@ router.post(
   '/supplier-matrix/import',
   authorize('PROCUREMENT_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }),
   importSupplierMatrixHandler
+);
+
+  // ── Custom Payment Types (F144) ─────────────────────────────────────────────
+router.get(
+  '/payment-types',
+  authorize('PROCUREMENT_READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),
+  listCustomPaymentTypes
+);
+router.post(
+  '/payment-types',
+  authorize('PROCUREMENT_WRITE', { allowedRoles: ['MASTER', 'OWNER'] }),
+  createCustomPaymentType
+);
+router.patch(
+  '/payment-types/:typeId',
+  authorize('PROCUREMENT_WRITE', { allowedRoles: ['MASTER', 'OWNER'] }),
+  updateCustomPaymentType
+);
+router.delete(
+  '/payment-types/:typeId',
+  authorize('PROCUREMENT_WRITE', { allowedRoles: ['MASTER', 'OWNER'] }),
+  deleteCustomPaymentType
+);
+
+// ── Cross-Outlet Fallback Supplier (F145) ─────────────────────────────────────
+router.get(
+  '/fallback-suppliers',
+  authorize('PROCUREMENT_READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),
+  listFallbackSuppliers
+);
+router.post(
+  '/fallback-suppliers',
+  authorize('PROCUREMENT_WRITE', { allowedRoles: ['MASTER', 'OWNER'] }),
+  createFallbackSupplier
+);
+router.patch(
+  '/fallback-suppliers/:fallbackId',
+  authorize('PROCUREMENT_WRITE', { allowedRoles: ['MASTER', 'OWNER'] }),
+  updateFallbackSupplier
+);
+router.delete(
+  '/fallback-suppliers/:fallbackId',
+  authorize('PROCUREMENT_WRITE', { allowedRoles: ['MASTER', 'OWNER'] }),
+  deleteFallbackSupplier
 );
 
 // ── ZAMORIN AI INVOICE INTELLIGENCE (PHASE 26) ───────────────────────────────

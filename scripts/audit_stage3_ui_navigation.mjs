@@ -75,24 +75,24 @@ assert(pmOnlyBlocked, 'Normal Master is strictly blocked from all Primary-Master
 // 3. Audit Control-Centre Hub Codebases for Button Grids & Subpage Headers
 console.log('\n3. Auditing Control-Centre Button Hub Implementations...');
 const modulesToCheck = [
-  { name: 'Finance & Accounts', path: './frontend/src/js/pages/financeAccounts.js', hubAttr: 'data-fin-hub-tile', backBtn: '#fin-back-to-hub-btn' },
-  { name: 'Customer Directory & Loyalty', path: './frontend/src/js/pages/customers.js', hubAttr: 'data-cust-hub-tile', backBtn: '#cust-back-to-hub-btn' },
-  { name: 'Menu & Recipe Management', path: './frontend/src/js/pages/menuManagement.js', hubAttr: 'data-menu-hub-tile', backBtn: '#menu-back-to-hub-btn' },
-  { name: 'Suppliers & Sourcing', path: './frontend/src/js/pages/vendors.js', hubAttr: 'data-vnd-hub-tile', backBtn: '#vnd-back-to-hub-btn' },
-  { name: 'Payroll Management', path: './frontend/src/js/pages/payrollManagement.js', hubAttr: 'data-payroll-hub-tile', backBtn: '#payroll-back-to-hub-btn' },
-  { name: 'Reports & Analytics', path: './frontend/src/js/pages/reportsAnalytics.js', hubAttr: 'data-analytics-tab', backBtn: '#analytics-back-to-hub-btn' },
-  { name: 'Quality & Compliance', path: './frontend/src/js/pages/quality.js', hubAttr: 'data-quality-hub-tile', backBtn: '#quality-back-to-hub-btn' },
-  { name: 'Assets & Equipment', path: './frontend/src/js/pages/assets.js', hubAttr: 'data-assets-hub-tile', backBtn: '#assets-back-to-hub-btn' },
-  { name: 'Workforce & HRIS', path: './frontend/src/js/pages/employees.js', hubAttr: 'data-workforce-hub-tile', backBtn: '#workforce-back-to-hub-btn' },
-  { name: 'Inventory & Stock', path: './frontend/src/js/pages/inventory.js', hubAttr: 'data-inv-hub-tile', backBtn: '#inv-back-to-hub-btn' },
-  { name: 'Procurement & Purchasing', path: './frontend/src/js/pages/procurement.js', hubAttr: 'data-proc-hub-tile', backBtn: '#proc-back-to-hub-btn' },
-  { name: 'Expenses & Spend', path: './frontend/src/js/pages/expenses.js', hubAttr: 'data-exp-hub-tile', backBtn: '#exp-back-to-hub-btn' },
-  { name: 'Bills & Receipts', path: './frontend/src/js/pages/ownerBills.js', hubAttr: 'data-bills-hub-tile', backBtn: '#bills-back-to-hub-btn' },
-  { name: 'Revenue Share & Outlets', path: './frontend/src/js/pages/revenueShare.js', hubAttr: 'data-rs-hub-tile', backBtn: '#rs-back-to-hub-btn' },
+  { name: 'Finance & Accounts', path: './frontend/src/js/pages/finance/financeAccounts.js', hubAttr: 'data-fin-hub-tile', backBtn: '#fin-back-to-hub-btn' },
+  { name: 'Customer Directory & Loyalty', path: './frontend/src/js/pages/operations/customers.js', hubAttr: 'data-cust-hub-tile', backBtn: '#cust-back-to-hub-btn' },
+  { name: 'Menu & Recipe Management', path: './frontend/src/js/pages/operations/menuManagement.js', hubAttr: 'data-menu-hub-tile', backBtn: '#menu-back-to-hub-btn' },
+  { name: 'Suppliers & Sourcing', path: './frontend/src/js/pages/operations/vendors.js', hubAttr: 'data-vnd-hub-tile', backBtn: '#vnd-back-to-hub-btn' },
+  { name: 'Payroll Management', path: './frontend/src/js/pages/people/payrollManagement.js', hubAttr: 'data-payroll-hub-tile', backBtn: '#payroll-back-to-hub-btn' },
+  { name: 'Reports & Analytics', path: './frontend/src/js/pages/insights/reportsAnalytics.js', hubAttr: 'data-analytics-tab', backBtn: '#analytics-back-to-hub-btn' },
+  { name: 'Quality & Compliance', path: './frontend/src/js/pages/operations/quality.js', hubAttr: 'data-quality-hub-tile', backBtn: '#quality-back-to-hub-btn' },
+  { name: 'Assets & Equipment', path: './frontend/src/js/pages/operations/assets.js', hubAttr: 'data-assets-hub-tile', backBtn: '#assets-back-to-hub-btn' },
+  { name: 'Workforce & HRIS', path: './frontend/src/js/pages/people/employees.js', hubAttr: 'data-workforce-hub-tile', backBtn: '#workforce-back-to-hub-btn' },
+  { name: 'Inventory & Stock', path: './frontend/src/js/pages/operations/inventory.js', hubAttr: 'data-inv-hub-tile', backBtn: '#inv-back-to-hub-btn' },
+  { name: 'Procurement & Purchasing', path: './frontend/src/js/pages/operations/procurement.js', hubAttr: 'data-proc-hub-tile', backBtn: '#proc-back-to-hub-btn' },
+  { name: 'Expenses & Spend', path: './frontend/src/js/pages/finance/expenses.js', hubAttr: 'data-exp-hub-tile', backBtn: '#exp-back-to-hub-btn' },
+  { name: 'Bills & Receipts', path: './frontend/src/js/pages/owner/ownerBills.js', hubAttr: 'data-bills-hub-tile', backBtn: '#bills-back-to-hub-btn' },
+  { name: 'Revenue Share & Outlets', path: './frontend/src/js/pages/finance/revenueShare.js', hubAttr: 'data-rs-hub-tile', backBtn: '#rs-back-to-hub-btn' },
   { name: 'Attendance & Shifts', path: './frontend/src/js/modules/attendance/attendanceShifts.js', hubAttr: 'data-attendance-hub-tile', backBtn: '#attendance-back-to-hub-btn' },
-  { name: 'Administration & Governance', path: './frontend/src/js/pages/administration.js', hubAttr: 'data-admin-hub-tile', backBtn: '#admin-back-to-hub-btn' },
-  { name: 'Devices & Sessions', path: './frontend/src/js/pages/cafeOperationsDevices.js', hubAttr: 'data-devices-hub-tile', backBtn: '#devices-back-to-hub-btn' },
-  { name: 'Universal Settings Hub', path: './frontend/src/js/pages/settingsShared.js', hubAttr: 'data-settings-section', backBtn: '#settings-back-to-hub-btn' }
+  { name: 'Administration & Governance', path: './frontend/src/js/pages/admin/administration.js', hubAttr: 'data-admin-hub-tile', backBtn: '#admin-back-to-hub-btn' },
+  { name: 'Devices & Sessions', path: './frontend/src/js/pages/terminal/cafeOperationsDevices.js', hubAttr: 'data-devices-hub-tile', backBtn: '#devices-back-to-hub-btn' },
+  { name: 'Universal Settings Hub', path: './frontend/src/js/pages/admin/settingsShared.js', hubAttr: 'data-settings-section', backBtn: '#settings-back-to-hub-btn' }
 ];
 
 for (const mod of modulesToCheck) {

@@ -27,6 +27,8 @@ const {
   Vendor,
 } = require('../models/Vendor');
 
+const { CustomPaymentType } = require('../models/CustomPaymentType');
+
 const {
   GlobalInventoryItem,
 } = require('../models/GlobalInventoryItem');
@@ -975,6 +977,26 @@ const receiveOrder = asyncHandler(async (request, response) => {
   const grnItems = [];
   const now = new Date();
 
+  // Batch preload: fetch every delivered item's stock config in ONE query
+  // instead of one findOne per line item (N+1). The map is refreshed from each
+  // $inc result below, so a repeated itemId later in the same GRN observes its
+  // own prior increment — exactly matching the previous read-after-write
+  // behaviour of the per-line findOne.
+  const stockConfigMap = new Map();
+  const preloadedItemIds = [...new Set(
+    deliveries.map((d) => normalizeId(d.itemId)).filter(Boolean)
+  )];
+  if (preloadedItemIds.length > 0) {
+    const preloadedConfigs = await CafeInventoryConfig.find({
+      organisationId: request.auth.organisationId,
+      cafeId: order.cafeId,
+      itemId: { $in: preloadedItemIds },
+    });
+    for (const cfg of preloadedConfigs) {
+      stockConfigMap.set(cfg.itemId, cfg);
+    }
+  }
+
   for (const del of deliveries) {
     const iId = normalizeId(del.itemId);
     const lineItem = order.lineItems.find(
@@ -1033,24 +1055,8 @@ const receiveOrder = asyncHandler(async (request, response) => {
 
     // Only ACCEPTED quantity updates inventory and creates StockMovement
     if (acceptedQty > 0) {
-      let stockConfig = await CafeInventoryConfig.findOne({
-        organisationId: request.auth.organisationId,
-        cafeId: order.cafeId,
-        itemId: iId,
-      });
-
-      if (!stockConfig) {
-        stockConfig = new CafeInventoryConfig({
-          organisationId: request.auth.organisationId,
-          cafeId: order.cafeId,
-          itemId: iId,
-          currentQuantityBase: 0,
-          availableQuantityBase: 0,
-          createdByUserId: request.auth.userId,
-        });
-      }
-
-      const balanceBefore = Number(stockConfig.currentQuantityBase || 0);
+      const stockConfig = stockConfigMap.get(iId);
+      const balanceBefore = Number(stockConfig?.currentQuantityBase || 0);
       const balanceAfter = balanceBefore + acceptedQty;
 
       const movId = await SequenceCounter.generateId({
@@ -1087,7 +1093,7 @@ const receiveOrder = asyncHandler(async (request, response) => {
       await movement.save();
       movementsCreated.push(movId);
 
-      await CafeInventoryConfig.findOneAndUpdate(
+      const updatedStockConfig = await CafeInventoryConfig.findOneAndUpdate(
         {
           organisationId: request.auth.organisationId,
           cafeId: order.cafeId,
@@ -1099,6 +1105,11 @@ const receiveOrder = asyncHandler(async (request, response) => {
         },
         { upsert: true, new: true }
       );
+      if (updatedStockConfig) {
+        // Keep the preloaded map current so a repeated itemId reads its own
+        // just-applied increment (the per-line findOne used to re-read this).
+        stockConfigMap.set(iId, updatedStockConfig);
+      }
 
       // Create InventoryLot in AVAILABLE status
       const lotId = await SequenceCounter.generateId({
@@ -1739,11 +1750,56 @@ const verifyDeliveryAndSubmitBill = asyncHandler(async (request, response) => {
     const fname = file ? file.originalname : (fileName || billDocument?.filename || `vendor_bill_${purchaseOrderId}.pdf`);
     const mtype = file ? file.mimetype : (fileType || billDocument?.mimeType || 'application/pdf');
     const size = file ? file.size : (fileBase64 ? Buffer.from(fileBase64, 'base64').length : (billDocument?.sizeBytes || 1024));
-    let b64Data = null;
+
+    // Resolve the payload bytes (multer staging file or inline body base64).
+    let bytesBuffer = null;
     if (file && fs.existsSync(file.path)) {
-      b64Data = fs.readFileSync(file.path, 'base64');
-    } else {
-      b64Data = fileBase64 || billDocument?.dataBase64 || null;
+      bytesBuffer = await fs.promises.readFile(file.path);
+    } else if (fileBase64 || billDocument?.dataBase64) {
+      bytesBuffer = Buffer.from(fileBase64 || billDocument.dataBase64, 'base64');
+    }
+
+    // Persist through the canonical document storage adapter instead of
+    // embedding base64 in the PurchaseOrder document: inline binaries inflate
+    // every order JSON response, bloat documents toward the 16MB Mongo limit
+    // and replicate across the cluster. The frozen vendor-bill workflow is
+    // unchanged — same submission formats (PDF/JPEG/PNG), same fields, same
+    // download endpoint. If durable storage is unavailable we fall back to the
+    // legacy inline representation so bill submission NEVER fails.
+    let storedPath = '';
+    let storedKey = null;
+    let legacyB64 = null;
+    if (bytesBuffer && bytesBuffer.length > 0) {
+      try {
+        const storageKey = documentStorageAdapter.generateStorageKey({
+          organisationId: request.auth.organisationId,
+          cafeId: order.cafeId,
+          classification: 'procurement_receipts',
+          documentId: attachId,
+          mimeType: mtype,
+        });
+        const putResult = await documentStorageAdapter.put({
+          buffer: bytesBuffer,
+          storageKey,
+          mimeType: mtype,
+          sizeBytes: bytesBuffer.length,
+          organisationId: request.auth.organisationId,
+          metadata: { purchaseOrderId, attachmentId: attachId },
+        });
+        storedPath = putResult.storagePath || '';
+        storedKey = putResult.storageKey || storageKey;
+        // The multer staging file in os.tmpdir() is no longer the source of truth.
+        if (file?.path) {
+          fs.promises.unlink(file.path).catch(() => {});
+        }
+      } catch (storageErr) {
+        console.error(
+          `[procurement] durable receipt storage failed (${storageErr.message}); falling back to inline base64`
+        );
+        storedPath = '';
+        storedKey = null;
+        legacyB64 = bytesBuffer.toString('base64');
+      }
     }
 
     receiptAttachment = {
@@ -1751,8 +1807,9 @@ const verifyDeliveryAndSubmitBill = asyncHandler(async (request, response) => {
       filename: fname,
       mimeType: mtype,
       sizeBytes: size,
-      dataBase64: b64Data,
-      storagePath: file ? file.path : '',
+      dataBase64: legacyB64,
+      storagePath: storedPath,
+      storageKey: storedKey,
       uploadedAt: new Date(),
       uploadedByUserId: request.auth.userId,
       uploadedByRole: request.auth.role,
@@ -1803,6 +1860,25 @@ const verifyDeliveryAndSubmitBill = asyncHandler(async (request, response) => {
       const movementsCreated = [];
       const grnItems = [];
 
+      // Batch preload (inside the transaction): one query for all delivered
+      // items' stock configs instead of one findOne per line (N+1). Refreshed
+      // from each $inc result below so repeated itemIds observe their own prior
+      // increments — identical to the previous per-line read-after-write.
+      const stockConfigMap = new Map();
+      const preloadedItemIds = [...new Set(
+        rawDeliveries.map((d) => normalizeId(d.itemId)).filter(Boolean)
+      )];
+      if (preloadedItemIds.length > 0) {
+        const preloadedConfigs = await CafeInventoryConfig.find({
+          organisationId: request.auth.organisationId,
+          cafeId: freshOrder.cafeId,
+          itemId: { $in: preloadedItemIds },
+        }, null, sessionOpt);
+        for (const cfg of preloadedConfigs) {
+          stockConfigMap.set(cfg.itemId, cfg);
+        }
+      }
+
       // Itemized verification
       for (const del of rawDeliveries) {
         const iId = normalizeId(del.itemId);
@@ -1834,28 +1910,8 @@ const verifyDeliveryAndSubmitBill = asyncHandler(async (request, response) => {
 
         // ── ACTION 1: Automatically add accepted items to inventory ──────────────
         if (acceptedQty > 0) {
-          let stockConfig = await CafeInventoryConfig.findOne(
-            {
-              organisationId: request.auth.organisationId,
-              cafeId: freshOrder.cafeId,
-              itemId: iId,
-            },
-            null,
-            sessionOpt
-          );
-
-          if (!stockConfig) {
-            stockConfig = new CafeInventoryConfig({
-              organisationId: request.auth.organisationId,
-              cafeId: freshOrder.cafeId,
-              itemId: iId,
-              currentQuantityBase: 0,
-              availableQuantityBase: 0,
-              createdByUserId: request.auth.userId,
-            });
-          }
-
-          const balanceBefore = Number(stockConfig.currentQuantityBase || 0);
+          const stockConfig = stockConfigMap.get(iId);
+          const balanceBefore = Number(stockConfig?.currentQuantityBase || 0);
           const balanceAfter = balanceBefore + acceptedQty;
 
           const movId = await SequenceCounter.generateId({
@@ -1893,7 +1949,7 @@ const verifyDeliveryAndSubmitBill = asyncHandler(async (request, response) => {
           await movement.save(sessionOpt);
           movementsCreated.push(movId);
 
-          await CafeInventoryConfig.findOneAndUpdate(
+          const updatedStockConfig = await CafeInventoryConfig.findOneAndUpdate(
             {
               organisationId: request.auth.organisationId,
               cafeId: freshOrder.cafeId,
@@ -1905,6 +1961,11 @@ const verifyDeliveryAndSubmitBill = asyncHandler(async (request, response) => {
             },
             { upsert: true, returnDocument: 'after', ...sessionOpt }
           );
+          if (updatedStockConfig) {
+            // Keep the preloaded map current so a repeated itemId reads its own
+            // just-applied increment (the per-line findOne used to re-read this).
+            stockConfigMap.set(iId, updatedStockConfig);
+          }
 
           const lotId = await SequenceCounter.generateId({
             organisationId: request.auth.organisationId,
@@ -2176,15 +2237,39 @@ const downloadOrderReceiptBill = asyncHandler(async (request, response) => {
   response.setHeader('Content-Disposition', `attachment; filename="${encodeURIComponent(attach.filename || 'vendor_bill.pdf')}"`);
 
   if (attach.dataBase64) {
+    // Legacy attachments (pre storageKey): bytes inline in the document.
     const buf = Buffer.from(attach.dataBase64, 'base64');
     return response.status(200).send(buf);
-  } else if (attach.storagePath && fs.existsSync(attach.storagePath)) {
-    return fs.createReadStream(attach.storagePath).pipe(response);
-  } else {
-    // Fallback: send text representation
-    const textData = `Vendor Bill for PO ${purchaseOrderId}\nAttachment: ${attach.filename}\nUploaded: ${attach.uploadedAt}`;
-    return response.status(200).send(Buffer.from(textData));
   }
+
+  if (attach.storageKey) {
+    // New attachments: stream from the canonical storage adapter
+    // (local disk in dev, GridFS / S3 in production), then send as a buffer —
+    // identical semantics to the legacy dataBase64 branch (payloads are capped
+    // at 15MB and downloads are single-user handoffs).
+    try {
+      const stream = await documentStorageAdapter.getStream({
+        storageKey: attach.storageKey,
+      });
+      const chunks = [];
+      for await (const chunk of stream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      return response.status(200).send(Buffer.concat(chunks));
+    } catch (streamErr) {
+      console.error(
+        `[procurement] attachment stream failed for ${attach.storageKey} (${streamErr.message}); trying legacy storagePath`
+      );
+    }
+  }
+
+  if (attach.storagePath && fs.existsSync(attach.storagePath)) {
+    return fs.createReadStream(attach.storagePath).pipe(response);
+  }
+
+  // Fallback: send text representation
+  const textData = `Vendor Bill for PO ${purchaseOrderId}\nAttachment: ${attach.filename}\nUploaded: ${attach.uploadedAt}`;
+  return response.status(200).send(Buffer.from(textData));
 });
 
 /**
@@ -3448,6 +3533,25 @@ const createGoodsReceipt = asyncHandler(async (request, response) => {
       const grnItems = [];
       const movementsCreated = [];
 
+      // Batch preload (transaction-aware): one query for all inspected items'
+      // stock configs instead of one findOne per line (N+1). Refreshed from
+      // each $inc result below so repeated itemIds observe their own prior
+      // increments — identical to the previous per-line read-after-write.
+      const stockConfigMap = new Map();
+      const preloadedItemIds = [...new Set(
+        items.map((it) => normalizeId(it.itemId)).filter(Boolean)
+      )];
+      if (preloadedItemIds.length > 0) {
+        const preloadedConfigs = await CafeInventoryConfig.find({
+          organisationId: request.auth.organisationId,
+          cafeId: po.cafeId,
+          itemId: { $in: preloadedItemIds },
+        }, null, sessionOpt);
+        for (const cfg of preloadedConfigs) {
+          stockConfigMap.set(cfg.itemId, cfg);
+        }
+      }
+
       try {
         for (const item of items) {
           const itemId = normalizeId(item.itemId);
@@ -3541,16 +3645,12 @@ const createGoodsReceipt = asyncHandler(async (request, response) => {
           }
 
           if (acceptedQty > 0) {
-            let config = await CafeInventoryConfig.findOne({
-              organisationId: request.auth.organisationId,
-              cafeId: po.cafeId,
-              itemId,
-            }, null, sessionOpt);
+            const config = stockConfigMap.get(itemId);
 
             const balanceBefore = config ? (config.currentQuantityBase || 0) : 0;
             const balanceAfter = balanceBefore + acceptedQty;
 
-            await CafeInventoryConfig.findOneAndUpdate(
+            const updatedConfig = await CafeInventoryConfig.findOneAndUpdate(
               {
                 organisationId: request.auth.organisationId,
                 cafeId: po.cafeId,
@@ -3567,6 +3667,11 @@ const createGoodsReceipt = asyncHandler(async (request, response) => {
               },
               { upsert: true, new: true, ...sessionOpt }
             );
+            if (updatedConfig) {
+              // Keep the preloaded map current so a repeated itemId reads its
+              // own just-applied increment (the old findOne re-read this).
+              stockConfigMap.set(itemId, updatedConfig);
+            }
             if (!session) {
               compensatingActions.push(async () => {
                 await CafeInventoryConfig.findOneAndUpdate(
@@ -5971,4 +6076,350 @@ module.exports = {
   _setPoLocksDisabled,
   commitWithRetry,
   executeTransactionWithRetry,
+  listCustomPaymentTypes,
+  createCustomPaymentType,
+  updateCustomPaymentType,
+  deleteCustomPaymentType,
+  listFallbackSuppliers,
+  createFallbackSupplier,
+  updateFallbackSupplier,
+  deleteFallbackSupplier,
 };
+
+// ── Custom Payment Types (F144) ─────────────────────────────────────────────
+
+/**
+ * GET /procurement/payment-types — List custom payment types for organisation.
+ */
+async function listCustomPaymentTypes(req, res) {
+  try {
+    const { organisationId } = req.auth;
+    const types = await CustomPaymentType.find({
+      organisationId,
+      isActive: true,
+    }).sort({ sortOrder: 1, createdAt: 1 }).lean();
+    return res.json({ success: true, types, count: types.length });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'INTERNAL_ERROR', message: err.message });
+  }
+}
+
+/**
+ * POST /procurement/payment-types — Create a custom payment type.
+ */
+async function createCustomPaymentType(req, res) {
+  try {
+    const { organisationId, userId } = req.auth;
+    const { key, label, description = '' } = req.body || {};
+
+    if (!key || !label) {
+      return res.status(400).json({
+        success: false,
+        error: 'VALIDATION_FAILED',
+        message: 'key and label are required.',
+      });
+    }
+
+    const existing = await CustomPaymentType.findOne({ organisationId, key });
+    if (existing) {
+      return res.status(409).json({
+        success: false,
+        error: 'DUPLICATE_KEY',
+        message: `A custom payment type with key '${key}' already exists.`,
+      });
+    }
+
+    const type = await CustomPaymentType.create({
+      organisationId,
+      key,
+      label,
+      description,
+      createdBy: userId,
+      updatedBy: userId,
+    });
+
+    return res.status(201).json({ success: true, type });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'INTERNAL_ERROR', message: err.message });
+  }
+}
+
+/**
+ * PATCH /procurement/payment-types/:typeId — Update a custom payment type.
+ */
+async function updateCustomPaymentType(req, res) {
+  try {
+    const { organisationId, userId } = req.auth;
+    const { typeId } = req.params;
+    const updates = req.body || {};
+
+    const type = await CustomPaymentType.findOne({ _id: typeId, organisationId });
+    if (!type) {
+      return res.status(404).json({
+        success: false,
+        error: 'NOT_FOUND',
+        message: 'Custom payment type not found.',
+      });
+    }
+
+    if (updates.key) {
+      updates.key = String(updates.key).trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+      const duplicate = await CustomPaymentType.findOne({
+        organisationId,
+        key: updates.key,
+        _id: { $ne: typeId },
+      });
+      if (duplicate) {
+        return res.status(409).json({
+          success: false,
+          error: 'DUPLICATE_KEY',
+          message: `A custom payment type with key '${updates.key}' already exists.`,
+        });
+      }
+    }
+
+    updates.updatedBy = userId;
+    const updated = await CustomPaymentType.findOneAndUpdate(
+      { _id: typeId, organisationId },
+      { $set: updates },
+      { new: true, runValidators: true }
+    ).lean();
+
+    return res.json({ success: true, type: updated });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'INTERNAL_ERROR', message: err.message });
+  }
+}
+
+/**
+ * DELETE /procurement/payment-types/:typeId — Archive a custom payment type.
+ */
+async function deleteCustomPaymentType(req, res) {
+  try {
+    const { organisationId } = req.auth;
+    const { typeId } = req.params;
+
+    const type = await CustomPaymentType.findOne({ _id: typeId, organisationId });
+    if (!type) {
+      return res.status(404).json({
+        success: false,
+        error: 'NOT_FOUND',
+        message: 'Custom payment type not found.',
+      });
+    }
+
+    await CustomPaymentType.findOneAndUpdate(
+      { _id: typeId, organisationId },
+      { $set: { isActive: false } }
+    );
+
+    return res.json({ success: true, message: 'Custom payment type archived.' });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'INTERNAL_ERROR', message: err.message });
+  }
+}
+
+// ── Cross-Outlet Fallback Supplier (F145) ───────────────────────────────────
+
+/**
+ * GET /procurement/fallback-suppliers — List fallback supplier configs for organisation.
+ */
+async function listFallbackSuppliers(req, res) {
+  try {
+    const { organisationId } = req.auth;
+    const vendors = await Vendor.find({
+      organisationId,
+      'crossOutletFallback.isActive': true,
+    }).lean();
+
+    const fallbacks = [];
+    for (const v of vendors) {
+      for (const fb of (v.crossOutletFallback || [])) {
+        if (!fb.isActive) continue;
+        fallbacks.push({
+          fallbackId: fb._id || `${v.vendorId}-${fb.cafeId}`,
+          primaryVendorId: v.vendorId,
+          primaryVendorName: v.name,
+          cafeId: fb.cafeId,
+          fallbackVendorId: fb.fallbackVendorId,
+          fallbackReason: fb.fallbackReason || '',
+          isActive: fb.isActive,
+          createdBy: fb.createdBy,
+          createdAt: fb.createdAt,
+          updatedBy: fb.updatedBy,
+          updatedAt: fb.updatedAt,
+        });
+      }
+    }
+
+    return res.json({ success: true, fallbacks, count: fallbacks.length });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'INTERNAL_ERROR', message: err.message });
+  }
+}
+
+/**
+ * POST /procurement/fallback-suppliers — Create a fallback supplier config.
+ */
+async function createFallbackSupplier(req, res) {
+  try {
+    const { organisationId, userId } = req.auth;
+    const { primaryVendorId, cafeId, fallbackVendorId, fallbackReason = '' } = req.body || {};
+
+    if (!primaryVendorId || !cafeId || !fallbackVendorId) {
+      return res.status(400).json({
+        success: false,
+        error: 'VALIDATION_FAILED',
+        message: 'primaryVendorId, cafeId, and fallbackVendorId are required.',
+      });
+    }
+
+    const primaryVendor = await Vendor.findOne({ vendorId: primaryVendorId, organisationId });
+    if (!primaryVendor) {
+      return res.status(404).json({
+        success: false,
+        error: 'NOT_FOUND',
+        message: 'Primary vendor not found.',
+      });
+    }
+
+    const fallbackVendor = await Vendor.findOne({ vendorId: fallbackVendorId, organisationId });
+    if (!fallbackVendor) {
+      return res.status(404).json({
+        success: false,
+        error: 'NOT_FOUND',
+        message: 'Fallback vendor not found.',
+      });
+    }
+
+    if (String(primaryVendorId).toUpperCase() === String(fallbackVendorId).toUpperCase()) {
+      return res.status(400).json({
+        success: false,
+        error: 'VALIDATION_FAILED',
+        message: 'Primary and fallback vendor must be different.',
+      });
+    }
+
+    // Check for duplicate cafe+primary combination
+    const existing = primaryVendor.crossOutletFallback?.find(
+      (fb) => String(fb.cafeId).toUpperCase() === String(cafeId).toUpperCase() && fb.isActive
+    );
+    if (existing) {
+      return res.status(409).json({
+        success: false,
+        error: 'DUPLICATE_ENTRY',
+        message: `An active fallback already exists for cafe ${cafeId} under vendor ${primaryVendorId}.`,
+      });
+    }
+
+    primaryVendor.crossOutletFallback.push({
+      cafeId: String(cafeId).toUpperCase(),
+      fallbackVendorId: String(fallbackVendorId).toUpperCase(),
+      fallbackReason,
+      isActive: true,
+      createdBy: userId,
+      createdAt: new Date(),
+      updatedBy: userId,
+      updatedAt: new Date(),
+    });
+
+    await primaryVendor.save();
+
+    return res.status(201).json({
+      success: true,
+      fallback: primaryVendor.crossOutletFallback[primaryVendor.crossOutletFallback.length - 1],
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'INTERNAL_ERROR', message: err.message });
+  }
+}
+
+/**
+ * PATCH /procurement/fallback-suppliers/:fallbackId — Update a fallback supplier config.
+ * fallbackId format: VENDORID-CAFEID
+ */
+async function updateFallbackSupplier(req, res) {
+  try {
+    const { organisationId, userId } = req.auth;
+    const { fallbackId } = req.params;
+    const { fallbackVendorId, fallbackReason, isActive } = req.body || {};
+
+    const [primaryVendorId, cafeId] = String(fallbackId).split('-');
+
+    const vendor = await Vendor.findOne({ vendorId: primaryVendorId, organisationId });
+    if (!vendor) {
+      return res.status(404).json({
+        success: false,
+        error: 'NOT_FOUND',
+        message: 'Primary vendor not found.',
+      });
+    }
+
+    const fbIndex = vendor.crossOutletFallback?.findIndex(
+      (fb) => String(fb.cafeId).toUpperCase() === String(cafeId).toUpperCase()
+    );
+    if (fbIndex === -1 || !vendor.crossOutletFallback[fbIndex]) {
+      return res.status(404).json({
+        success: false,
+        error: 'NOT_FOUND',
+        message: 'Fallback supplier config not found.',
+      });
+    }
+
+    const fb = vendor.crossOutletFallback[fbIndex];
+
+    if (fallbackVendorId) {
+      const fallbackVendor = await Vendor.findOne({ vendorId: fallbackVendorId, organisationId });
+      if (!fallbackVendor) {
+        return res.status(404).json({
+          success: false,
+          error: 'NOT_FOUND',
+          message: 'Fallback vendor not found.',
+        });
+      }
+      fb.fallbackVendorId = String(fallbackVendorId).toUpperCase();
+    }
+
+    if (fallbackReason !== undefined) fb.fallbackReason = fallbackReason;
+    if (isActive !== undefined) fb.isActive = Boolean(isActive);
+    fb.updatedBy = userId;
+    fb.updatedAt = new Date();
+
+    await vendor.save();
+
+    return res.json({ success: true, fallback: fb });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'INTERNAL_ERROR', message: err.message });
+  }
+}
+
+/**
+ * DELETE /procurement/fallback-suppliers/:fallbackId — Archive a fallback supplier config.
+ */
+async function deleteFallbackSupplier(req, res) {
+  try {
+    const { organisationId } = req.auth;
+    const { fallbackId } = req.params;
+
+    const [primaryVendorId, cafeId] = String(fallbackId).split('-');
+
+    const vendor = await Vendor.findOne({ vendorId: primaryVendorId, organisationId });
+    if (!vendor) {
+      return res.status(404).json({
+        success: false,
+        error: 'NOT_FOUND',
+        message: 'Primary vendor not found.',
+      });
+    }
+
+    vendor.crossOutletFallback = (vendor.crossOutletFallback || []).filter(
+      (fb) => !(String(fb.cafeId).toUpperCase() === String(cafeId).toUpperCase() && fb.isActive)
+    );
+
+    await vendor.save();
+
+    return res.json({ success: true, message: 'Fallback supplier archived.' });
+  } catch (err) {
+    return res.status(500).json({ success: false, error: 'INTERNAL_ERROR', message: err.message });
+  }
+}

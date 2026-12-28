@@ -142,7 +142,7 @@
   --layer-drawer: 600;
   --layer-modal: 700;
   --layer-critical-dialog: 800;
-  --layer-toast: 900;
+  --layer-toast: 10000;
 
   /* ---- Mobile & Safe Area Tokens ---- */
   --sat: env(safe-area-inset-top, 0px);

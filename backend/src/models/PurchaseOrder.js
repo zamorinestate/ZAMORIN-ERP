@@ -339,6 +339,12 @@ const receiptAttachmentSchema = new mongoose.Schema(
     mimeType: { type: String, required: true, trim: true },
     sizeBytes: { type: Number, min: 0, default: 0 },
     storagePath: { type: String, trim: true, default: '' },
+    // Canonical storage-adapter key (local disk / GridFS / S3). New attachments
+    // persist bytes outside the document and stream through the adapter; the
+    // adapter read path is authoritative when present.
+    storageKey: { type: String, trim: true, default: null },
+    // Legacy field only: pre-2026-12 attachments inline their bytes here. New
+    // writes MUST keep this null (no base64 binaries in documents/JSON).
     dataBase64: { type: String, default: null },
     uploadedAt: { type: Date, default: Date.now },
     uploadedByUserId: { type: String, required: true, trim: true, uppercase: true },

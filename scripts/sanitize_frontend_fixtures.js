@@ -44,7 +44,7 @@ replaceInFile('frontend/src/js/modules/attendance/attendanceShifts.js', [
 ]);
 
 // 3. administration.js
-replaceInFile('frontend/src/js/pages/administration.js', [
+replaceInFile('frontend/src/js/pages/admin/administration.js', [
   { from: 'Dawn Roast — Koramangala', to: 'Main Outlet' },
   { from: 'Indiranagar Central', to: 'Branch Outlet' },
   { from: 'placeholder="e.g. Dawn Roast — Koramangala"', to: 'placeholder="e.g. Main Outlet"' },
@@ -52,17 +52,17 @@ replaceInFile('frontend/src/js/pages/administration.js', [
 ]);
 
 // 4. employeeProfile.js
-replaceInFile('frontend/src/js/pages/employeeProfile.js', [
+replaceInFile('frontend/src/js/pages/people/employeeProfile.js', [
   { from: 'role === "STAFF" ? "Rahul" : (role === "CAFE_ADMIN" ? "Ananya" : "Zamorin User")', to: 'role === "STAFF" ? "Staff Member" : (role === "CAFE_ADMIN" ? "Cafe Admin" : "Zamorin User")' }
 ]);
 
 // 5. financeAccounts.js
-replaceInFile('frontend/src/js/pages/financeAccounts.js', [
+replaceInFile('frontend/src/js/pages/finance/financeAccounts.js', [
   { from: 'placeholder="e.g. Roastery Milk Depot or Coffee Importers"', to: 'placeholder="e.g. Vendor Name"' }
 ]);
 
 // 6. payrollManagement.js
-replaceInFile('frontend/src/js/pages/payrollManagement.js', [
+replaceInFile('frontend/src/js/pages/people/payrollManagement.js', [
   { from: '["EU-0012", "Rahul Menon", "Head Barista", "25000", "28500"]', to: '["EU-0001", "Staff Member", "Barista", "25000", "28500"]' },
   { from: '["EU-0015", "Priya Nair", "Shift Supervisor", "32000", "36500"]', to: '["EU-0002", "Staff Member", "Supervisor", "32000", "36500"]' },
   { from: '["EU-0012", "Rahul Menon", "342000", "12500", "41040", "13680"]', to: '["EU-0001", "Staff Member", "342000", "12500", "41040", "13680"]' },

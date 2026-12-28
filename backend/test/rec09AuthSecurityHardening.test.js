@@ -423,7 +423,7 @@ test('14. password paste/autofill not blocked structurally in templates', () => 
     };
 
     checkFile(path.join(frontendDir, 'login.html'));
-    checkFile(path.join(frontendDir, 'src', 'js', 'pages', 'settingsShared.js'));
+    checkFile(path.join(frontendDir, 'src', 'js', 'pages', 'admin', 'settingsShared.js'));
   }
   assert.ok(true);
 });

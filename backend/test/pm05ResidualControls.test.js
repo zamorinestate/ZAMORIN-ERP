@@ -39,7 +39,7 @@ test('PM-05 CONTROLS: 1. Zero Dead Controls - Primary Master Navigation Map Inte
 });
 
 test('PM-05 CONTROLS: 2. Zero Misrepresented Controls - Personal Ledger Wire Functions', () => {
-  const ledgerFile = path.resolve(__dirname, '../../frontend/src/js/pages/personalLedger.js');
+  const ledgerFile = path.resolve(__dirname, '../../frontend/src/js/pages/finance/personalLedger.js');
   assert.ok(fs.existsSync(ledgerFile), 'personalLedger.js must exist');
 
   const content = fs.readFileSync(ledgerFile, 'utf8');
@@ -66,7 +66,7 @@ test('PM-05 CONTROLS: 2. Zero Misrepresented Controls - Personal Ledger Wire Fun
 });
 
 test('PM-05 CONTROLS: 3. No Hardcoded Seed ID Fallbacks in Production Code', () => {
-  const ledgerFile = path.resolve(__dirname, '../../frontend/src/js/pages/personalLedger.js');
+  const ledgerFile = path.resolve(__dirname, '../../frontend/src/js/pages/finance/personalLedger.js');
   const content = fs.readFileSync(ledgerFile, 'utf8');
 
   // PRODUCTION_HARDCODED_ID_FALLBACK = 0

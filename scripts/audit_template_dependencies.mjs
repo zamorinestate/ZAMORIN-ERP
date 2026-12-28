@@ -112,7 +112,7 @@ async function runTemplateAudit() {
 
   // Test 4: Frontend Reports Analytics ZURF Export Controller & Modal
   totalTemplatesAudited++;
-  const feReportsPath = path.join(ROOT_DIR, 'frontend/src/js/pages/reportsAnalytics.js');
+  const feReportsPath = path.join(ROOT_DIR, 'frontend/src/js/pages/insights/reportsAnalytics.js');
   assert.ok(fs.existsSync(feReportsPath), 'reportsAnalytics.js must exist');
   const feReportsContent = fs.readFileSync(feReportsPath, 'utf8');
   assert.ok(feReportsContent.includes('/reports/export'), 'Reports page must wire export API endpoint');
@@ -122,7 +122,7 @@ async function runTemplateAudit() {
 
   // Test 5: Receipt Template & Formatting Integrity
   totalTemplatesAudited++;
-  const posBillingPage = path.join(ROOT_DIR, 'frontend/src/js/pages/posTill.js');
+  const posBillingPage = path.join(ROOT_DIR, 'frontend/src/js/pages/operations/posTill.js');
   assert.ok(fs.existsSync(posBillingPage), 'posTill.js must exist');
   const posContent = fs.readFileSync(posBillingPage, 'utf8');
   assert.ok(posContent.includes('receipt') || posContent.includes('Receipt') || posContent.includes('bill'), 'POS billing must have receipt/bill support');
@@ -131,7 +131,7 @@ async function runTemplateAudit() {
 
   // Test 6: Payslip Template & Earnings / Deductions Breakdown
   totalTemplatesAudited++;
-  const payslipPage = path.join(ROOT_DIR, 'frontend/src/js/pages/staffPayslips.js');
+  const payslipPage = path.join(ROOT_DIR, 'frontend/src/js/pages/people/staffPayslips.js');
   assert.ok(fs.existsSync(payslipPage), 'staffPayslips.js must exist');
   const payslipContent = fs.readFileSync(payslipPage, 'utf8');
   assert.ok(payslipContent.includes('gross') || payslipContent.includes('deductions') || payslipContent.includes('net'), 'Payslip must have gross/deductions/net breakdown');

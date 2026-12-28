@@ -120,7 +120,7 @@ export function renderSessionManagement({
                 <div style="flex:1; min-width:0;">
                   <div style="color:#fff; font-size:12.5px; font-weight:600; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
                     ${escapeHtml(device.deviceName || "Unknown device")}
-                    ${current ? `<span class="pill pill-mint">This device</span>` : ""}
+                    ${current ? `<span class="z-pill z-pill-mint">This device</span>` : ""}
                   </div>
                   ${details ? `<div class="muted-white" style="font-size:11px; margin-top:3px;">${escapeHtml(details)}</div>` : ""}
                   <div class="muted-white" style="font-size:10.5px; margin-top:3px;">
@@ -131,7 +131,7 @@ export function renderSessionManagement({
                     : ""}
                 </div>
                 <button
-                  class="btn btn-ghost btn-sm"
+                  class="z-btn z-btn-ghost z-btn-sm"
                   data-session-id="${escapeHtml(session.sessionId)}"
                   data-session-current="${current ? "true" : "false"}"
                   title="${current ? "Sign out from this device" : "Revoke access for this device"}"
@@ -152,7 +152,7 @@ export function renderSessionManagement({
     || sessionState === SESSION_STATES.LOADED_EMPTY;
 
   return `
-    <div class="glass" style="padding:20px; margin-top:16px;" id="session-management-card">
+    <div class="z-card" style="padding:20px; margin-top:16px;" id="session-management-card">
       <div class="flex justify-between items-center" style="margin-bottom:4px;">
         <div>
           <div style="color:#fff; font-weight:600; font-size:13.5px;">Active Sessions &amp; Devices</div>
@@ -164,7 +164,7 @@ export function renderSessionManagement({
           </div>
         </div>
         <button
-          class="btn btn-ghost btn-sm"
+          class="z-btn z-btn-ghost z-btn-sm"
           data-session-refresh
           ${isLoading ? "disabled" : ""}
           type="button"
@@ -178,10 +178,10 @@ export function renderSessionManagement({
       ${showSignOutAll ? `
         <div class="flex justify-end" style="margin-top:14px; gap:8px; flex-wrap:wrap;">
           ${sessionState === SESSION_STATES.LOADED_WITH_SESSIONS ? `
-            <button class="btn btn-ghost btn-sm" data-session-revoke-others type="button">
+            <button class="z-btn z-btn-ghost z-btn-sm" data-session-revoke-others type="button">
               Sign out other devices
             </button>` : ""}
-          <button class="btn btn-ghost btn-sm" data-session-logout-all type="button">
+          <button class="z-btn z-btn-ghost z-btn-sm" data-session-logout-all type="button">
             Sign out all devices
           </button>
         </div>` : ""}

@@ -165,6 +165,40 @@ const foodSafetyTemperatureRuleSchema = new mongoose.Schema(
       trim: true,
       uppercase: true,
     },
+    // ── Demo provenance ──────────────────────────────────────────────────────
+    // Rows written by the draft generator are flagged so the client can correct
+    // them and so a re-seed never overwrites a client-verified record.
+    dataProvenance: {
+      type: String,
+      enum: ['CLIENT', 'GENERATED', 'CLIENT_CORRECTED'],
+      default: 'CLIENT',
+      index: true,
+    },
+
+    reviewStatus: {
+      type: String,
+      enum: ['DRAFT', 'CONFIRMED'],
+      default: 'CONFIRMED',
+      index: true,
+    },
+
+    draftSeed: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+
+    reviewedAt: {
+      type: Date,
+      default: null,
+    },
+
+    reviewedBy: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: null,
+    },
   },
   {
     timestamps: true,

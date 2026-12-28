@@ -725,6 +725,8 @@ const createBill = asyncHandler(async (request, response) => {
     businessDate,
     status: shouldComplete ? 'COMPLETED' : 'OPEN',
     cashierUserId: request.auth.userId,
+    saleAttemptId: normalizeId(request.body?.saleAttemptId)
+      || (effectiveIdempotencyKey ? `SALE-${effectiveIdempotencyKey}` : `SALE-${seqId}`),
     correlationId: effectiveIdempotencyKey || request.correlationId || null,
   });
 

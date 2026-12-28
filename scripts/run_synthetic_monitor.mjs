@@ -24,8 +24,8 @@ import http from 'node:http';
 import https from 'node:https';
 import { fileURLToPath } from 'node:url';
 
-const DEFAULT_FRONTEND = process.env.STAGING_FRONTEND_URL || 'https://zamorin-cafe-erp.vercel.app';
-const DEFAULT_BACKEND  = process.env.STAGING_BACKEND_URL  || 'https://zamorin-cafe-erp-staging.onrender.com';
+const DEFAULT_FRONTEND = process.env.STAGING_FRONTEND_URL || 'https://13-202-144-116.sslip.io';
+const DEFAULT_BACKEND  = process.env.STAGING_BACKEND_URL  || 'https://13-202-144-116.sslip.io';
 
 const DISALLOWED_TARGET_PATTERNS = [
   /^https?:\/\/localhost/i,

@@ -59,7 +59,7 @@ async function calculateSalesMetrics({ organisationId, cafeScope, dateFrom, date
   const menuItemMap = {};
   if (mongoose.connection?.readyState === 1 || MenuItem.find !== mongoose.Model.find) {
     try {
-      const items = await MenuItem.find({ organisationId }).select('menuItemId name category currentPricePaisa variants').lean();
+      const items = await MenuItem.find({ organisationId }).select('menuItemId name category subcategory currentPricePaisa variants').lean();
       for (const it of items) {
         if (it.menuItemId) menuItemMap[it.menuItemId.toUpperCase()] = it;
         if (it.name) menuItemMap[it.name.toLowerCase()] = it;
@@ -267,6 +267,8 @@ async function _computePeriodSales({ organisationId, cafeScope, dateFrom, dateTo
   let splitTenderTotalPaisa = 0;
   const discountByCafeMap = {};
   const discountByCategoryMap = {};
+  const discountBySubcategoryMap = {};
+  const subcategoryMap = {};
   const discountByItemMap = {};
   const discountByOperatorMap = {};
   const refundByCafeMap = {};
@@ -624,6 +626,31 @@ async function _computePeriodSales({ organisationId, cafeScope, dateFrom, dateTo
         discountByCategoryMap[category] = (discountByCategoryMap[category] || 0) + liDiscount;
       }
 
+      // Sub-category Aggregates (category → sub-category hierarchy)
+      const subcategory = masterItem.subcategory || 'UNSPECIFIED';
+      const subCatKey = `${category}::${subcategory}`;
+      if (!subcategoryMap[subCatKey]) {
+        subcategoryMap[subCatKey] = {
+          category,
+          subcategory,
+          quantity: 0,
+          grossSalesPaisa: 0,
+          netSalesPaisa: 0,
+          discountPaisa: 0,
+          refundPaisa: 0,
+          billCount: 0,
+          distinctItems: new Set(),
+        };
+      }
+      subcategoryMap[subCatKey].quantity += qty;
+      subcategoryMap[subCatKey].grossSalesPaisa += liGross;
+      subcategoryMap[subCatKey].netSalesPaisa += liSubtotal;
+      subcategoryMap[subCatKey].discountPaisa += liDiscount;
+      subcategoryMap[subCatKey].distinctItems.add(rawItemId || rawItemName);
+      if (liDiscount > 0) {
+        discountBySubcategoryMap[subCatKey] = (discountBySubcategoryMap[subCatKey] || 0) + liDiscount;
+      }
+
       // Item Aggregates
       const itemKey = rawItemId || rawItemName;
       if (!itemMap[itemKey]) {
@@ -842,6 +869,29 @@ async function _computePeriodSales({ organisationId, cafeScope, dateFrom, dateTo
       billPenetration: totalOrders > 0 ? Number(((cat.billCount / totalOrders) * 100).toFixed(1)) : 0,
       salesSharePercent: netSalesPaisa > 0 ? Number(((cat.netSalesPaisa / netSalesPaisa) * 100).toFixed(1)) : 0,
       distinctItemCount: cat.distinctItems.size,
+    };
+  }).sort((a, b) => b.netSalesPaisa - a.netSalesPaisa);
+
+  // 5.1 Sales by Sub-Category (category → sub-category hierarchy)
+  const salesBySubcategory = Object.values(subcategoryMap).map((sub) => {
+    const catTotal = (categoryMap[sub.category] && categoryMap[sub.category].netSalesPaisa) || 1;
+    return {
+      category: sub.category,
+      subcategory: sub.subcategory,
+      quantity: sub.quantity,
+      grossSalesPaisa: sub.grossSalesPaisa,
+      grossSalesPaise: sub.grossSalesPaisa,
+      grossSales: Number((sub.grossSalesPaisa / 100).toFixed(2)),
+      netSalesPaisa: sub.netSalesPaisa,
+      netSalesPaise: sub.netSalesPaisa,
+      netSales: Number((sub.netSalesPaisa / 100).toFixed(2)),
+      discountPaisa: sub.discountPaisa,
+      refundPaisa: sub.refundPaisa,
+      billCount: sub.billCount,
+      billPenetration: totalOrders > 0 ? Number(((sub.billCount / totalOrders) * 100).toFixed(1)) : 0,
+      salesSharePercent: netSalesPaisa > 0 ? Number(((sub.netSalesPaisa / netSalesPaisa) * 100).toFixed(1)) : 0,
+      categorySharePercent: catTotal > 0 ? Number(((sub.netSalesPaisa / catTotal) * 100).toFixed(1)) : 0,
+      distinctItemCount: sub.distinctItems.size,
     };
   }).sort((a, b) => b.netSalesPaisa - a.netSalesPaisa);
 
@@ -1067,6 +1117,8 @@ async function _computePeriodSales({ organisationId, cafeScope, dateFrom, dateTo
     cafeSales: salesByCafe,
     salesByCategory,
     categorySales: salesByCategory,
+    salesBySubcategory,
+    subcategorySales: salesBySubcategory,
     salesByItem,
     itemSales: salesByItem,
     productMix,

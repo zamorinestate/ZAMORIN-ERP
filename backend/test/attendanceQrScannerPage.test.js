@@ -168,7 +168,7 @@ test('PAGE-01: Attendance & Shifts contains ATTENDANCE QR & SCANNER button next 
 });
 
 test('PAGE-02: Dedicated Attendance QR & Scanner page module exists and exports required components', () => {
-  const pagePath = path.resolve(__dirname, '../../frontend/src/js/pages/attendanceQrScannerPage.js');
+  const pagePath = path.resolve(__dirname, '../../frontend/src/js/pages/people/attendanceQrScannerPage.js');
   assert.ok(fs.existsSync(pagePath), 'attendanceQrScannerPage.js must exist');
   const content = fs.readFileSync(pagePath, 'utf8');
 
@@ -546,8 +546,8 @@ test('FROZEN-01: Zero modifications to the 7 frozen Café Access credential file
     '../src/models/CafeGatewayContext.js',
     '../src/services/cafeService.js',
     '../src/services/cafeAccessCryptoService.js',
-    '../../frontend/src/js/pages/cafeGatewayPage.js',
-    '../../frontend/src/js/pages/cafeCreateModal.js',
+    '../../frontend/src/js/pages/terminal/cafeGatewayPage.js',
+    '../../frontend/src/js/pages/terminal/cafeCreateModal.js',
   ];
 
   for (const relPath of frozenFiles) {

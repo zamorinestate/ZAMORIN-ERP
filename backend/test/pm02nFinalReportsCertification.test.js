@@ -724,7 +724,7 @@ describe('PM-02N: Final Reports & Analytics End-to-End Certification Suite', () 
 
     it('13.1 Current-candidate build identity: local candidate workspace verification', () => {
       const workspacePath = path.resolve(__dirname, '..', '..');
-      assert.ok(fs.existsSync(path.join(workspacePath, 'frontend', 'src', 'js', 'pages', 'reportsAnalytics.js')));
+      assert.ok(fs.existsSync(path.join(workspacePath, 'frontend', 'src', 'js', 'pages', 'insights', 'reportsAnalytics.js')));
       assert.ok(fs.existsSync(path.join(workspacePath, 'backend', 'src', 'server.js')));
       assert.ok(fs.existsSync(path.join(workspacePath, 'scripts', 'serve_frontend.js')));
     });
@@ -1569,7 +1569,7 @@ describe('PM-02N: Final Reports & Analytics End-to-End Certification Suite', () 
 
       const priorFrozenHashes = {
         'backend/src/controllers/reportController.js': 'b20c7c62016c8d4f93472ac3179a493bde4ac4e296ed690deaf1dc9ff593c372',
-        'frontend/src/js/pages/reportsAnalytics.js': 'c9f08af222988e4dc22985349b136513abd27a0aa58e8fe495295b250394792b',
+        'frontend/src/js/pages/insights/reportsAnalytics.js': 'c9f08af222988e4dc22985349b136513abd27a0aa58e8fe495295b250394792b',
       };
 
       for (const [fileRel, priorHash] of Object.entries(priorFrozenHashes)) {
@@ -1910,6 +1910,7 @@ describe('PM-02N: Final Reports & Analytics End-to-End Certification Suite', () 
         'src',
         'js',
         'pages',
+        'insights',
         'reportsAnalytics.js'
       );
       const reportsAnalyticsContent = fsModule.readFileSync(reportsAnalyticsPath, 'utf8');

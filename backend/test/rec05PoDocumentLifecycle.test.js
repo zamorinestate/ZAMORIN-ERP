@@ -1532,7 +1532,7 @@ describe('REC-05 — Purchase Order Document Lifecycle Certification Suite', () 
       'backend/src/routes/procurementRoutes.js',
       'backend/src/services/documentAttachmentService.js',
       'backend/src/services/threeWayMatchService.js',
-      'frontend/src/js/pages/procurement.js',
+      'frontend/src/js/pages/operations/procurement.js',
     ];
     for (const file of rec05ModifiedFiles) {
       assert.strictEqual(file.toLowerCase().includes('kds'), false, `File ${file} must not contain KDS`);

@@ -700,7 +700,7 @@ describe('REC-17A — Final Closure & Authoritative AP Verification Suite', () =
       'backend/src/services/vendorLedgerService.js',
       'backend/src/routes/procurementRoutes.js',
       'backend/src/routes/vendorLedgerRoutes.js',
-      'frontend/src/js/pages/vendors.js',
+      'frontend/src/js/pages/operations/vendors.js',
     ];
     for (const f of rec17Files) {
       assert.strictEqual(f.toLowerCase().includes('kds'), false, `File path ${f} must not contain KDS`);

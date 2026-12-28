@@ -59,3 +59,7 @@ Platform/Windows/**/obj/
 DerivedData/
 
 .vercel
+
+# Generated client-correction packs and their review logs (draft seed output)
+backend/src/scripts/datasets/review/
+*.review.json

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 test('SCR-016: Universal Profile Master frontend contract and integrity', (t) => {
-  const profilePagePath = path.resolve(__dirname, '../../frontend/src/js/pages/employeeProfile.js');
+  const profilePagePath = path.resolve(__dirname, '../../frontend/src/js/pages/people/employeeProfile.js');
   assert.ok(fs.existsSync(profilePagePath), 'employeeProfile.js must exist in frontend pages');
 
   const content = fs.readFileSync(profilePagePath, 'utf8');

@@ -52,11 +52,18 @@ async function connectDatabase({
     );
   }
 
+  // In the demo's single-box Docker deployment the Mongo replica set is
+  // initiated with a member host of 127.0.0.1 (the only address valid inside
+  // the Mongo container). Clients in other containers that connect via the
+  // 'mongodb' service name would otherwise be redirected to 127.0.0.1 (their
+  // own loopback) and lose connectivity. directConnection keeps the driver on
+  // the seed host so a single-node replica set stays reachable.
   await mongoose.connect(uri, {
     serverSelectionTimeoutMS:
       serverSelectionTimeoutMs,
     maxPoolSize,
     minPoolSize,
+    directConnection: true,
   });
 
   return mongoose.connection;

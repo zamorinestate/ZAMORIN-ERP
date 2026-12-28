@@ -12,6 +12,7 @@
  *   - Aggregator webhook intake and P12 settlement reconciliation
  */
 
+const crypto = require('crypto');
 const { TableService } = require('../services/tableService');
 const { QrOrderingService } = require('../services/qrOrderingService');
 const { TableReservationService } = require('../services/tableReservationService');
@@ -113,6 +114,114 @@ async function closeTableSessionHandler(req, res, next) {
       authContext: req.auth,
     });
     return res.status(200).json({ success: true, data: result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function closeTableSessionOnlyHandler(req, res, next) {
+  try {
+    const { sessionId, cafeId } = req.body || {};
+    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const result = await TableService.closeTableSession({
+      sessionId,
+      cafeId: targetCafeId,
+      organisationId: req.auth.organisationId,
+      authContext: req.auth,
+    });
+    return res.status(200).json({ success: true, data: result });
+  } catch (err) {
+    next(err);
+  }
+}
+
+async function fireKOTHandler(req, res, next) {
+  try {
+    const { tableId } = req.params;
+    const { cafeId, lineItems, items } = req.body || {};
+    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+
+    // Accept both 'lineItems' (canonical) and 'items' (captain app / POS frontend)
+    const normalizedLineItems = Array.isArray(lineItems) ? lineItems : (Array.isArray(items) ? items : []);
+
+    if (!normalizedLineItems.length) {
+      throw new ApiError(400, 'LINE_ITEMS_REQUIRED', 'At least one line item is required.');
+    }
+
+    const session = await TableService.addItemsToSession({
+      tableId,
+      cafeId: targetCafeId,
+      organisationId: req.auth.organisationId,
+      lineItems: normalizedLineItems,
+      authContext: req.auth,
+    });
+
+    // Mirror this tableside captain KOT into the ChannelOrder feed so it
+    // surfaces on the Live Channel Orders Feed (consistent with QR table orders,
+    // which already create ChannelOrder records in qrOrderingService).
+    const channelOrderId = `ORD-KOT-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const roundNumber = session.roundsCount || 1;
+    const orderNumber = `#KOT-${session.tableNumber || tableId.slice(-4)}-R${roundNumber}`;
+    const channelLineItems = normalizedLineItems.map((it) => {
+      const qty = Number(it.quantity || it.qty || 1);
+      const unit = Number(it.unitPricePaisa || it.pricePaisa || 0);
+      const lineSubtotalPaisa = qty * unit;
+      const taxRatePercent = 5;
+      const taxAmountPaisa = Math.floor(lineSubtotalPaisa * (taxRatePercent / 100));
+      const cgstPaisa = Math.floor(taxAmountPaisa / 2);
+      const sgstPaisa = taxAmountPaisa - cgstPaisa;
+      return {
+        menuItemId: it.itemId || it.menuItemId || '',
+        itemNameSnapshot: it.itemNameSnapshot || it.name || 'Item',
+        quantity: qty,
+        unitPricePaisa: unit,
+        lineSubtotalPaisa,
+        taxRatePercent,
+        cgstPaisa,
+        sgstPaisa,
+        lineTotalPaisa: lineSubtotalPaisa + taxAmountPaisa,
+        modifiers: {},
+      };
+    });
+    const totalPaisa = channelLineItems.reduce((s, it) => s + it.lineTotalPaisa, 0);
+    await ChannelOrder.create({
+      orderId: channelOrderId,
+      orderNumber,
+      organisationId: req.auth.organisationId,
+      cafeId: targetCafeId,
+      channel: 'TABLE_SERVICE',
+      fulfilmentMode: 'DINE_IN',
+      tableNumber: session.tableNumber,
+      tableSessionId: session.sessionId,
+      customer: { name: 'Walk-in Customer', phone: '' },
+      lineItems: channelLineItems,
+      pricing: {
+        subtotalPaisa: totalPaisa,
+        taxPaisa: 0,
+        totalPaisa,
+      },
+      paymentState: 'PENDING',
+      status: 'ACCEPTED',
+      idempotencyKey: channelOrderId,
+      lifecycleHistory: [
+        {
+          status: 'ACCEPTED',
+          actorUserId: req.auth.userId || 'CAPTAIN',
+          timestamp: new Date(),
+          notes: `Captain KOT fired for Table ${session.tableNumber}`,
+        },
+      ],
+    });
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        sessionId: session.sessionId,
+        tableNumber: session.tableNumber,
+        roundsAdded: normalizedLineItems.length,
+        cumulativeTotalPaisa: session.cumulativeTotalPaisa || 0,
+      },
+    });
   } catch (err) {
     next(err);
   }
@@ -733,23 +842,29 @@ async function publicSubmitDirectOrderHandler(req, res, next) {
   try {
     const {
       cafeId,
+      channel,
       fulfilmentMode,
       customer,
       lineItems,
+      items, // alias accepted from captain app / POS frontend
       paymentMethod,
       paymentReference,
       idempotencyKey,
-      organisationId = 'ORG-ZAMORIN',
+      tableNumber,
+      organisationId = req.auth?.organisationId || 'ZAMORIN',
     } = req.body || {};
 
     const order = await DirectOrderingService.submitDirectWebOrder({
       cafeId,
+      channel,
       fulfilmentMode,
       customer,
       lineItems,
+      items,
       paymentMethod,
       paymentReference,
       idempotencyKey,
+      tableNumber,
       organisationId,
     });
     return res.status(201).json({ success: true, data: order });
@@ -1386,6 +1501,7 @@ module.exports = {
   updateTableStatusHandler,
   openTableSessionHandler,
   closeTableSessionHandler,
+  closeTableSessionOnlyHandler,
   mergeTablesHandler,
   shiftTableHandler,
   // QR Codes
@@ -1402,6 +1518,7 @@ module.exports = {
   updateWaitlistStatusHandler,
   notifyWaitlistGuestHandler,
   attachWaitlistPreOrderHandler,
+  fireKOTHandler,
   // Channel Orders & Config
   listChannelOrdersHandler,
   updateOrderStatusHandler,

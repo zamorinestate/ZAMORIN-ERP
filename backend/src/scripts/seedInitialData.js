@@ -1587,15 +1587,58 @@ async function runSeed() {
     await seedSystemCommunicationSettings({ organisationId, masterEmail: env.initialMasterEmail || 'master@example.com' });
 
     const isMinimal = process.env.SEED_MINIMAL === 'true' || process.env.SEED_DEMO_DATA === 'false' || process.env.NODE_ENV === 'production';
+    // The Excel dataset is the canonical demo dataset. It is opt-in through
+    // SEED_EXCEL_DATASET so production deployments without the workbooks keep
+    // the previous minimal bootstrap. In demo mode (SEED_DEMO_DATA=true) it is
+    // enabled by default and replaces the fictional inventory/menu seed.
+    const seedExcelDataset =
+      process.env.SEED_EXCEL_DATASET === 'true' ||
+      (process.env.SEED_DEMO_DATA === 'true' && process.env.SEED_EXCEL_DATASET !== 'false');
+
     if (!isMinimal) {
       await seedDepartmentOrdersData({ organisationId, masterUserId: master.userId });
       await seedWorkforceData({ organisationId, masterUserId: master.userId });
       await seedExpensePolicyData({ organisationId, masterUserId: master.userId });
       await seedFinanceData({ organisationId, masterUserId: master.userId });
-      await seedInventoryData({ organisationId, masterUserId: master.userId });
-      await seedMenuData({ organisationId, masterUserId: master.userId });
+      if (!seedExcelDataset) {
+        await seedInventoryData({ organisationId, masterUserId: master.userId });
+        await seedMenuData({ organisationId, masterUserId: master.userId });
+      }
       await seedLoansData({ organisationId, masterUserId: master.userId });
       await seedCafeOperationsData(organisationId, master.userId);
+    }
+
+    if (seedExcelDataset) {
+      // In production the minimal branch above does not create cafés or demo
+      // accounts. The Excel seeder renames ZC-0001/ZC-0002 and needs those rows
+      // (plus the demo accounts) to exist, so create the café shell first.
+      if (isMinimal) {
+        await seedCafeOperationsData(organisationId, master.userId);
+      }
+      const { seedExcelDataset: importExcelDataset } = require('./seedExcelDataset');
+      const result = await importExcelDataset({
+        organisationId,
+        masterUserId: master.userId,
+        passwordHash: master.passwordHash,
+      });
+      console.log('[INIT] Excel demo dataset:', JSON.stringify(result));
+    }
+
+    // Provisional master data (vendors, customers, assets) so the remaining
+    // screens have realistic content to review. Every row is flagged
+    // GENERATED/DRAFT and can be corrected with the Correction Pack.
+    const seedDraftData =
+      process.env.SEED_DRAFT_DATASET === 'true' ||
+      (process.env.SEED_DEMO_DATA === 'true' && process.env.SEED_DRAFT_DATASET !== 'false');
+
+    if (seedDraftData) {
+      const { seedDraftDataset: importDraftDataset } = require('./seedDraftDataset');
+      const draft = await importDraftDataset({
+        organisationId,
+        masterUserId: master.userId,
+        exportPath: process.env.SEED_DRAFT_EXPORT_PATH || undefined,
+      });
+      console.log('[INIT] Draft demo dataset:', JSON.stringify(draft.counts));
     }
   } finally {
     await disconnectDatabase();

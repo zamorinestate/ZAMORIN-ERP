@@ -1300,7 +1300,7 @@ test('PM-02C: Universal Category-Wise Report Catalogue & Navigation Suite', asyn
   await suite.test('18.6 Frontend export selector contains exactly PDF and Excel (XLSX) options in reportsAnalytics.js', async () => {
     const fs = require('fs');
     const path = require('path');
-    const frontendCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/reportsAnalytics.js'), 'utf8');
+    const frontendCode = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/insights/reportsAnalytics.js'), 'utf8');
 
     // Ensure #modal-exp-fmt select has exactly PDF and XLSX options
     const selectMatch = frontendCode.match(/<select id="modal-exp-fmt"[^>]*>([\s\S]*?)<\/select>/);

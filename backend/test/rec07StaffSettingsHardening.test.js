@@ -67,7 +67,7 @@ const { AuditEvent } = require('../src/models/AuditEvent');
 const authService = require('../src/services/authService');
 const { hashPassword, verifyPassword } = authService;
 const { isRouteAllowed, ROLES, NAVIGATION } = require('../../frontend/src/js/navigation');
-const { SETTINGS_DESTINATIONS } = require('../../frontend/src/js/pages/settingsShared');
+const { SETTINGS_DESTINATIONS } = require('../../frontend/src/js/pages/admin/settingsShared');
 
 function makeRequest({ port, method, path, headers = {}, body = null }) {
   return new Promise((resolve, reject) => {
@@ -1072,7 +1072,7 @@ describe('REC-07 — Staff Settings Hardening, Simplification & Role-Boundary Ce
     // Verify no new KDS files exist in modified areas
     const files = [
       'frontend/src/js/navigation.js',
-      'frontend/src/js/pages/settingsShared.js',
+      'frontend/src/js/pages/admin/settingsShared.js',
       'backend/src/routes/settingsRoutes.js',
       'backend/src/controllers/settingsController.js',
       'backend/src/routes/adminRoutes.js',

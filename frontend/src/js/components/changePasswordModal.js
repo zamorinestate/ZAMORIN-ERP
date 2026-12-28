@@ -77,7 +77,7 @@ export function openChangePasswordModal() {
           <input 
             type="password" 
             id="pwd-current" 
-            class="input" 
+            class="z-input" 
             placeholder="Enter current password" 
             required 
             autocomplete="current-password"
@@ -101,7 +101,7 @@ export function openChangePasswordModal() {
           <input 
             type="password" 
             id="pwd-new" 
-            class="input" 
+            class="z-input" 
             placeholder="Enter new password (min 15 characters)" 
             required 
             autocomplete="new-password"
@@ -144,7 +144,7 @@ export function openChangePasswordModal() {
           <input 
             type="password" 
             id="pwd-confirm" 
-            class="input" 
+            class="z-input" 
             placeholder="Confirm new password" 
             required 
             autocomplete="new-password"

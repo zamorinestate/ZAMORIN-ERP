@@ -64,7 +64,7 @@ class QrOrderingService {
       opaqueToken: qrRecord.opaqueToken,
       payload: qrRecord.payload,
       tableNumber: table.tableNumber,
-      svg: UniversalQrService.renderQrSvg(qrRecord.payload, { size: 256 }),
+      svg: UniversalQrService.renderQrSvg(qrRecord.payload, { size: 512 }),
     };
   }
 
@@ -321,6 +321,13 @@ class QrOrderingService {
     }
     if (!Array.isArray(lineItems) || lineItems.length === 0) {
       throw new ApiError(400, 'LINE_ITEMS_REQUIRED', 'At least one line item is required.');
+    }
+
+    // Every ChannelOrder must carry a unique idempotency key so that the
+    // unique index on { organisationId, cafeId, idempotencyKey } never sees
+    // colliding null keys across concurrent table sessions / QR rounds.
+    if (!idempotencyKey) {
+      idempotencyKey = `QR-${Date.now()}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
     }
 
     // Verify QR token

@@ -9,8 +9,31 @@ import { state, setState } from "./state.js";
 import { navigate } from "./router.js";
 import { forRole, unreadCount, markRead, markAllRead } from "./notifications.js";
 import { apiGet, apiPost, clearAllAuthTokens, clearApiCacheAndInFlight } from "./apiClient.js";
-import { setSettingsActiveSection } from "./pages/settingsShared.js";
+import { setSettingsActiveSection } from "./pages/admin/settingsShared.js";
 import { debounce } from "./utils/debounce.js";
+
+// Guards the one-shot topbar self-heal in wireBell(): only one in-flight
+// repopulation of #global-cafe-selector at a time, even if wireBell runs again
+// while the fetch is still pending.
+let cafeSelectorHealInFlight = false;
+
+/**
+ * Load the organisation's cafes from the backend and store them in app state
+ * so the global café selector dropdown can show individual outlets instead of
+ * only "All cafés (portfolio)".
+ */
+export async function loadCafesForSelector() {
+  try {
+    const res = await apiGet("/cafes");
+    const cafes = res?.data?.cafes || res?.cafes || (Array.isArray(res?.data) ? res.data : []) || [];
+    setState({ cafes });
+    return cafes;
+  } catch (e) {
+    console.warn("[POS] Failed to load cafes for selector:", e.message);
+    setState({ cafes: [] });
+    return [];
+  }
+}
 
 const ROLE_LABELS = {
   [ROLES.MASTER]: "Master User",
@@ -30,11 +53,17 @@ const ROLE_INITIALS = {
 
 const SIDEBAR_COLLAPSED_KEY = "zamorin-sidebar-collapsed";
 
+/**
+ * The sidebar rests CLOSED (68 px icon rail) unless the user has explicitly
+ * opened it before — an unset key means "never chosen", which we treat as the
+ * closed default rather than as "expanded".
+ */
 export function isSidebarCollapsed() {
   try {
-    return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === "true";
+    const stored = localStorage.getItem(SIDEBAR_COLLAPSED_KEY);
+    return stored === null ? true : stored === "true";
   } catch {
-    return false;
+    return true;
   }
 }
 
@@ -92,15 +121,13 @@ export function renderSidebar() {
 
   const groupsHtml = model
     .map((g) => {
-      const pinned = g.pinned.map((it) => subHtml(it)).join("");
-      const moreActive = g.more.some((it) => isNavRouteActive(it.route, current));
-      const groupActive = moreActive || g.pinned.some((it) => isNavRouteActive(it.route, current));
-      const more = g.more.length
-        ? `<details class="mo"${moreActive ? " open" : ""}><summary class="more">More (${g.more.length})</summary>${g.more.map((it) => subHtml(it)).join("")}</details>`
-        : "";
+      // Pinned and overflow items render as one flat list — there is no nested
+      // "More (n)" sub-accordion inside a group anymore.
+      const items = [...g.pinned, ...g.more];
+      const groupActive = items.some((it) => isNavRouteActive(it.route, current));
       return `<details class="zs-group"${groupActive ? " open" : ""} data-group="${escNav(g.title)}">
         <summary class="gs" title="${escNav(g.title)}">${groupIconSvg(g.icon)}<span class="gs-label">${escNav(g.title)}</span><svg class="chev" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg></summary>
-        ${pinned}${more}
+        ${items.map((it) => subHtml(it)).join("")}
       </details>`;
     })
     .join("");
@@ -128,7 +155,6 @@ export function updateSidebarActive(currentRoute) {
     a.classList.toggle("on", on);
     if (on) {
       a.setAttribute("aria-current", "page");
-      a.closest("details.mo")?.setAttribute("open", "");
       a.closest("details.zs-group")?.setAttribute("open", "");
     } else {
       a.removeAttribute("aria-current");
@@ -150,43 +176,96 @@ export function renderStaffBottomBar() {
   const current = state.route || "";
   host.innerHTML = `<div class="zs-bottom-grid">${items.map((it) => {
     const on = isNavRouteActive(it.route, current);
-    return `<a class="zs-tab nav-link${on ? " on active" : ""}" href="#${it.route}" data-route="${it.route}"${on ? ' aria-current="page"' : ""}>${ICON(it.svg)}<span>${it.label}</span></a>`;
+    return `<a class="zs-tab nav-link ${on ? " on active" : ""}" href="#${it.route}" data-route="${it.route}"${on ? ' aria-current="page"' : ""}>${ICON(it.svg)}<span>${it.label}</span></a>`;
   }).join("")}</div>`;
   host.querySelectorAll(".nav-link").forEach((a) => a.addEventListener("click", (e) => { e.preventDefault(); navigate(a.dataset.route); }));
 }
 
+// One document-level listener for the "click the page, sidebar folds back to
+// its icon rail" behaviour — wireSidebar() can run again on a shell remount
+// (role change), so guard against stacking duplicates.
+let outsideClickCollapseWired = false;
+
 export function wireSidebar(root) {
+  // Clearing the sidebar search restores the full module list so a search
+  // result doesn't stay stuck on screen after navigation / clicking content.
+  const clearSidebarSearch = () => {
+    const s = root.querySelector("#sidebar-menu-search");
+    if (s && s.value.trim()) {
+      s.value = "";
+      s.dispatchEvent(new Event("input"));
+    }
+  };
+
   root.querySelectorAll(".nav-link").forEach((el) => {
     el.addEventListener("click", (e) => {
       e.preventDefault();
       navigate(el.dataset.route);
       closeMobileDrawer();
+      clearSidebarSearch();
     });
   });
 
   // In the 68 px icon rail a group icon expands the sidebar instead of opening an unreadable list.
   root.querySelectorAll("summary.gs").forEach((sum) => {
     sum.addEventListener("click", (e) => {
-      if (isSidebarCollapsed() && window.innerWidth > 1024) {
+      const group = sum.parentElement;
+      if (group && group.tagName === 'DETAILS') {
+        // Explicitly toggle the accordion group on every screen size so the
+        // module list under each group header always opens/closes reliably.
         e.preventDefault();
+        group.open = !group.open;
+      }
+      if (isSidebarCollapsed() && window.innerWidth > 1024) {
         setSidebarCollapsed(false);
-        sum.parentElement?.setAttribute("open", "");
       }
     });
   });
+
+  // Accordion behaviour: opening a group closes whichever group was open.
+  // Skipped while a search query is filtering the list — search deliberately
+  // opens every group that still has a match.
+  root.querySelectorAll("details.zs-group").forEach((group) => {
+    group.addEventListener("toggle", () => {
+      if (!group.open) return;
+      if ((root.querySelector("#sidebar-menu-search")?.value || "").trim()) return;
+      root.querySelectorAll("details.zs-group").forEach((other) => {
+        if (other !== group) other.open = false;
+      });
+    });
+  });
+
+  // Resting state is the icon rail: clicking the page content folds an
+  // expanded panel back down. Desktop only — at ≤1024 px the sidebar is a
+  // drawer whose visibility comes from .open, not from the rail state, and
+  // clicks there are handled by closeMobileDrawer().
+  if (!outsideClickCollapseWired) {
+    outsideClickCollapseWired = true;
+    document.addEventListener("click", (e) => {
+      const target = e.target;
+      if (!(target instanceof Element)) return;
+      if (window.innerWidth <= 1024 || isSidebarCollapsed()) return;
+      const sb = document.getElementById("sidebar");
+      if (!sb || sb.contains(target)) return;
+      if (target.closest("#sidebar-toggle-btn, #sidebar-collapse-btn")) return;
+      if (!target.closest(".main-shell, #page-content")) return;
+      setSidebarCollapsed(true);
+      clearSidebarSearch();
+    });
+  }
 
   const search = root.querySelector("#sidebar-menu-search");
   const empty = root.querySelector("#sidebar-menu-empty");
   if (search) {
     const groups = [...root.querySelectorAll("details.zs-group")];
     const restore = new WeakMap();
-    groups.forEach((g) => restore.set(g, { open: g.hasAttribute("open"), mo: [...g.querySelectorAll("details.mo")].map((d) => d.hasAttribute("open")) }));
+    groups.forEach((g) => restore.set(g, { open: g.hasAttribute("open") }));
     let searching = false;
     search.addEventListener("input", () => {
       const q = search.value.trim().toLowerCase();
       if (q && !searching) {
         searching = true;
-        groups.forEach((g) => restore.set(g, { open: g.hasAttribute("open"), mo: [...g.querySelectorAll("details.mo")].map((d) => d.hasAttribute("open")) }));
+        groups.forEach((g) => restore.set(g, { open: g.hasAttribute("open") }));
       }
       let any = false;
       groups.forEach((g) => {
@@ -195,11 +274,6 @@ export function wireSidebar(root) {
           const match = !q || a.textContent.toLowerCase().includes(q);
           a.hidden = !match;
           if (match) hit = true;
-        });
-        g.querySelectorAll("details.mo").forEach((d) => {
-          const anyVisible = [...d.querySelectorAll("a.sub")].some((a) => !a.hidden);
-          d.hidden = !anyVisible;
-          if (q && anyVisible) d.setAttribute("open", "");
         });
         g.hidden = !hit;
         if (q && hit) g.setAttribute("open", "");
@@ -212,7 +286,6 @@ export function wireSidebar(root) {
           const st = restore.get(g);
           if (!st) return;
           g.toggleAttribute("open", st.open);
-          g.querySelectorAll("details.mo").forEach((d, i) => d.toggleAttribute("open", Boolean(st.mo[i])));
         });
       }
     });
@@ -222,6 +295,21 @@ export function wireSidebar(root) {
 /* -------------------------------------------------------------------------
    Topbar — Design System v2 Header with Persistent Cafe Context Bar
    ------------------------------------------------------------------------- */
+
+// Shared cafe option builder — used by both the topbar scope chip and the
+// sidebar cafe selector so both stay in sync with state.selectedCafeId.
+export function cafeOptionsHtml() {
+  const e = escNav;
+  return (state.cafes || []).map((c) => {
+    const id = c.cafeId || c.id || c.code;
+    return `<option value="${e(id)}" ${state.selectedCafeId === id ? "selected" : ""}>${e(id)} · ${e(c.name || "Outlet")}</option>`;
+  }).join("");
+}
+
+// Shared SVG icons used by cafe selector chips in both topbar and sidebar.
+export const CAFE_PIN_SVG = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>`;
+export const CAFE_CHEV_SVG = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+
 export function renderTopbar({ scopeChip } = {}) {
   const currentTheme = document.documentElement.dataset.theme || "azure";
   const user = state.auth?.user || state.user || {};
@@ -235,21 +323,18 @@ export function renderTopbar({ scopeChip } = {}) {
   const isCafeOps = role === ROLES.CAFE_ADMIN;
   const isVendor = role === ROLES.VENDOR;
   const e = escNav;
-  const PIN = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>`;
-  const CHEV = `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
+  const PIN = CAFE_PIN_SVG;
+  const CHEV = CAFE_CHEV_SVG;
 
   const isPrimaryMasterUser = Boolean(
     (state.auth?.user?.role === "master" || state.user?.role === "master" || state.role === "master" || state.originalRole === "master") &&
     (state.auth?.user?.isPrimaryMaster !== false && state.user?.isPrimaryMaster !== false && state.isPrimaryMaster !== false)
   );
 
-  const cafeOptionsHtml = () => (state.cafes || []).map((c) => {
-    const id = c.cafeId || c.id || c.code;
-    return `<option value="${e(id)}" ${state.selectedCafeId === id ? "selected" : ""}>${e(id)} · ${e(c.name || "Outlet")}</option>`;
-  }).join("");
+  const cafeOptions = cafeOptionsHtml();
 
   const cafeSelect = `<label class="zs-chip zs-select-chip" title="Outlet scope">${PIN}<span class="sr-only">Selected café scope</span>
-      <select id="global-cafe-selector" class="select-scope" aria-label="Selected Cafe Scope"><option value="ALL">All cafés (portfolio)</option>${cafeOptionsHtml()}</select>${CHEV}</label>`;
+      <select id="global-cafe-selector" class="select-scope" aria-label="Selected Cafe Scope"><option value="ALL">All cafés (portfolio)</option>${cafeOptions}</select>${CHEV}</label>`;
 
   let scopeHtml = "";
   let workspaceHtml = "";
@@ -577,6 +662,8 @@ export function wireBell(root) {
       globalCafeSel.value = state.selectedCafeId;
     }
     globalCafeSel.addEventListener("change", (e) => {
+      // Reset any stuck payment-in-progress state when switching cafes mid-order
+      window.dispatchEvent(new CustomEvent("zamorin-pos-reset-payment-in-progress"));
       const newCafeId = e.target.value;
       state.selectedCafeId = newCafeId;
       state.currentCafeId = (newCafeId && newCafeId !== "ALL") ? newCafeId : "";
@@ -593,6 +680,30 @@ export function wireBell(root) {
         navigate(state.route);
       }
     });
+
+    // Self-heal: several boot paths mount the shell BEFORE GET /cafes resolves
+    // (fresh login, dev-persona preview), so this selector renders with only
+    // the "ALL" option and stays unusable until a hard reload. Populate it
+    // once per shell mount, replacing only the <option> list — never the
+    // <select> itself — so the change listener attached above survives.
+    if (!(state.cafes || []).length && !cafeSelectorHealInFlight) {
+      cafeSelectorHealInFlight = true;
+      loadCafesForSelector()
+        .then(() => {
+          const selected = state.selectedCafeId || "ALL";
+          globalCafeSel.innerHTML =
+            `<option value="ALL">All cafés (portfolio)</option>` +
+            (state.cafes || []).map((c) => {
+              const id = c.cafeId || c.id || c.code;
+              return `<option value="${escNav(id)}"${state.selectedCafeId === id ? " selected" : ""}>${escNav(id)} · ${escNav(c.name || "Outlet")}</option>`;
+            }).join("");
+          const stillAvailable = Array.from(globalCafeSel.options).some((o) => o.value === selected);
+          globalCafeSel.value = stillAvailable ? selected : "ALL";
+        })
+        .finally(() => {
+          cafeSelectorHealInFlight = false;
+        });
+    }
   }
 
   // Theme switcher
@@ -680,13 +791,29 @@ export function wireBell(root) {
   const profileBtn = root.querySelector("#profile-avatar-btn");
   const profilePop = root.querySelector("#profilePopover");
   if (profileBtn && profilePop) {
+    const positionProfilePop = () => {
+      const rect = profileBtn.getBoundingClientRect();
+      // Place popover directly below the profile button, aligned to its right edge
+      profilePop.style.top = `${Math.floor(rect.bottom)}px`;
+      profilePop.style.right = `${Math.floor(window.innerWidth - rect.right)}px`;
+      profilePop.style.left = "auto";
+    };
+
     profileBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       const isVisible = profilePop.classList.contains("open") || profilePop.style.display === "block";
       closeAllPopovers();
       if (!isVisible) {
+        positionProfilePop();
         profilePop.style.display = "block";
         profilePop.classList.add("open");
+      }
+    });
+
+    // Reposition on resize so it stays aligned if the viewport changes
+    window.addEventListener("resize", () => {
+      if (profilePop.classList.contains("open") || profilePop.style.display === "block") {
+        positionProfilePop();
       }
     });
 
@@ -1004,7 +1131,36 @@ export function openModal(options = {}) {
   modalEl.dataset.modalDepth = String(depth);
   modalEl.style.zIndex = String(700 + depth * 20);
 
-  if (typeof options === "string") {
+  // Support: openModal('Title', '<body html>')   AND:  openModal({ title: 'Title', body: '<html>' })
+  if (typeof options === "string" && arguments.length > 1) {
+    // Two-argument form: title string + body HTML
+    const title = options;
+    const body = arguments[1];
+    const titleId = "zamorin-modal-title-" + Math.random().toString(36).slice(2, 8);
+    modalEl.setAttribute("aria-labelledby", titleId);
+
+    modalEl.innerHTML = `
+      <div class="modal-window modal" role="document" style="max-width:760px; max-height:85vh; overflow-y:auto; padding:24px; position:relative;">
+        <button class="modal-close-btn" data-modal-cancel type="button" aria-label="Close"
+          style="position:absolute; top:16px; right:16px; background:none; border:none; color:var(--muted); cursor:pointer; font-size:18px;">
+          ${icon("x")}
+        </button>
+        <div class="modal-header">
+          <h3 class="modal-title" id="${titleId}">${title}</h3>
+          <button class="modal-close-btn" data-modal-cancel type="button" aria-label="Close">
+            ${icon("x")}
+          </button>
+        </div>
+        <div class="modal-content">
+          ${body}
+        </div>
+        <div class="modal-footer">
+          <button class="z-btn z-btn-ghost" data-modal-cancel type="button">Cancel</button>
+          <button class="z-btn z-btn-primary" data-modal-save type="button">Save Changes</button>
+        </div>
+      </div>
+    `;
+  } else if (typeof options === "string") {
     modalEl.innerHTML = `
       <div class="modal-window modal" role="document" style="max-width:760px; max-height:85vh; overflow-y:auto; padding:24px; position:relative;">
         <button class="modal-close-btn" data-modal-cancel type="button" aria-label="Close"
@@ -1040,8 +1196,8 @@ export function openModal(options = {}) {
           ${body}
         </div>
         <div class="modal-footer">
-          <button class="btn btn-ghost" data-modal-cancel type="button">${cancelLabel}</button>
-          <button class="btn btn-primary" data-modal-save type="button">${saveLabel}</button>
+          <button class="z-btn z-btn-ghost" data-modal-cancel type="button">${cancelLabel}</button>
+          <button class="z-btn z-btn-primary" data-modal-save type="button">${saveLabel}</button>
         </div>
       </div>
     `;
@@ -1139,7 +1295,7 @@ export function openModal(options = {}) {
 
   // Focus entry into modal (first editable field or primary action)
   setTimeout(() => {
-    const initialTarget = modalEl.querySelector("input, select, textarea, button.btn-primary, button[data-modal-save], button.modal-close-btn");
+    const initialTarget = modalEl.querySelector("input, select, textarea, button.z-btn-primary, button[data-modal-save], button.modal-close-btn");
     initialTarget?.focus();
   }, 60);
 
@@ -1329,29 +1485,29 @@ export function showToast(message, type = "mint", title = "") {
    Helper Components (KPI card, Empty state, Skeleton, Button State)
    ------------------------------------------------------------------------- */
 export function kpiCard({ label, value, trend = "", trendType = "up", onClick }) {
-  const trendClass = trendType === "up" ? "" : trendType === "down" ? " down" : "";
+  const trendClass = trendType === "down" ? " down" : "";
   return `
-    <article class="card kpi-card ${onClick ? "interactive" : ""}" ${onClick ? `data-action="${onClick}"` : ""}>
-      <div class="kpi-label">${label}</div>
-      <div class="kpi-value">${value}</div>
-      ${trend ? `<div class="trend${trendClass}"><small>${trend}</small></div>` : ""}
+    <article class="z-kpi-card ${onClick ? "interactive" : ""}" ${onClick ? `data-action="${onClick}"` : ""}>
+      <div class="z-kpi-label">${label}</div>
+      <div class="z-kpi-value">${value}</div>
+      ${trend ? `<div class="z-trend ${trendClass}"><small>${trend}</small></div>` : ""}
     </article>
   `;
 }
 
 export function emptyState({ title = "No records found", body = "", iconName = "box", actionLabel = null, actionId = null }) {
   return `
-    <div class="empty-state-card" style="text-align:center; padding:36px 20px;">
+    <div class="z-empty-state" style="padding:36px 20px;">
       <div class="empty-icon" style="margin-bottom:12px; opacity:0.6;">${icon(iconName || "box")}</div>
-      <h3 class="empty-title" style="font-size:16px; font-weight:700; color:var(--ink); margin:0 0 6px;">${title}</h3>
-      ${body ? `<p class="empty-body" style="font-size:13.5px; color:var(--muted); margin:0 0 ${actionLabel ? "16px" : "0"}; line-height:1.5;">${body}</p>` : ""}
-      ${actionLabel ? `<button class="btn btn-secondary btn-sm" id="${actionId || "btn-empty-state-action"}" type="button">${actionLabel}</button>` : ""}
+      <h3 class="z-empty-state-title" style="margin:0 0 6px;">${title}</h3>
+      ${body ? `<p class="z-empty-state-desc" style="font-size:13.5px; color:var(--muted); margin:0 0 ${actionLabel ? "16px" : "0"}; line-height:1.5;">${body}</p>` : ""}
+      ${actionLabel ? `<button class="z-btn z-btn-ghost z-btn-sm" id="${actionId || "btn-empty-state-action"}" type="button">${actionLabel}</button>` : ""}
     </div>
   `;
 }
 
 export function skeleton(height = "80px") {
-  return `<div class="skeleton" style="height:${height};border-radius:var(--radius-md);" aria-busy="true"></div>`;
+  return `<div class="z-skeleton" style="height:${height};" aria-busy="true"></div>`;
 }
 
 export function renderTableLoadingSkeleton(rows = 5, cols = 4) {
@@ -1359,7 +1515,7 @@ export function renderTableLoadingSkeleton(rows = 5, cols = 4) {
     <div class="table-skeleton-wrap" aria-busy="true" style="padding:16px; display:flex; flex-direction:column; gap:12px;">
       ${Array.from({ length: rows }).map(() => `
         <div style="display:grid; grid-template-columns:repeat(${cols}, 1fr); gap:16px;">
-          ${Array.from({ length: cols }).map(() => `<div class="skeleton" style="height:28px; border-radius:var(--radius-xs);"></div>`).join("")}
+          ${Array.from({ length: cols }).map(() => `<div class="z-skeleton" style="height:28px;"></div>`).join("")}
         </div>
       `).join("")}
     </div>
@@ -1410,13 +1566,13 @@ export function openOperatorLockModal() {
           <div style="font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase;">Active Operator</div>
           <div style="font-size:14px; font-weight:700; color:var(--ink);">${operatorName}</div>
         </div>
-        <span class="status info" style="font-family:var(--font-mono); font-size:11px; font-weight:700;">${operatorId}</span>
+        <span class="z-badge info" style="font-family:var(--font-mono); font-size:11px; font-weight:700;">${operatorId}</span>
       </div>
 
-      <div class="form-group" style="text-align:left; margin-bottom:20px;">
-        <label class="label" style="font-weight:700;">Enter 6-Digit Operator PIN*</label>
+      <div class="z-form-group" style="text-align:left; margin-bottom:20px;">
+        <label class="z-form-label" style="font-weight:700;">Enter 6-Digit Operator PIN*</label>
         <div style="position:relative; display:flex; align-items:center;">
-          <input type="password" id="lock-pin-input" class="input" placeholder="••••••" maxlength="6" inputmode="numeric" style="width:100%; font-size:22px; letter-spacing:8px; text-align:center; font-family:var(--font-mono); height:48px; padding-right:42px; box-sizing:border-box;" autofocus required />
+          <input type="password" id="lock-pin-input" class="z-input" placeholder="••••••" maxlength="6" inputmode="numeric" style="width:100%; font-size:22px; letter-spacing:8px; text-align:center; font-family:var(--font-mono); height:48px; padding-right:42px; box-sizing:border-box;" autofocus required />
           <button type="button" class="pin-visibility-toggle" data-toggle-visibility="lock-pin-input" title="Show PIN" aria-label="Show PIN">
             ${icon("eye", 16)}
           </button>
@@ -1424,8 +1580,8 @@ export function openOperatorLockModal() {
       </div>
 
       <div style="display:flex; flex-direction:column; gap:10px;">
-        <button class="btn btn-primary" id="lock-unlock-btn" type="button" style="height:44px; font-weight:700; font-size:14px;">Unlock Terminal</button>
-        <button class="btn btn-ghost" id="lock-switch-btn" type="button" style="font-size:12.5px; color:var(--muted);">Switch to Different Operator</button>
+        <button class="z-btn z-btn-primary" id="lock-unlock-btn" type="button" style="height:44px; font-weight:700; font-size:14px;">Unlock Terminal</button>
+        <button class="z-btn z-btn-ghost" id="lock-switch-btn" type="button" style="font-size:12.5px; color:var(--muted);">Switch to Different Operator</button>
       </div>
     </div>
   `;
@@ -1493,10 +1649,10 @@ export function openApplicationLockModal() {
         </div>
       </div>
 
-      <div class="form-group" style="text-align:left; margin-bottom:16px;">
-        <label class="label" style="font-weight:700; font-size:12px;">Six-Digit App PIN*</label>
+      <div class="z-form-group" style="text-align:left; margin-bottom:16px;">
+        <label class="z-form-label" style="font-weight:700; font-size:12px;">Six-Digit App PIN*</label>
         <div style="position:relative; display:flex; align-items:center;">
-          <input type="password" id="app-lock-pin-input" class="input" placeholder="••••••" maxlength="6" inputmode="numeric" style="width:100%; font-size:22px; letter-spacing:8px; text-align:center; font-family:var(--font-mono); height:46px; padding-right:42px; box-sizing:border-box;" autofocus required />
+          <input type="password" id="app-lock-pin-input" class="z-input" placeholder="••••••" maxlength="6" inputmode="numeric" style="width:100%; font-size:22px; letter-spacing:8px; text-align:center; font-family:var(--font-mono); height:46px; padding-right:42px; box-sizing:border-box;" autofocus required />
           <button type="button" class="pin-visibility-toggle" data-toggle-visibility="app-lock-pin-input" title="Show PIN" aria-label="Show PIN">
             ${icon("eye", 16)}
           </button>
@@ -1505,8 +1661,8 @@ export function openApplicationLockModal() {
       </div>
 
       <div style="display:flex; flex-direction:column; gap:8px;">
-        <button class="btn btn-primary" id="app-lock-unlock-btn" type="button" style="height:42px; font-weight:700; font-size:13.5px;">Unlock Session</button>
-        <button class="btn btn-ghost" id="app-lock-signout-btn" type="button" style="font-size:12px; color:var(--muted);">Sign in with Password</button>
+        <button class="z-btn z-btn-primary" id="app-lock-unlock-btn" type="button" style="height:42px; font-weight:700; font-size:13.5px;">Unlock Session</button>
+        <button class="z-btn z-btn-ghost" id="app-lock-signout-btn" type="button" style="font-size:12px; color:var(--muted);">Sign in with Password</button>
       </div>
     </div>
   `;
@@ -1580,36 +1736,36 @@ export function openSwitchOperatorModal() {
           <h3 style="font-size:17px; font-weight:800; margin:0; color:var(--ink);">Switch Cafe Operator</h3>
           <p style="font-size:12px; color:var(--muted); margin:0;">Zamorin Cafe Operations · ${cafeName} (${cafeId})</p>
         </div>
-        <span class="status warning" style="font-size:10.5px; font-weight:700;">HANDOVER</span>
+        <span class="z-badge warning" style="font-size:10.5px; font-weight:700;">HANDOVER</span>
       </div>
 
       <div style="background:var(--bg-subtle, #faf8f5); border:1px solid var(--border-subtle); border-radius:var(--radius-md); padding:12px; margin-bottom:16px; font-size:12.5px; color:var(--ink);">
         Outgoing Operator: <strong>${currentOperatorName}</strong>. Please ensure all active transactions or till floats are acknowledged before switching.
       </div>
 
-      <div class="form-group">
-        <label class="label">Incoming Operator User ID*</label>
-        <input type="text" id="sw-operator-id" class="input" placeholder="e.g. AD-0002" required />
+      <div class="z-form-group">
+        <label class="z-form-label">Incoming Operator User ID*</label>
+        <input type="text" id="sw-operator-id" class="z-input" placeholder="e.g. AD-0002" required />
       </div>
 
-      <div class="form-group">
-        <label class="label">Incoming Operator 6-Digit PIN*</label>
+      <div class="z-form-group">
+        <label class="z-form-label">Incoming Operator 6-Digit PIN*</label>
         <div style="position:relative; display:flex; align-items:center;">
-          <input type="password" id="sw-pin" class="input" placeholder="••••••" maxlength="6" inputmode="numeric" style="width:100%; font-size:18px; letter-spacing:6px; font-family:var(--font-mono); padding-right:42px; box-sizing:border-box;" required />
+          <input type="password" id="sw-pin" class="z-input" placeholder="••••••" maxlength="6" inputmode="numeric" style="width:100%; font-size:18px; letter-spacing:6px; font-family:var(--font-mono); padding-right:42px; box-sizing:border-box;" required />
           <button type="button" class="pin-visibility-toggle" data-toggle-visibility="sw-pin" title="Show PIN" aria-label="Show PIN">
             ${icon("eye", 16)}
           </button>
         </div>
       </div>
 
-      <div class="form-group">
-        <label class="label">Shift / Handover Note (Optional)</label>
-        <textarea id="sw-handover-note" class="input" rows="2" placeholder="e.g. Milk delivery received 12 cartons, till cash float counted ₹3,500"></textarea>
+      <div class="z-form-group">
+        <label class="z-form-label">Shift / Handover Note (Optional)</label>
+        <textarea id="sw-handover-note" class="z-input" rows="2" placeholder="e.g. Milk delivery received 12 cartons, till cash float counted ₹3,500"></textarea>
       </div>
 
       <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px; border-top:1px solid var(--border-subtle); padding-top:14px;">
-        <button class="btn btn-ghost" id="sw-cancel-btn" type="button">Cancel</button>
-        <button class="btn btn-primary" id="sw-submit-btn" type="button">Authenticate &amp; Switch</button>
+        <button class="z-btn z-btn-ghost" id="sw-cancel-btn" type="button">Cancel</button>
+        <button class="z-btn z-btn-primary" id="sw-submit-btn" type="button">Authenticate &amp; Switch</button>
       </div>
     </div>
   `;
@@ -1691,7 +1847,7 @@ export function renderCafeContextStrip({
 
   if (isCafeOps) {
     return `
-      <div class="glass-card" style="padding:12px 16px; margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; border-left:4px solid var(--gold-accent, #c9933e);">
+      <div class="z-card" style="padding:12px 16px; margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; border-left:4px solid var(--gold-accent, #c9933e);">
         <div style="display:flex; align-items:center; gap:16px; flex-wrap:wrap;">
           <div style="display:flex; align-items:center; gap:8px;">
             <span style="font-size:16px;">📍</span>
@@ -1709,11 +1865,11 @@ export function renderCafeContextStrip({
           <div style="display:flex; align-items:center; gap:6px; font-size:12px; color:var(--ink);">
             <span style="color:var(--muted);">Operator:</span>
             <strong>${operatorName}</strong>
-            <span class="status info" style="font-size:10px; font-weight:700; padding:1px 6px;">${operatorId}</span>
+            <span class="z-badge info" style="font-size:10px; font-weight:700; padding:1px 6px;">${operatorId}</span>
           </div>
         </div>
         <div style="display:flex; align-items:center; gap:10px;">
-          <span class="status success" style="font-size:11px; font-weight:700; display:flex; align-items:center; gap:4px;">
+          <span class="z-badge success" style="font-size:11px; font-weight:700; display:flex; align-items:center; gap:4px;">
             <span style="width:6px; height:6px; border-radius:50%; background:#10b981; display:inline-block;"></span>
             Device Bound &amp; Synced
           </span>
@@ -1728,7 +1884,7 @@ export function renderCafeContextStrip({
   const cafeOptions = (state.cafes || []).map(c => `<option value="${c.cafeId || c.id || c.code}" ${effectiveCafe === (c.cafeId || c.id || c.code) ? "selected" : ""}>📍 ${c.name || 'Outlet'} (${c.cafeId || c.id || c.code})</option>`).join('');
 
   return `
-    <div class="glass-card" style="padding:12px 16px; margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
+    <div class="z-card" style="padding:12px 16px; margin-bottom:16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
       <div style="display:flex; align-items:center; gap:12px;">
         <span style="font-size:16px;">🏢</span>
         <div>
@@ -1737,7 +1893,7 @@ export function renderCafeContextStrip({
         </div>
       </div>
       <div style="display:flex; align-items:center; gap:12px;">
-        <select id="ctx-cafe-selector" class="input" style="height:36px; font-size:12.5px; padding:4px 10px; min-width:220px; font-weight:600;">
+        <select id="ctx-cafe-selector" class="z-input" style="height:36px; font-size:12.5px; padding:4px 10px; min-width:220px; font-weight:600;">
           <option value="ALL" ${effectiveCafe === "ALL" ? "selected" : ""}>🌐 All Cafés (Global Portfolio)</option>
           ${cafeOptions}
         </select>
@@ -1828,7 +1984,7 @@ export function createSelect(container, {
       <span class="zamorin-select-chevron" style="font-size:10px; color:var(--muted); transition:transform 0.15s ease;">▼</span>
     </button>
     <div class="zamorin-select-menu" role="listbox">
-      ${searchable ? `<div style="padding:4px;"><input type="text" class="form-input form-control-sm zamorin-select-search" placeholder="Search..." style="width:100%; font-size:12px; margin-bottom:4px;" /></div>` : ""}
+      ${searchable ? `<div style="padding:4px;"><input type="text" class="z-input z-input-sm zamorin-select-search" placeholder="Search..." style="width:100%; font-size:12px; margin-bottom:4px;" /></div>` : ""}
       <div class="zamorin-select-options-list"></div>
     </div>
   `;
@@ -2017,7 +2173,7 @@ export function createDatePicker(container, {
 
   wrap.innerHTML = `
     <div style="position:relative; display:flex; align-items:center;">
-      <input type="text" class="form-input zamorin-date-input" value="${currentDateStr || ""}" placeholder="${placeholder}" style="padding-right:32px; width:100%;" />
+      <input type="text" class="z-input zamorin-date-input" value="${currentDateStr || ""}" placeholder="${placeholder}" style="padding-right:32px; width:100%;" />
       <span class="zamorin-date-icon" style="position:absolute; right:10px; cursor:pointer; font-size:14px; color:var(--muted); user-select:none;">📅</span>
     </div>
     <div class="zamorin-calendar-popup">
@@ -2037,8 +2193,8 @@ export function createDatePicker(container, {
       </div>
       <div class="zamorin-cal-grid zamorin-cal-dates-body"></div>
       <div class="zamorin-cal-footer">
-        <button class="btn btn-sm btn-ghost" data-cal-action="today" type="button" style="font-size:11px; padding:2px 8px;">Today</button>
-        <button class="btn btn-sm btn-ghost" data-cal-action="clear" type="button" style="font-size:11px; padding:2px 8px;">Clear</button>
+        <button class="z-btn z-btn-sm z-btn-ghost" data-cal-action="today" type="button" style="font-size:11px; padding:2px 8px;">Today</button>
+        <button class="z-btn z-btn-sm z-btn-ghost" data-cal-action="clear" type="button" style="font-size:11px; padding:2px 8px;">Clear</button>
       </div>
     </div>
   `;
@@ -2220,7 +2376,7 @@ export function renderPageHeader({
         <h1 class="page-title">
           ${icon ? `<span style="font-size:22px; display:inline-flex; align-items:center;">${icon}</span>` : ""}
           <span>${title}</span>
-          ${badge ? `<span class="status info" style="font-size:11px; padding:2px 8px; border-radius:999px;">${badge}</span>` : ""}
+          ${badge ? `<span class="z-badge info" style="font-size:11px; padding:2px 8px; border-radius:999px;">${badge}</span>` : ""}
         </h1>
         ${subtitle ? `<p class="page-subtitle">${subtitle}</p>` : ""}
         ${metaHtml ? `<div style="margin-top:4px;">${metaHtml}</div>` : ""}
@@ -2331,7 +2487,7 @@ export function renderChildHeader({
               ${icon ? `<span style="font-size:22px; margin-right:6px;">${icon}</span>` : ""}
               ${childTitle}
             </h1>
-            ${badge ? `<span class="badge ${badgeType ? `badge-${badgeType}` : "badge-accent"}" style="font-size:11px; padding:2px 8px; font-weight:700;">${badge}</span>` : ""}
+            ${badge ? `<span class="z-badge ${badgeType ? `z-badge-${badgeType}` : "z-badge-accent"}" style="font-size:11px; padding:2px 8px; font-weight:700;">${badge}</span>` : ""}
           </div>
           ${childSubtitle ? `<p class="page-subtitle child-sub" style="font-size:13.5px; color:var(--muted); margin:4px 0 0;">${childSubtitle}</p>` : ""}
         </div>
@@ -2410,18 +2566,18 @@ export function renderModuleErrorState({
   }
 
   return `
-    <div class="card card-pad module-error-state" style="padding: 36px 24px; text-align: center; max-width: 560px; margin: 24px auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md, 12px);">
+    <div class="z-card z-card-pad module-error-state" style="padding: 36px 24px; text-align: center; max-width: 560px; margin: 24px auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-md, 12px);">
       <div style="font-size: 36px; margin-bottom: 12px; line-height: 1;">${iconEmoji}</div>
       <h3 style="font-size: 18px; font-weight: 700; color: var(--ink); margin: 0 0 8px 0;">${resolvedTitle}</h3>
       <p style="font-size: 13.5px; color: var(--muted); margin: 0 0 20px 0; line-height: 1.5;">${resolvedMsg}</p>
       <div style="display: flex; gap: 10px; justify-content: center; align-items: center; flex-wrap: wrap;">
         ${showSignIn ? `
-          <button class="btn btn-primary" data-error-signin type="button" style="font-weight: 700;">
+          <button class="z-btn z-btn-primary" data-error-signin type="button" style="font-weight: 700;">
             Sign In Again
           </button>
         ` : ""}
         ${showRetry ? `
-          <button class="btn ${showSignIn ? "btn-secondary" : "btn-primary"}" ${retryActionId ? `id="${retryActionId}"` : ""} data-error-retry type="button" style="font-weight: 700;">
+          <button class="z-btn ${showSignIn ? "z-btn-secondary" : "z-btn-primary"}" ${retryActionId ? `id="${retryActionId}"` : ""} data-error-retry type="button" style="font-weight: 700;">
             ${retryLabel}
           </button>
         ` : ""}
@@ -2445,7 +2601,7 @@ export function renderFileUploadZone({
   const zoneHeight = compact ? "100px" : "140px";
   return `
     <div class="file-upload-wrapper" id="${id}-wrapper" style="width:100%;">
-      ${label ? `<label class="form-label" style="font-size:12px; font-weight:700; color:var(--ink); margin-bottom:6px; display:block;">${label} ${required ? '<span style="color:var(--color-accent-coral, #e05252)">*</span>' : ""}</label>` : ""}
+      ${label ? `<label class="z-form-label" style="font-size:12px; font-weight:700; color:var(--ink); margin-bottom:6px; display:block;">${label} ${required ? '<span style="color:var(--color-accent-coral, #e05252)">*</span>' : ""}</label>` : ""}
       <div class="file-dropzone dropzone" id="${id}-dropzone" tabindex="0" role="button" aria-label="${label}"
         style="border:2px dashed var(--line-strong, rgba(200,157,92,0.35)); border-radius:var(--radius-md, 10px); padding:16px 14px; text-align:center; background:var(--surface-sunken, rgba(0,0,0,0.02)); cursor:pointer; transition:border-color 0.2s ease, background 0.2s ease; display:flex; flex-direction:column; align-items:center; justify-content:center; min-height:${zoneHeight}; position:relative;">
         <input type="file" id="${id}-input" accept="${acceptedTypes}" style="display:none;" />
@@ -2464,7 +2620,7 @@ export function renderFileUploadZone({
               <div id="${id}-file-size" style="font-size:11px; color:var(--muted);">0 KB · Ready to submit</div>
             </div>
           </div>
-          <button type="button" id="${id}-remove-btn" class="btn btn-xs btn-ghost" style="color:var(--color-accent-coral, #e05252); font-weight:700; padding:4px 8px;" title="Remove file">
+          <button type="button" id="${id}-remove-btn" class="z-btn z-btn-xs z-btn-ghost" style="color:var(--color-accent-coral, #e05252); font-weight:700; padding:4px 8px;" title="Remove file">
             ✕ Remove
           </button>
         </div>
@@ -2603,24 +2759,24 @@ export function openUniversalDocumentModal({
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
         <div>
           <label style="font-size:12px; font-weight:700; color:var(--ink); display:block; margin-bottom:4px;">Document Category *</label>
-          <select id="u-doc-category" class="select" style="width:100%; font-size:12.5px;">
+          <select id="u-doc-category" class="z-input z-select" style="width:100%; font-size:12.5px;">
             ${categoryOptions}
           </select>
         </div>
         <div>
           <label style="font-size:12px; font-weight:700; color:var(--ink); display:block; margin-bottom:4px;">Document / Invoice #</label>
-          <input type="text" id="u-doc-ref" class="input" placeholder="e.g. INV-2026-8841" style="width:100%; font-size:12.5px;" />
+          <input type="text" id="u-doc-ref" class="z-input" placeholder="e.g. INV-2026-8841" style="width:100%; font-size:12.5px;" />
         </div>
       </div>
 
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
         <div>
           <label style="font-size:12px; font-weight:700; color:var(--ink); display:block; margin-bottom:4px;">Vendor / Payee Name</label>
-          <input type="text" id="u-doc-vendor" class="input" placeholder="e.g. Registered Vendor" style="width:100%; font-size:12.5px;" />
+          <input type="text" id="u-doc-vendor" class="z-input" placeholder="e.g. Registered Vendor" style="width:100%; font-size:12.5px;" />
         </div>
         <div>
           <label style="font-size:12px; font-weight:700; color:var(--ink); display:block; margin-bottom:4px;">Total Amount (₹)</label>
-          <input type="number" id="u-doc-amount" class="input" placeholder="0.00" step="0.01" style="width:100%; font-size:12.5px;" />
+          <input type="number" id="u-doc-amount" class="z-input" placeholder="0.00" step="0.01" style="width:100%; font-size:12.5px;" />
         </div>
       </div>
 
@@ -2635,7 +2791,7 @@ export function openUniversalDocumentModal({
 
       <div>
         <label style="font-size:12px; font-weight:700; color:var(--ink); display:block; margin-bottom:4px;">Notes / Description</label>
-        <textarea id="u-doc-notes" class="input" rows="2" placeholder="Optional reference notes or line item details..." style="width:100%; font-size:12.5px; resize:none;"></textarea>
+        <textarea id="u-doc-notes" class="z-input" rows="2" placeholder="Optional reference notes or line item details..." style="width:100%; font-size:12.5px; resize:none;"></textarea>
       </div>
     </div>
   `;

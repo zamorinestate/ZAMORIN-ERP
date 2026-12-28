@@ -422,12 +422,25 @@ class ProcurementApprovalService {
     const cleanOrg = order.organisationId;
     const cleanCafe = order.cafeId;
 
-    for (const line of order.lineItems) {
-      const config = await CafeInventoryConfig.findOne({
+    // Single batched query for all line-item configs instead of one findOne per
+    // line (N+1). This loop only reads, so a preloaded map is equivalent.
+    const configMap = new Map();
+    const lineItemIds = [...new Set(
+      (order.lineItems || []).map((l) => l.itemId).filter(Boolean)
+    )];
+    if (lineItemIds.length > 0) {
+      const configs = await CafeInventoryConfig.find({
         organisationId: cleanOrg,
         cafeId: cleanCafe,
-        itemId: line.itemId,
+        itemId: { $in: lineItemIds },
       }).lean();
+      for (const cfg of configs) {
+        configMap.set(cfg.itemId, cfg);
+      }
+    }
+
+    for (const line of order.lineItems) {
+      const config = configMap.get(line.itemId);
 
       if (!config) continue;
 

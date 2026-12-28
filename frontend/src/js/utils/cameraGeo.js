@@ -94,7 +94,16 @@ export async function openCamera(videoEl, facingMode = 'user') {
     videoEl.muted = true;
     try {
       await videoEl.play();
-    } catch (_) {}
+    } catch (playErr) {
+      // On mobile, play() can be blocked by autoplay policy until a user
+      // gesture occurs. Surface this so the caller can show a "Start
+      // Scanning" button instead of silently failing.
+      throw {
+        code: 'CAMERA_PLAY_BLOCKED',
+        message: 'Camera started but video playback is blocked. Tap "Start Scanning" to begin.',
+        stream,
+      };
+    }
   }
 
   return stream;

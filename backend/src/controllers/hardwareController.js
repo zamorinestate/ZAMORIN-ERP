@@ -5,6 +5,7 @@ const { ApiError } = require('../utils/ApiError');
 const hardwareBridgeService = require('../services/hardwareBridgeService');
 const { HardwareTerminal } = require('../models/HardwareTerminal');
 const { RetailScaleAndPrepLabelService } = require('../services/retailScaleAndPrepLabelService');
+const { CustomLabelField, LABEL_FIELD_TYPES } = require('../models/CustomLabelField');
 const { BiometricFingerprintAdapter } = require('../services/hardwareAdapters/BiometricFingerprintAdapter');
 const { EdcTerminalAdapter } = require('../services/hardwareAdapters/EdcTerminalAdapter');
 const { SoundboxAdapter } = require('../services/hardwareAdapters/SoundboxAdapter');
@@ -568,6 +569,127 @@ const lookupKotByNumber = asyncHandler(async (req, res) => {
   return res.status(200).json({ success: true, data: ticket });
 });
 
+// ── Custom Label Fields (F180) ───────────────────────────────────────────────
+
+/**
+ * GET /hardware/label-fields — List custom label fields for the organisation.
+ */
+const listCustomLabelFields = asyncHandler(async (req, res) => {
+  const { organisationId } = req.auth;
+  const fields = await CustomLabelField.find({
+    organisationId,
+    isActive: true,
+  }).sort({ sortOrder: 1, createdAt: 1 }).lean();
+  return res.json({ success: true, fields, count: fields.length });
+});
+
+/**
+ * POST /hardware/label-fields — Create a custom label field (max 8 active).
+ */
+const createCustomLabelField = asyncHandler(async (req, res) => {
+  const { organisationId, userId } = req.auth;
+  const { key, label, fieldType = 'TEXT', allowedValues = [], sortOrder = 0 } = req.body || {};
+
+  if (!key || !label) {
+    throw new ApiError(400, 'VALIDATION_FAILED', 'key and label are required.');
+  }
+
+  if (!LABEL_FIELD_TYPES.includes(fieldType)) {
+    throw new ApiError(400, 'VALIDATION_FAILED', `fieldType must be one of: ${LABEL_FIELD_TYPES.join(', ')}`);
+  }
+
+  const activeCount = await CustomLabelField.countDocuments({ organisationId, isActive: true });
+  if (activeCount >= 8) {
+    throw new ApiError(400, 'LIMIT_EXCEEDED', 'Maximum 8 custom label fields allowed per organisation.');
+  }
+
+  const existing = await CustomLabelField.findOne({ organisationId, key });
+  if (existing) {
+    throw new ApiError(409, 'DUPLICATE_KEY', `A custom label field with key '${key}' already exists.`);
+  }
+
+  const field = await CustomLabelField.create({
+    organisationId,
+    key,
+    label,
+    fieldType,
+    allowedValues: fieldType === 'SELECT' ? allowedValues : [],
+    sortOrder,
+    createdBy: userId,
+    updatedBy: userId,
+  });
+
+  return res.status(201).json({ success: true, field });
+});
+
+/**
+ * PATCH /hardware/label-fields/:fieldId — Update a custom label field.
+ */
+const updateCustomLabelField = asyncHandler(async (req, res) => {
+  const { organisationId, userId } = req.auth;
+  const { fieldId } = req.params;
+  const updates = req.body || {};
+
+  const field = await CustomLabelField.findOne({ _id: fieldId, organisationId });
+  if (!field) {
+    throw new ApiError(404, 'NOT_FOUND', 'Custom label field not found.');
+  }
+
+  if (updates.key) {
+    updates.key = String(updates.key).trim().toUpperCase().replace(/[^A-Z0-9_]/g, '_');
+    const duplicate = await CustomLabelField.findOne({
+      organisationId,
+      key: updates.key,
+      _id: { $ne: fieldId },
+    });
+    if (duplicate) {
+      throw new ApiError(409, 'DUPLICATE_KEY', `A custom label field with key '${updates.key}' already exists.`);
+    }
+  }
+
+  if (updates.fieldType && !LABEL_FIELD_TYPES.includes(updates.fieldType)) {
+    throw new ApiError(400, 'VALIDATION_FAILED', `fieldType must be one of: ${LABEL_FIELD_TYPES.join(', ')}`);
+  }
+
+  if (updates.fieldType === 'SELECT' && updates.allowedValues && updates.allowedValues.length === 0) {
+    throw new ApiError(400, 'VALIDATION_FAILED', 'SELECT fields must define at least one allowed value.');
+  }
+
+  if (updates.fieldType !== 'SELECT') {
+    updates.allowedValues = [];
+  }
+
+  updates.updatedBy = userId;
+
+  const updated = await CustomLabelField.findOneAndUpdate(
+    { _id: fieldId, organisationId },
+    { $set: updates },
+    { new: true, runValidators: true }
+  ).lean();
+
+  return res.json({ success: true, field: updated });
+});
+
+/**
+ * DELETE /hardware/label-fields/:fieldId — Archive (soft delete) a custom label field.
+ */
+const deleteCustomLabelField = asyncHandler(async (req, res) => {
+  const { organisationId } = req.auth;
+  const { fieldId } = req.params;
+
+  const field = await CustomLabelField.findOne({ _id: fieldId, organisationId });
+  if (!field) {
+    throw new ApiError(404, 'NOT_FOUND', 'Custom label field not found.');
+  }
+
+  await CustomLabelField.findOneAndUpdate(
+    { _id: fieldId, organisationId },
+    { $set: { isActive: false } }
+  );
+
+  return res.json({ success: true, message: 'Custom label field archived.' });
+});
+
 module.exports = {
   getCafeTerminals,
   saveTerminalConfig,
@@ -604,5 +726,10 @@ module.exports = {
   syncBiometricClock,
   streamSerialScale,
   lookupKotByNumber,
+  // Custom Label Fields (F180)
+  listCustomLabelFields,
+  createCustomLabelField,
+  updateCustomLabelField,
+  deleteCustomLabelField,
 };
 

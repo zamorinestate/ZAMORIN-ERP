@@ -328,7 +328,7 @@ test('Staff P0 Critical Remediation Suite', async (suite) => {
   // 6. FRONTEND ZERO FAKE DATA & ZERO ERROR SWALLOWING FORENSIC CHECKS
   // ─────────────────────────────────────────────────────────────────────────────
   await suite.test('P0-7: staffHome.js contains no fake hardcoded numbers (|| 21, || 22.5, || 4.5, "June 2026", || 4.5h)', () => {
-    const filePath = path.resolve(__dirname, '../../frontend/src/js/pages/staffHome.js');
+    const filePath = path.resolve(__dirname, '../../frontend/src/js/pages/people/staffHome.js');
     const content = fs.readFileSync(filePath, 'utf8');
 
     assert.ok(!content.includes('|| 21'), 'staffHome.js must not contain "|| 21"');
@@ -339,7 +339,7 @@ test('Staff P0 Critical Remediation Suite', async (suite) => {
   });
 
   await suite.test('P0-8: staffPayslips.js contains no hardcoded PS-202607-00104 statement ID banner', () => {
-    const filePath = path.resolve(__dirname, '../../frontend/src/js/pages/staffPayslips.js');
+    const filePath = path.resolve(__dirname, '../../frontend/src/js/pages/people/staffPayslips.js');
     const content = fs.readFileSync(filePath, 'utf8');
 
     assert.ok(!content.includes('PS-202607-00104'), 'staffPayslips.js must not contain hardcoded PS-202607-00104');
@@ -347,7 +347,7 @@ test('Staff P0 Critical Remediation Suite', async (suite) => {
   });
 
   await suite.test('P0-9: staffLoansAdvances.js contains no hardcoded ADV-2026-0003 and fails closed on all mutations', () => {
-    const filePath = path.resolve(__dirname, '../../frontend/src/js/pages/staffLoansAdvances.js');
+    const filePath = path.resolve(__dirname, '../../frontend/src/js/pages/people/staffLoansAdvances.js');
     const content = fs.readFileSync(filePath, 'utf8');
 
     assert.ok(!content.includes('ADV-2026-0003'), 'staffLoansAdvances.js must not contain hardcoded ADV-2026-0003');
@@ -357,12 +357,12 @@ test('Staff P0 Critical Remediation Suite', async (suite) => {
   });
 
   await suite.test('P0-10: employeeProfile.js and staffLeave.js fail closed on mutations without error swallowing', () => {
-    const profilePath = path.resolve(__dirname, '../../frontend/src/js/pages/employeeProfile.js');
+    const profilePath = path.resolve(__dirname, '../../frontend/src/js/pages/people/employeeProfile.js');
     const profileContent = fs.readFileSync(profilePath, 'utf8');
 
     assert.ok(!profileContent.includes('// Local update for preview responsiveness'), 'Profile edit must not fabricate local preview update on API error');
 
-    const leavePath = path.resolve(__dirname, '../../frontend/src/js/pages/staffLeave.js');
+    const leavePath = path.resolve(__dirname, '../../frontend/src/js/pages/people/staffLeave.js');
     const leaveContent = fs.readFileSync(leavePath, 'utf8');
 
     const apiPostIndex = leaveContent.indexOf('await apiPost("/leave/requests",');
@@ -374,7 +374,7 @@ test('Staff P0 Critical Remediation Suite', async (suite) => {
   });
 
   await suite.test('P0-11: announcements.js fails closed on compliance acknowledgement without fabricating timestamp', () => {
-    const annPath = path.resolve(__dirname, '../../frontend/src/js/pages/announcements.js');
+    const annPath = path.resolve(__dirname, '../../frontend/src/js/pages/people/announcements.js');
     const annContent = fs.readFileSync(annPath, 'utf8');
 
     assert.ok(!annContent.includes('// Fallback for demo seed notification'), 'announcements.js must not contain demo seed fallback');

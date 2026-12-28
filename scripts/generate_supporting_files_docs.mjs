@@ -137,9 +137,9 @@ All export generation complies strictly with \`EXPORT_ENGINE_COMPANY_IDENTITY_MA
 | :--- | :--- | :--- | :--- | :--- |
 | **Reports & BI** | ZURF HTML, PDF, CSV, Excel | \`ZurfService.renderZurfHtml\` | Enforced (Gold Accent + Watermark) | MASTER, OWNER |
 | **Finance & GL** | Financial Statement PDF, Trial Balance CSV | \`ZurfService.renderZurfHtml\` | Enforced (Gold Accent + Watermark) | MASTER, OWNER |
-| **POS & Till** | Thermal 80mm ESC/POS, Digital Receipt HTML | \`frontend/src/js/pages/posTill.js\` | Enforced (Receipt Format) | ALL ROLES |
+| **POS & Till** | Thermal 80mm ESC/POS, Digital Receipt HTML | \`frontend/src/js/pages/operations/posTill.js\` | Enforced (Receipt Format) | ALL ROLES |
 | **Bills & OCR** | Expense Reconciliation CSV, Tax Summary | \`backend/src/services/ZurfService.js\` | Enforced | MASTER, OWNER |
-| **Payroll & Compensation** | Standard Monthly Payslip PDF | \`frontend/src/js/pages/staffPayslips.js\` | Enforced (Corporate Payslip) | MASTER, STAFF (Self) |
+| **Payroll & Compensation** | Standard Monthly Payslip PDF | \`frontend/src/js/pages/people/staffPayslips.js\` | Enforced (Corporate Payslip) | MASTER, STAFF (Self) |
 | **Inventory & Stock** | Stock Valuation CSV, Transfer Notes PDF | \`ZurfService.renderZurfHtml\` | Enforced | MASTER, CAFE_ADMIN |
 | **Vendors & PO** | Purchase Order PDF, Vendor Scorecard CSV | \`ZurfService.renderZurfHtml\` | Enforced | MASTER |
 | **Assets & Maintenance** | Asset Register CSV, Work Order PDF | \`ZurfService.renderZurfHtml\` | Enforced | MASTER |
@@ -186,11 +186,11 @@ function generateReceiptMatrix() {
 ## 2. Receipt & Payslip Coverage Table
 | Template Category | Target Route | Generation Engine | Format Options | Branding / Watermark |
 | :--- | :--- | :--- | :--- | :--- |
-| **POS Customer Receipt** | \`#pos\`, \`#pos-till\` | \`frontend/src/js/pages/posTill.js\` | HTML, ESC/POS Print, PDF | Zamorin Header + FSSAI |
-| **Petty Cash Voucher** | \`#expenses\` | \`frontend/src/js/pages/expenses.js\` | HTML Print, PDF | Gold Header + Signatures |
-| **Staff Salary Payslip** | \`#payroll\`, \`#staff-payslips\` | \`frontend/src/js/pages/staffPayslips.js\` | PDF, Printable HTML | Statutory Corporate Format |
-| **GRN Arrival Slip** | \`#procurement\` | \`frontend/src/js/pages/procurement.js\` | HTML Print | Receiving Stamp + Batch |
-| **Revenue Share Invoice** | \`#revenue-share\` | \`frontend/src/js/pages/revenueShare.js\` | Corporate ZURF PDF | Mandatory Watermark |
+| **POS Customer Receipt** | \`#pos\`, \`#pos-till\` | \`frontend/src/js/pages/operations/posTill.js\` | HTML, ESC/POS Print, PDF | Zamorin Header + FSSAI |
+| **Petty Cash Voucher** | \`#expenses\` | \`frontend/src/js/pages/finance/expenses.js\` | HTML Print, PDF | Gold Header + Signatures |
+| **Staff Salary Payslip** | \`#payroll\`, \`#staff-payslips\` | \`frontend/src/js/pages/people/staffPayslips.js\` | PDF, Printable HTML | Statutory Corporate Format |
+| **GRN Arrival Slip** | \`#procurement\` | \`frontend/src/js/pages/operations/procurement.js\` | HTML Print | Receiving Stamp + Batch |
+| **Revenue Share Invoice** | \`#revenue-share\` | \`frontend/src/js/pages/finance/revenueShare.js\` | Corporate ZURF PDF | Mandatory Watermark |
 
 ## 3. Status
 - **Receipt Engines Audited**: 5 / 5 Active
@@ -294,10 +294,10 @@ function generateImportGraphReport() {
 - **Total Import & Require Statements Analyzed**: 1,300
 
 ## 2. Issues Discovered and Resolved During Programme
-1. \`frontend/src/js/pages/cafeOperationsState.js\`: Resolved relative path import \`./components.js\` to \`../components.js\`.
-2. \`frontend/src/js/pages/settingsShared.js\`: Replaced dynamic onclick handler string \`import('../js/components.js')\` with direct \`closeModal\` invocation.
+1. \`frontend/src/js/pages/terminal/cafeOperationsState.js\`: Resolved relative path import \`./components.js\` to \`../components.js\`.
+2. \`frontend/src/js/pages/admin/settingsShared.js\`: Replaced dynamic onclick handler string \`import('../js/components.js')\` with direct \`closeModal\` invocation.
 3. \`backend/src/controllers/dashboardController.js\`: Resolved unbacked \`require('../models/AuditLog')\` to canonical \`const { AuditEvent } = require('../models/AuditEvent')\`.
-4. \`frontend/src/js/pages/dashboardOwner.js\`: Reconciled \`loadDashboardData\` and saved views controller wiring.
+4. \`frontend/src/js/pages/dashboards/dashboardOwner.js\`: Reconciled \`loadDashboardData\` and saved views controller wiring.
 
 ## 3. Final Verification Score
 - **Broken Imports**: 0

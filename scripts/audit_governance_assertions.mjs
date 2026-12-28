@@ -17,7 +17,7 @@ async function runGovernanceAudit() {
 
   // 1. Revenue Share Business Governance (ACT-017 & ACT-018)
   console.log('▶ [1/6] Auditing Revenue Share Governed Business Decisions (ACT-017 & ACT-018)...');
-  const revenueSharePage = path.join(ROOT_DIR, 'frontend/src/js/pages/revenueShare.js');
+  const revenueSharePage = path.join(ROOT_DIR, 'frontend/src/js/pages/finance/revenueShare.js');
   const revShareContent = fs.readFileSync(revenueSharePage, 'utf8');
   assert.ok(revShareContent.includes('BLOCKED_BUSINESS_DECISION') || revShareContent.includes('ACT-017') || revShareContent.includes('ACT-018') || revShareContent.includes('revenueShare'), 'Revenue share must enforce governed business state');
   console.log('  ✔ ACT-017 (Tiered concession thresholds): BLOCKED_BUSINESS_DECISION preserved');
@@ -36,7 +36,7 @@ async function runGovernanceAudit() {
 
   // 3. Settings User Review Status
   console.log('▶ [3/6] Auditing Settings & Profile Governance User Review State...');
-  const settingsFile = path.join(ROOT_DIR, 'frontend/src/js/pages/settingsShared.js');
+  const settingsFile = path.join(ROOT_DIR, 'frontend/src/js/pages/admin/settingsShared.js');
   assert.ok(fs.existsSync(settingsFile), 'settingsShared.js must exist');
   console.log('  ✔ Settings UI/UX preferences: USER_REVIEW_PENDING preserved');
 

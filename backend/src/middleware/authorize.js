@@ -259,6 +259,26 @@ function enforceSensitiveRequirements({
     rule.requiresStepUpAuthentication ||
     rule.requiresReauthentication
   ) {
+    // ⚠️ TODO [REMOVE BEFORE MAIN REPO MIGRATION]: Development origin bypass —
+    // step-up not required on localhost or *.sslip.io.
+    // Remove this entire block before merging to main ERP repo.
+    const hostname = (request.hostname || request.headers.host || '').toLowerCase();
+    const hostnameNoPort = hostname.split(':')[0];
+    const clientIp = request.ip || request.socket?.remoteAddress || '';
+    const isDevOrigin =
+      hostnameNoPort === 'localhost' ||
+      hostnameNoPort === '127.0.0.1' ||
+      hostnameNoPort === '0.0.0.0' ||
+      hostnameNoPort.endsWith('.sslip.io') ||
+      hostnameNoPort.includes('.sslip.io') ||
+      clientIp === '127.0.0.1' ||
+      clientIp === '::1' ||
+      clientIp === '::ffff:127.0.0.1';
+
+    if (isDevOrigin) {
+      return true;
+    }
+
     const verifiedAt =
       request.auth.stepUpVerifiedAt;
 

@@ -54,6 +54,7 @@ const ROLE_PREFIXES = {
   OWNER: 'OW',
   CAFE_ADMIN: 'AD',
   STAFF: 'ST',
+  VENDOR: 'VN',
 };
 
 function normalizeIdentifier(value) {
@@ -362,6 +363,7 @@ const createUser = asyncHandler(
       phone = '',
       preferredName = '',
       preferredLanguage = 'en',
+      vendorId = '',
     } = request.body || {};
 
     const normalizedEmail =
@@ -369,6 +371,9 @@ const createUser = asyncHandler(
 
     const normalizedRole =
       normalizeIdentifier(role);
+
+    const normalizedVendorId =
+      typeof vendorId === 'string' ? vendorId.trim().toUpperCase() : '';
 
     if (
       typeof name !== 'string' ||
@@ -395,6 +400,14 @@ const createUser = asyncHandler(
       );
     }
 
+    if (normalizedRole === 'VENDOR' && !normalizedVendorId) {
+      throw new ApiError(
+        400,
+        'VENDOR_ID_REQUIRED',
+        'Vendor users must be linked to a valid vendorId.'
+      );
+    }
+
     const existingUser =
       await User.findOne({
         organisationId:
@@ -411,14 +424,20 @@ const createUser = asyncHandler(
     }
 
     const assignedCafeIds =
-      normalizeCafeIds(
-        request.body.assignedCafeIds
-      );
+      normalizedRole === 'VENDOR'
+        ? []
+        : normalizeCafeIds(
+          request.body.assignedCafeIds
+        );
 
     const primaryCafeId =
-      normalizeIdentifier(
-        request.body.primaryCafeId
-      ) || null;
+      normalizedRole === 'VENDOR'
+        ? null
+        : (
+          normalizeIdentifier(
+            request.body.primaryCafeId
+          ) || null
+        );
 
     if (
       ['OWNER', 'CAFE_ADMIN', 'STAFF'].includes(
@@ -481,6 +500,8 @@ const createUser = asyncHandler(
         'PENDING_ACTIVATION',
       primaryCafeId,
       assignedCafeIds,
+      vendorId:
+        normalizedRole === 'VENDOR' ? normalizedVendorId : null,
       passwordHash,
       mustChangePassword: true,
       passwordChangedAt: new Date(),

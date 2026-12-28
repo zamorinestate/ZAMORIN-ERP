@@ -25,13 +25,13 @@ const path = require('node:path');
 
 const navSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/navigation.js'), 'utf8');
 const routerSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/router.js'), 'utf8');
-const complianceSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerCompliance.js'), 'utf8');
-const supplierSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerSupplierIntelligence.js'), 'utf8');
-const academySource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerAcademy.js'), 'utf8');
-const assetSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerAssetReliability.js'), 'utf8');
-const privacyCyberSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerPrivacyCyber.js'), 'utf8');
-const bcdrSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerBcdr.js'), 'utf8');
-const masterDataSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/ownerMasterData.js'), 'utf8');
+const complianceSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerCompliance.js'), 'utf8');
+const supplierSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerSupplierIntelligence.js'), 'utf8');
+const academySource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerAcademy.js'), 'utf8');
+const assetSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerAssetReliability.js'), 'utf8');
+const privacyCyberSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerPrivacyCyber.js'), 'utf8');
+const bcdrSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerBcdr.js'), 'utf8');
+const masterDataSource = fs.readFileSync(path.join(__dirname, '../../frontend/src/js/pages/owner/ownerMasterData.js'), 'utf8');
 
 // =============================================================================
 // 1. ROUTE & NAVIGATION ACCESS GOVERNANCE TESTS (Stages 04-10)

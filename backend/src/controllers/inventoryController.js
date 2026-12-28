@@ -1569,13 +1569,26 @@ const submitCycleCount = asyncHandler(async (request, response) => {
   const formattedItems = [];
   const snapshotItems = [];
 
-  for (const i of items) {
-    const cleanItem = i.itemId.trim().toUpperCase();
-    const config = await CafeInventoryConfig.findOne({
+  // Single batched query for all counted items' configs instead of one findOne
+  // per item (N+1). This loop only reads, so a preloaded map is equivalent.
+  const snapshotConfigMap = new Map();
+  const snapshotItemIds = [...new Set(
+    items.map((i) => String(i.itemId || '').trim().toUpperCase()).filter(Boolean)
+  )];
+  if (snapshotItemIds.length > 0) {
+    const snapshotConfigs = await CafeInventoryConfig.find({
       organisationId,
       cafeId: cleanCafe,
-      itemId: cleanItem,
+      itemId: { $in: snapshotItemIds },
     }).lean();
+    for (const cfg of snapshotConfigs) {
+      snapshotConfigMap.set(cfg.itemId, cfg);
+    }
+  }
+
+  for (const i of items) {
+    const cleanItem = i.itemId.trim().toUpperCase();
+    const config = snapshotConfigMap.get(cleanItem);
 
     const snapshotQty = config ? Number(config.currentQuantityBase || 0) : 0;
     snapshotItems.push({ itemId: cleanItem, systemQty: snapshotQty });
@@ -1650,13 +1663,29 @@ const approveCycleCount = asyncHandler(async (request, response) => {
   // Deterministic Cutoff Policy Reconciliation:
   // Apply the verified physical variance (countedQty - systemQtyAtCutoff) to the live ledger.
   // This preserves any racing movements (POS sales, receipts, wastage) that occurred between cutoff and posting!
+  //
+  // Batch preload: one query for all variance items' configs instead of one
+  // findOne per item (N+1). The map holds hydrated docs shared across
+  // iterations, matching the old re-read-after-save behaviour for repeated
+  // itemIds (each save() persists the mutation the next lookup observes).
+  const varianceCfgMap = new Map();
+  const varianceItemIds = [...new Set(
+    count.items.filter((itm) => itm.varianceQty !== 0).map((itm) => itm.itemId).filter(Boolean)
+  )];
+  if (varianceItemIds.length > 0) {
+    const varianceCfgs = await CafeInventoryConfig.find({
+      organisationId,
+      cafeId: count.cafeId,
+      itemId: { $in: varianceItemIds },
+    });
+    for (const c of varianceCfgs) {
+      varianceCfgMap.set(c.itemId, c);
+    }
+  }
+
   for (const itm of count.items) {
     if (itm.varianceQty !== 0) {
-      const cfg = await CafeInventoryConfig.findOne({
-        organisationId,
-        cafeId: count.cafeId,
-        itemId: itm.itemId,
-      });
+      const cfg = varianceCfgMap.get(itm.itemId);
 
       if (cfg) {
         const before = cfg.currentQuantityBase;

@@ -14,7 +14,8 @@
     "purge": "node src/scripts/purgeDummyData.js",
     "check": "node src/scripts/checkAllJavaScript.js",
     "check:server": "node --check src/server.js",
-    "check:deploy": "node src/scripts/verifyDeploymentConfig.js"
+    "check:deploy": "node src/scripts/verifyDeploymentConfig.js",
+    "seed:draft": "node src/scripts/seedDraftDataset.js"
   },
   "keywords": [],
   "author": "",
@@ -32,14 +33,14 @@
     "express-rate-limit": "^8.6.1",
     "helmet": "^8.3.0",
     "jsonwebtoken": "^9.0.3",
-    "mongoose": "^9.9.1",
+    "mongoose": "^9.13.4",
     "multer": "^2.5.0",
     "nodemailer": "^10.0.10",
     "redis": "^6.2.1"
   },
   "devDependencies": {
     "@types/node": "^26.4.1",
-    "mongodb-memory-server": "^11.2.0",
+    "mongodb-memory-server": "^12.0.0",
     "supertest": "^7.3.1"
   },
   "overrides": {

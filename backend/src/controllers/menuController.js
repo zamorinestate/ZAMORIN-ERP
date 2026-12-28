@@ -181,7 +181,7 @@ const getMenuItem = asyncHandler(async (request, response) => {
 
   return response.status(200).json({
     item: {
-      ...item,
+      ...item.toObject(),
       id: item.menuItemId,
       price: Number((item.currentPricePaisa / 100).toFixed(2)),
       foodType: item.dietaryTags?.includes('NON_VEG') ? 'Non-Veg' : 'Veg',
@@ -197,6 +197,7 @@ const createMenuItem = asyncHandler(async (request, response) => {
   const {
     name,
     category,
+    subcategory,
     currentPricePaisa,
     price,
     description,
@@ -235,6 +236,7 @@ const createMenuItem = asyncHandler(async (request, response) => {
     posShortName: name.trim().slice(0, 20),
     receiptName: name.trim().slice(0, 20),
     category: category || 'COFFEE',
+    subcategory: subcategory || null,
     conceptEligibility,
     courseType: courseType || null,
     description: description || '',
@@ -280,6 +282,7 @@ const updateMenuItem = asyncHandler(async (request, response) => {
   const {
     name,
     category,
+    subcategory,
     currentPricePaisa,
     price,
     description,
@@ -307,6 +310,7 @@ const updateMenuItem = asyncHandler(async (request, response) => {
     item.nameLower = name.trim().toLowerCase();
   }
   if (category) item.category = category;
+  if (subcategory !== undefined) item.subcategory = subcategory;
   if (conceptEligibility) item.conceptEligibility = conceptEligibility;
   if (courseType !== undefined) item.courseType = courseType;
   if (description !== undefined) item.description = description;

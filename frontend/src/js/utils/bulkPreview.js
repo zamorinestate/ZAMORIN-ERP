@@ -18,7 +18,7 @@ export function openBulkPreview({ title, intro = "", items = [], run, confirmLab
   if (!items.length) return;
   const rows = items.map((it, i) => `<li data-bp-row="${i}" style="display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 10px;border:1px solid var(--line);border-radius:8px;font-size:12px">
       <span><b>${esc(it.label)}</b>${it.detail ? `<span style="display:block;color:var(--mute)">${esc(it.detail)}</span>` : ""}</span>
-      <span data-bp-state class="badge">Waiting</span></li>`).join("");
+      <span data-bp-state class="z-badge">Waiting</span></li>`).join("");
   openModal({
     title: esc(title),
     saveLabel: confirmLabel,
@@ -41,12 +41,12 @@ export function openBulkPreview({ title, intro = "", items = [], run, confirmLab
           try {
             await run(items[i]);
             ok++;
-            if (row) { row.textContent = "Done"; row.className = "badge badge-ok"; }
+            if (row) { row.textContent = "Done"; row.className = "z-badge z-badge-success"; }
           } catch (err) {
             bad++;
             if (row) {
               row.textContent = "Failed";
-              row.className = "badge badge-err";
+              row.className = "z-badge z-badge-danger";
               row.title = String(err?.message || "Failed");
               const msg = document.createElement("span");
               msg.style.cssText = "display:block;color:var(--err);font-size:11px;margin-top:2px";

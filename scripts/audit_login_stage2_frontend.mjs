@@ -116,9 +116,9 @@ if (loginHash === null) {
 section('2. NEW PAGE FILES — existence and non-empty');
 
 const NEW_PAGES = [
-  'frontend/src/js/pages/cafeMasterSignIn.js',
-  'frontend/src/js/pages/cafeDeviceEnroll.js',
-  'frontend/src/js/pages/cafeTerminalWelcome.js',
+  'frontend/src/js/pages/terminal/cafeMasterSignIn.js',
+  'frontend/src/js/pages/terminal/cafeDeviceEnroll.js',
+  'frontend/src/js/pages/terminal/cafeTerminalWelcome.js',
 ];
 
 for (const p of NEW_PAGES) {
@@ -136,9 +136,9 @@ for (const p of NEW_PAGES) {
 
 section('3. STAGE-3 SEAM MARKERS — present in new pages');
 
-const masterSignIn = read('frontend/src/js/pages/cafeMasterSignIn.js') || '';
-const deviceEnroll  = read('frontend/src/js/pages/cafeDeviceEnroll.js') || '';
-const terminalWelcome = read('frontend/src/js/pages/cafeTerminalWelcome.js') || '';
+const masterSignIn = read('frontend/src/js/pages/terminal/cafeMasterSignIn.js') || '';
+const deviceEnroll  = read('frontend/src/js/pages/terminal/cafeDeviceEnroll.js') || '';
+const terminalWelcome = read('frontend/src/js/pages/terminal/cafeTerminalWelcome.js') || '';
 
 assertContains(masterSignIn, 'STAGE-3 SEAM', 'cafeMasterSignIn.js contains STAGE-3 SEAM marker');
 assertContains(deviceEnroll,  'STAGE-3 SEAM', 'cafeDeviceEnroll.js contains STAGE-3 SEAM marker');
@@ -264,8 +264,8 @@ for (const doc of DOCS) {
 section('10. EXISTING CRITICAL FILES — not removed or truncated');
 
 const CRITICAL = [
-  'frontend/src/js/pages/cafeOperatorSignIn.js',
-  'frontend/src/js/pages/cafeOperationsState.js',
+  'frontend/src/js/pages/terminal/cafeOperatorSignIn.js',
+  'frontend/src/js/pages/terminal/cafeOperationsState.js',
   'frontend/src/js/cafeOpsInactivity.js',
   'frontend/src/js/router.js',
   'frontend/src/js/navigation.js',

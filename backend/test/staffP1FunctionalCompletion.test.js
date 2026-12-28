@@ -90,7 +90,7 @@ test('Staff P1 Functional Completion Programme Suite', async (suite) => {
   });
 
   await suite.test('P1-FE-3: employeeProfile.js implements real profile summary export, revoke sessions, and change request withdrawal', () => {
-    const profilePath = path.resolve(__dirname, '../../frontend/src/js/pages/employeeProfile.js');
+    const profilePath = path.resolve(__dirname, '../../frontend/src/js/pages/people/employeeProfile.js');
     const content = fs.readFileSync(profilePath, 'utf8');
 
     assert.ok(content.includes('/employees/me/profile-summary/export'), 'Must wire profile-summary/export');
@@ -100,7 +100,7 @@ test('Staff P1 Functional Completion Programme Suite', async (suite) => {
   });
 
   await suite.test('P1-FE-4: staffPayslips.js connects to real payroll queries API and handles period selection', () => {
-    const payslipPath = path.resolve(__dirname, '../../frontend/src/js/pages/staffPayslips.js');
+    const payslipPath = path.resolve(__dirname, '../../frontend/src/js/pages/people/staffPayslips.js');
     const content = fs.readFileSync(payslipPath, 'utf8');
 
     assert.ok(content.includes('/payroll/me/queries'), 'Must call /payroll/me/queries');
@@ -109,7 +109,7 @@ test('Staff P1 Functional Completion Programme Suite', async (suite) => {
   });
 
   await suite.test('P1-FE-5: staffHome.js eliminates fake stubs across all 5 action modals', () => {
-    const homePath = path.resolve(__dirname, '../../frontend/src/js/pages/staffHome.js');
+    const homePath = path.resolve(__dirname, '../../frontend/src/js/pages/people/staffHome.js');
     const content = fs.readFileSync(homePath, 'utf8');
 
     assert.ok(content.includes('/settings/support/tickets'), 'Report Problem modal must call support tickets');
@@ -121,7 +121,7 @@ test('Staff P1 Functional Completion Programme Suite', async (suite) => {
   });
 
   await suite.test('P1-FE-6: staffLeave.js implements dynamic calendar navigation, calculate endpoint, and RFC 4180 CSV export', () => {
-    const leavePath = path.resolve(__dirname, '../../frontend/src/js/pages/staffLeave.js');
+    const leavePath = path.resolve(__dirname, '../../frontend/src/js/pages/people/staffLeave.js');
     const content = fs.readFileSync(leavePath, 'utf8');
 
     assert.ok(content.includes('/leave/calculate'), 'Must call /leave/calculate for real-time leave computation');
@@ -130,7 +130,7 @@ test('Staff P1 Functional Completion Programme Suite', async (suite) => {
   });
 
   await suite.test('P1-FE-7: staffLoansAdvances.js connects early settlement quote, early settlement request, and repayment pause', () => {
-    const loansPath = path.resolve(__dirname, '../../frontend/src/js/pages/staffLoansAdvances.js');
+    const loansPath = path.resolve(__dirname, '../../frontend/src/js/pages/people/staffLoansAdvances.js');
     const content = fs.readFileSync(loansPath, 'utf8');
 
     assert.ok(content.includes('settlement-request'), 'Must wire settlement-request API');

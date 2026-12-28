@@ -30,6 +30,7 @@ const {
   removeFavourite,
   validateExportFormatEndpoint,
   getExportManifest,
+  downloadCustomReport,
   getSubscriptionCapability,
   createSubscription,
   denyRegistryMutation,
@@ -48,6 +49,7 @@ router.delete('/custom-reports/:customReportId', archiveCustomReport);
 router.post('/custom-reports/:customReportId/clone', cloneCustomReport);
 router.post('/custom-reports/:customReportId/sign-off', signOffCustomReport);
 router.get('/custom-reports/:customReportId/export-manifest', getExportManifest);
+router.get('/custom-reports/:customReportId/download', downloadCustomReport);
 
 // ── Report Packs ───────────────────────────────────────────────────────────────
 router.post('/report-packs', createReportPack);

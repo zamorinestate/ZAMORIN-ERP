@@ -448,6 +448,9 @@ test('STAGE 07 — Inventory & Procurement Master Test Suite', async (t) => {
       organisationId: 'ORG-ZAMORIN',
       cafeId: 'ZC-0001',
       billId: 'BILL-20260913-5555',
+      // Pin the business date so FEFO validates lots against the seeded
+      // validity window instead of the wall clock (avoids expiry time-bombs).
+      businessDate: '2026-09-13',
       lineItems: [
         { menuItemId: 'MNU-POUR-OVER', quantity: 2 },
         { menuItemId: 'MNU-CARDAMOM-BUN', quantity: 1 },

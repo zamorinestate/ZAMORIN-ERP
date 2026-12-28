@@ -446,6 +446,33 @@ rolePermissionSchema.methods.archive =
     return this.save();
   };
 
+// ---------------------------------------------------------------------------
+// Read-through cache for RBAC rule lookups.
+//
+// findEffectiveRules() runs on EVERY authorize() call (923 call sites across
+// ~1,489 routes), i.e. it is on the hot path of every authenticated request.
+// RolePermission rows are configuration data written only at seed time (no
+// runtime mutation endpoints exist), so a short-TTL read-through cache removes
+// one DB roundtrip per authorized request. The TTL is a safety net only; set
+// RBAC_RULES_CACHE_TTL_MS=0 to disable caching entirely, and node --test
+// child processes always run uncached.
+//
+// NOTE: rules are cached as HYDRATED mongoose documents (not lean) because
+// authorize.js calls the instance method rule.isCurrentlyEffective(), which
+// .lean() strips. Callers treat rules as strictly read-only; sharing the
+// cached instances is therefore safe, and isCurrentlyEffective() still does
+// its live effectiveFrom/effectiveTo date check on every call.
+// ---------------------------------------------------------------------------
+const RBAC_RULES_CACHE_TTL_MS = process.env.NODE_TEST_CONTEXT
+  ? 0 // node --test child processes: always hit the DB so seeded rule
+      // mutations between cases are never masked by a stale cache
+  : Number.parseInt(
+      process.env.RBAC_RULES_CACHE_TTL_MS || '10000',
+      10
+    );
+const RBAC_RULES_CACHE_MAX_ENTRIES = 500;
+const rbacRulesCache = new Map();
+
 rolePermissionSchema.statics.findEffectiveRules =
   function findEffectiveRules({
     organisationId,
@@ -454,9 +481,39 @@ rolePermissionSchema.statics.findEffectiveRules =
     permissionCode = null,
     at = new Date(),
   }) {
+    const normalizedOrg =
+      organisationId.trim().toUpperCase();
+
+    const normalizedCode = permissionCode
+      ? permissionCode.trim().toUpperCase()
+      : null;
+
+    const normalizedCafe = cafeId
+      ? cafeId.trim().toUpperCase()
+      : null;
+
+    const cacheKey = [
+      normalizedOrg,
+      role,
+      normalizedCafe || '',
+      normalizedCode || '',
+    ].join('|');
+
+    const now = Date.now();
+    const cached = rbacRulesCache.get(cacheKey);
+    if (
+      RBAC_RULES_CACHE_TTL_MS > 0 &&
+      cached &&
+      cached.expiresAt > now
+    ) {
+      // Re-insert to refresh recency for LRU eviction.
+      rbacRulesCache.delete(cacheKey);
+      rbacRulesCache.set(cacheKey, cached);
+      return Promise.resolve(cached.rules);
+    }
+
     const query = {
-      organisationId:
-        organisationId.trim().toUpperCase(),
+      organisationId: normalizedOrg,
       role,
       isActive: true,
       archivedAt: null,
@@ -475,15 +532,11 @@ rolePermissionSchema.statics.findEffectiveRules =
       ],
     };
 
-    if (permissionCode) {
-      query.permissionCode =
-        permissionCode.trim().toUpperCase();
+    if (normalizedCode) {
+      query.permissionCode = normalizedCode;
     }
 
-    if (cafeId) {
-      const normalizedCafeId =
-        cafeId.trim().toUpperCase();
-
+    if (normalizedCafe) {
       query.$and = [
         {
           $or: [
@@ -491,16 +544,39 @@ rolePermissionSchema.statics.findEffectiveRules =
               cafeId: null,
             },
             {
-              cafeId: normalizedCafeId,
+              cafeId: normalizedCafe,
             },
           ],
         },
       ];
     }
 
-    return this.find(query).sort({
+    const queryPromise = this.find(query).sort({
       effect: 1,
       createdAt: 1,
+    });
+
+    if (RBAC_RULES_CACHE_TTL_MS <= 0) {
+      // Caching disabled (tests / RBAC_RULES_CACHE_TTL_MS=0): preserve the
+      // original thenable-Query return value exactly.
+      return queryPromise;
+    }
+
+    return queryPromise.then((rules) => {
+      while (
+        rbacRulesCache.size >=
+        RBAC_RULES_CACHE_MAX_ENTRIES
+      ) {
+        const oldestKey = rbacRulesCache.keys()
+          .next().value;
+        rbacRulesCache.delete(oldestKey);
+      }
+      rbacRulesCache.set(cacheKey, {
+        expiresAt:
+          Date.now() + RBAC_RULES_CACHE_TTL_MS,
+        rules,
+      });
+      return rules;
     });
   };
 

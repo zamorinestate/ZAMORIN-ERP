@@ -13,14 +13,28 @@ import {
 } from './popup.js';
 
 import {
+  state,
+} from './state.js';
+
+import {
   APP_VERSION,
 } from './version.js';
 
 let registration = null;
 let updateAvailable = false;
-let notifiedThisSession = false;
+let updatePopupHandled = false;
 let reloadPending = false;
 let updateCheckTimer = null;
+
+const MANAGEMENT_ROLES = [
+  ROLES.MASTER,
+  ROLES.OWNER,
+  ROLES.CAFE_ADMIN,
+];
+
+function currentRole() {
+  return state.role || state.auth?.user?.role || null;
+}
 
 const UPDATE_CHECK_INTERVAL_MS =
   30 * 60 * 1000;
@@ -47,66 +61,60 @@ function dispatchUpdateEvent() {
 }
 
 function publishUpdateNotifications() {
-  if (notifiedThisSession) {
+  if (updatePopupHandled) {
     return;
   }
 
-  notifiedThisSession = true;
+  const role = currentRole();
 
-  const managementNotification =
-    pushNotification({
-      category: 'System',
-      severity: 'info',
-      title:
-        'A new Zamorin version is ready',
-      message:
-        'Open Settings when convenient to apply the update.',
-      recipientRoles: [
-        ROLES.MASTER,
-        ROLES.OWNER,
-        ROLES.CAFE_ADMIN,
-      ],
-      actionRequired: false,
-      popupEligible: true,
-      deepLink: 'settings',
-    });
-
-  const staffNotification =
-    pushNotification({
-      category: 'System',
-      severity: 'info',
-      title:
-        'A new Zamorin version is ready',
-      message:
-        'Open Settings when convenient to apply the update.',
-      recipientRoles: [
-        ROLES.STAFF,
-      ],
-      actionRequired: false,
-      popupEligible: true,
-      deepLink: 'staff-settings',
-    });
-
-  if (managementNotification) {
-    enqueuePopup(
-      managementNotification
-    );
+  // Before the user's role is known (login / public pages) there is no correct
+  // audience for the popup. Leave the flag unset so the authenticated boot can
+  // publish it once instead of showing both role variants at once.
+  if (!role) {
+    return;
   }
 
-  if (staffNotification) {
-    enqueuePopup(
-      staffNotification
-    );
+  updatePopupHandled = true;
+
+  const isManagement = MANAGEMENT_ROLES.includes(role);
+  const isStaff = role === ROLES.STAFF;
+
+  if (!isManagement && !isStaff) {
+    // Vendor / unknown windows never saw this update prompt.
+    return;
+  }
+
+  const notification =
+    pushNotification({
+      category: 'System',
+      severity: 'info',
+      title:
+        'A new Zamorin version is ready',
+      message:
+        'Open Settings when convenient to apply the update.',
+      recipientRoles: isManagement
+        ? MANAGEMENT_ROLES
+        : [ROLES.STAFF],
+      actionRequired: false,
+      popupEligible: true,
+      deepLink: isManagement
+        ? 'settings'
+        : 'staff-settings',
+    });
+
+  // Exactly one record and one popup per user, scoped to their role.
+  if (notification) {
+    enqueuePopup(notification);
   }
 }
 
 function markUpdateAvailable() {
-  if (updateAvailable) {
-    return;
+  if (!updateAvailable) {
+    updateAvailable = true;
+    dispatchUpdateEvent();
   }
 
-  updateAvailable = true;
-  dispatchUpdateEvent();
+  // Re-attempt on every call: the first boot may run before the role is known.
   publishUpdateNotifications();
 }
 
@@ -194,17 +202,14 @@ export async function registerServiceWorker() {
       }
     );
 
-    navigator.serviceWorker.addEventListener(
-      'controllerchange',
-      () => {
-        if (reloadPending) {
-          return;
-        }
-
-        reloadPending = true;
-        window.location.reload();
-      }
-    );
+    // NOTE: Do NOT auto-reload on controllerchange.
+    // The service worker's clients.claim() already takes control of the page.
+    // Reloading here creates an infinite loop when index.html also unregisters
+    // all service workers on every load. The new SW takes effect on the next
+    // page navigation naturally.
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      // Intentionally no-op: let the next navigation pick up the new worker.
+    });
 
     registration
       .update()

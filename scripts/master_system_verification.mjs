@@ -20,6 +20,20 @@ const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
 const frontendDir = path.join(rootDir, 'frontend');
 const backendDir = path.join(rootDir, 'backend');
+const pagesDir = path.join(frontendDir, 'src/js/pages');
+
+// Pages live in domain sub-folders (e.g. pages/operations/posTill.js).
+// Walk the tree once and index files by basename so checks stay folder-agnostic.
+function walkJsFiles(dir, out = []) {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) walkJsFiles(full, out);
+    else if (entry.name.endsWith('.js')) out.push(full);
+  }
+  return out;
+}
+const pageFilePaths = walkJsFiles(pagesDir);
+const pageFilesByBase = new Map(pageFilePaths.map((p) => [path.basename(p), p]));
 
 const results = {
   timestamp: new Date().toISOString(),
@@ -85,8 +99,8 @@ const CANONICAL_28_MODULES = [
 for (const mod of CANONICAL_28_MODULES) {
   const pagePath = mod.file.startsWith('modules/')
     ? path.join(frontendDir, 'src/js', mod.file)
-    : path.join(frontendDir, 'src/js/pages', mod.file);
-  const exists = fs.existsSync(pagePath);
+    : pageFilesByBase.get(mod.file) || null;
+  const exists = Boolean(pagePath) && fs.existsSync(pagePath);
   recordCheck('28_Modules', `Module #${mod.id} (${mod.name}) Page File`, exists, mod.file);
 }
 
@@ -178,12 +192,11 @@ if (syntaxFailures === 0) {
 // ── 5. INTERACTIVE BUTTON & ACTION HANDLER AUDIT ─────────────────────────────
 console.log('\n\x1b[36m[SECTION 5/5] Auditing Interactive UI Elements & Button Handlers...\x1b[0m');
 
-const pagesDir = path.join(frontendDir, 'src/js/pages');
-const pageFiles = fs.readdirSync(pagesDir).filter(f => f.endsWith('.js'));
+const pageFiles = pageFilePaths;
 let interactiveChecksPassed = 0;
 
-for (const file of pageFiles) {
-  const content = fs.readFileSync(path.join(pagesDir, file), 'utf8');
+for (const fullPath of pageFiles) {
+  const content = fs.readFileSync(fullPath, 'utf8');
   const hasRender = content.includes('export function render') || content.includes('render');
   const hasWireOrEvents = content.includes('addEventListener') || content.includes('wire') || content.includes('onclick') || content.includes('action');
   if (hasRender && hasWireOrEvents) {

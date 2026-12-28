@@ -105,6 +105,7 @@ class RetailScaleAndPrepLabelService {
     preparedBy = 'Bakery Team',
     barcode = null,
     dimensions = { widthMm: 50, heightMm: 35 },
+    customFields = {},
   }) {
     if (!itemName) {
       throw new ApiError(400, 'VALIDATION_FAILED', 'itemName is required for prep label generation.');
@@ -116,6 +117,14 @@ class RetailScaleAndPrepLabelService {
     const formattedPrepDate = prep.toISOString().slice(0, 16).replace('T', ' ');
     const formattedExpiryDate = expiry.toISOString().slice(0, 16).replace('T', ' ');
     const batch = batchNumber || `BATCH-${prep.toISOString().slice(0, 10).replace(/-/g, '')}`;
+
+    // Build custom field lines (sorted by key for deterministic output)
+    const customFieldEntries = Object.entries(customFields || {})
+      .filter(([, v]) => v !== null && v !== undefined && v !== '')
+      .sort(([a], [b]) => String(a).localeCompare(String(b)));
+    const customFieldLines = customFieldEntries.map(
+      ([k, v]) => `${k}: ${v}`
+    );
 
     const textLines = [
       '========================================',
@@ -130,6 +139,7 @@ class RetailScaleAndPrepLabelService {
       allergens.length > 0 ? `ALLERGENS: ${allergens.join(', ')}` : 'ALLERGENS: NIL',
       netWeight ? `NET WT: ${netWeight}` : null,
       mrpPaisa > 0 ? `MRP: ₹${(mrpPaisa / 100).toFixed(2)} (INCL. TAXES)` : null,
+      ...customFieldLines,
       `FSSAI LIC: ${fssaiLicenseNumber}`,
       `PREP BY: ${preparedBy}`,
       '========================================',
@@ -138,7 +148,7 @@ class RetailScaleAndPrepLabelService {
     const labelText = textLines.join('\n');
 
     // Build ZPL (Zebra Programming Language) string for direct thermal label printers with A043 Code128 barcode
-    const zplString = [
+    const zplLines = [
       '^XA',
       '^CF0,30',
       '^FO50,40^FDZAMORIN CAFE^FS',
@@ -149,9 +159,19 @@ class RetailScaleAndPrepLabelService {
       `^FO50,160^FDUSE BY: ${formattedExpiryDate}^FS`,
       `^FO50,185^FD${storageCondition}^FS`,
       barcode ? `^FO50,215^BCN,50,Y,N,N^FD${barcode}^FS` : '',
-      `^FO50,280^FDFSSAI: ${fssaiLicenseNumber}^FS`,
-      '^XZ',
-    ].filter(Boolean).join('\n');
+    ];
+
+    // Append custom field lines to ZPL (staggered vertically)
+    let zplY = 240;
+    for (const [k, v] of customFieldEntries) {
+      zplLines.push(`^FO50,${zplY}^FD${k}: ${String(v).substring(0, 40)}^FS`);
+      zplY += 25;
+    }
+
+    zplLines.push(`^FO50,280^FDFSSAI: ${fssaiLicenseNumber}^FS`);
+    zplLines.push('^XZ');
+
+    const zplString = zplLines.filter(Boolean).join('\n');
 
     return {
       itemName,
@@ -166,6 +186,7 @@ class RetailScaleAndPrepLabelService {
       netWeight,
       mrpFormatted: mrpPaisa > 0 ? `₹${(mrpPaisa / 100).toFixed(2)}` : null,
       fssaiLicenseNumber,
+      customFields,
       labelText,
       zplString,
       isCompliantFssai: Boolean(fssaiLicenseNumber && formattedExpiryDate),

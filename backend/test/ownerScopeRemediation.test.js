@@ -20,13 +20,13 @@ test('PHASE 2 — FOUNDATION REMEDIATION & SECURITY GATE SUITE', async (t) => {
       'router.js must reference renderOrgIdentity and wireOrgIdentity'
     );
     assert.ok(
-      routerSource.includes('import { renderOrgIdentity, wireOrgIdentity } from "./pages/organisationIdentity.js";'),
-      'router.js must explicitly import renderOrgIdentity and wireOrgIdentity from ./pages/organisationIdentity.js'
+      routerSource.includes('import { renderOrgIdentity, wireOrgIdentity } from "./pages/admin/organisationIdentity.js";'),
+      'router.js must explicitly import renderOrgIdentity and wireOrgIdentity from ./pages/admin/organisationIdentity.js'
     );
   });
 
   await t.test('2. Org Identity Module Resolution: organisationIdentity.js exports renderOrgIdentity and wireOrgIdentity functions', async () => {
-    const orgIdentityPath = path.resolve(__dirname, '../../frontend/src/js/pages/organisationIdentity.js');
+    const orgIdentityPath = path.resolve(__dirname, '../../frontend/src/js/pages/admin/organisationIdentity.js');
     const orgIdentitySource = fs.readFileSync(orgIdentityPath, 'utf8');
 
     assert.ok(

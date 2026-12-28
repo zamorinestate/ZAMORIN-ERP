@@ -50,7 +50,7 @@ class UniversalQrService {
         payload = `https://zamorin.app/cafe/${encodeURIComponent(targetEntityId)}/login?t=${opaqueToken}`;
         break;
       case 'TABLE_ORDER':
-        payload = `https://zamorin.app/order/${encodeURIComponent(cafeId || targetEntityId)}?table=${encodeURIComponent(metadata.tableNumber || '1')}&t=${opaqueToken}`;
+        payload = `https://zamorin.cafe/#/qr/${encodeURIComponent(cafeId || targetEntityId)}/${encodeURIComponent(metadata.tableNumber || '1')}?table=${encodeURIComponent(metadata.tableNumber || '1')}&t=${opaqueToken}`;
         break;
       case 'EMPLOYEE_BADGE':
         payload = `ZAMORIN:EMP:${encodeURIComponent(targetEntityId)}:${opaqueToken}`;

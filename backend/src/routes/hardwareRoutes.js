@@ -40,6 +40,11 @@ const {
   syncBiometricClock,
   streamSerialScale,
   lookupKotByNumber,
+  // Custom Label Fields (F180)
+  listCustomLabelFields,
+  createCustomLabelField,
+  updateCustomLabelField,
+  deleteCustomLabelField,
 } = require('../controllers/hardwareController');
 
 const router = express.Router();
@@ -165,6 +170,28 @@ router.post(
   '/prep-label',
   authorize('POS:OPERATE', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN', 'STAFF'] }),
   generatePrepStickyLabel
+);
+
+// ── Custom Label Fields (F180) ──────────────────────────────────────────────
+router.get(
+  '/label-fields',
+  authorize('POS:OPERATE', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN', 'STAFF'] }),
+  listCustomLabelFields
+);
+router.post(
+  '/label-fields',
+  authorize('POS:WRITE', { allowedRoles: ['MASTER', 'OWNER'] }),
+  createCustomLabelField
+);
+router.patch(
+  '/label-fields/:fieldId',
+  authorize('POS:WRITE', { allowedRoles: ['MASTER', 'OWNER'] }),
+  updateCustomLabelField
+);
+router.delete(
+  '/label-fields/:fieldId',
+  authorize('POS:WRITE', { allowedRoles: ['MASTER', 'OWNER'] }),
+  deleteCustomLabelField
 );
 
 // 18. Shift Opening & Closing SOP Checklist (F326-F333)

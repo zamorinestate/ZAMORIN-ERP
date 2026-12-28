@@ -412,8 +412,10 @@ async function listMyProfileChangeRequests(req, res) {
 async function getMyAccess(req, res) {
   const { userId, role, organisationId, assignedCafeIds } = req.user;
 
-  // Fetch effective permission rules for this role (query already enforces effectiveTo/From)
-  const permissionRules = await RolePermission.findEffectiveRules({ role, organisationId }).lean();
+  // Fetch effective permission rules for this role (query already enforces effectiveTo/From).
+  // findEffectiveRules() may serve these from its read-through cache — always a
+  // thenable of (hydrated) rule docs; never chain query methods onto it.
+  const permissionRules = await RolePermission.findEffectiveRules({ role, organisationId });
 
   const moduleAccess = permissionRules
     .filter((r) => r.effect === 'ALLOW')

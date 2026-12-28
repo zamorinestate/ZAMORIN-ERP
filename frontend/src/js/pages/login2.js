@@ -1796,6 +1796,306 @@ export function wirePasswordResetFinal2(container, { onSubmit, onCancel } = {}) 
 }
 
 // -----------------------------------------------------------------------------
+// 4b. FORCED PASSWORD CHANGE — REQUIRED ON FIRST LOGIN WITH TEMP PASSWORD
+// -----------------------------------------------------------------------------
+export function renderForcedPasswordChange2({ notice = "", email = "" } = {}) {
+  return `
+    ${renderBackgroundAndModalsHtml()}
+    <div class="l2-glass-wrapper">
+      <div class="light-glass-container auth-shell-container" id="forced-pw-change-view">
+        <div class="login-header">
+          <h2>Change Your Password</h2>
+          <p class="login-subtitle">${notice || "Your account requires a password change before you can continue."}</p>
+          ${email ? `<p class="login-subtitle" style="font-size:11px;color:var(--muted);margin-top:6px;">Account: ${email}</p>` : ""}
+        </div>
+
+        <div id="l2-forced-pw-error" class="l2-error-banner" style="display:none;"></div>
+
+        <form id="l2-forced-pw-form">
+          <div class="light-input-group" style="margin-top: 16px; margin-bottom: 22px;">
+            <div class="light-input-icon left">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 1c-4.97 0-9 4.03-9 9s4.03 9 9 9 9-4.03 9-9c0-.17-.01-.34-.02-.5L9 16c-.26 0-.52.11-.69.31-.28.32-.48.73-.55 1.18-.13.8.04 1.65.43 2.29.26.42.62.77 1.06 1.01.31.17.65.27 1 .27h3c.35 0 .69-.11.99-.29.4-.25.7-.74.82-1.27.17-.75.23-1.52.16-2.25-.07-.73-.3-1.42-.68-2.01-.14-.22-.36-.37-.62-.48-.69-.34-1.07-.79-1.07-1.4V5c0-.32-.13-.63-.34-.85-.44-.47-1.2-.43-1.61-.06-.21.19-.39.47-.5.79-.19.59-.56 1.13-.92 1.58C9.71 3.9 10.79 3 12 3c.75 0 1.45.28 1.99.78.77.7 1.19 1.78 1.05 2.86-.15 1.18-.79 2.26-1.56 2.97-.18.17-.41.28-.68.34V8c0 .44.18.85.5 1.11.6.48 1.32.74 2.07.74.37 0 .74-.04 1.1-.12.59-.13 1.04-.44 1.33-.86.34-.49.49-1.09.4-1.71-.09-.6-.41-1.13-.87-1.5-.45-.37-1.01-.55-1.59-.37-.54.17-1.01.52-1.33.99-.53.8-.82 1.73-.82 2.68 0 1.05.28 2.04.77 2.89.22.38.55.68.94.87.56.26 1.15.38 1.75.38h2c.51 0 1-.13 1.45-.36.63-.31 1.1-.86 1.33-1.49.16-.45.25-.91.25-1.38 0-.54-.1-1.05-.27-1.52L19 5.5C19 2.47 16.53 0 12 0z"/>
+              </svg>
+            </div>
+            <input type="password" id="l2-forced-current-pwd" placeholder="Current Password" required autocomplete="current-password" />
+          </div>
+
+          <div class="light-input-group" style="margin-bottom: 22px;">
+            <div class="light-input-icon left">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 1c-4.97 0-9 4.03-9 9s4.03 9 9 9 9-4.03 9-9c0-.17-.01-.34-.02-.5L9 16c-.26 0-.52.11-.69.31-.28.32-.48.73-.55 1.18-.13.8.04 1.65.43 2.29.26.42.62.77 1.06 1.01.31.17.65.27 1 .27h3c.35 0 .69-.11.99-.29.4-.25.7-.74.82-1.27.17-.75.23-1.52.16-2.25-.07-.73-.3-1.42-.68-2.01-.14-.22-.36-.37-.62-.48-.69-.34-1.07-.79-1.07-1.4V5c0-.32-.13-.63-.34-.85-.44-.47-1.2-.43-1.61-.06-.21.19-.39.47-.5.79-.19.59-.56 1.13-.92 1.58C9.71 3.9 10.79 3 12 3c.75 0 1.45.28 1.99.78.77.7 1.19 1.78 1.05 2.86-.15 1.18-.79 2.26-1.56 2.97-.18.17-.41.28-.68.34V8c0 .44.18.85.5 1.11.6.48 1.32.74 2.07.74.37 0 .74-.04 1.1-.12.59-.13 1.04-.44 1.33-.86.34-.49.49-1.09.4-1.71-.09-.6-.41-1.13-.87-1.5-.45-.37-1.01-.55-1.59-.37-.54.17-1.01.52-1.33.99-.53.8-.82 1.73-.82 2.68 0 1.05.28 2.04.77 2.89.22.38.55.68.94.87.56.26 1.15.38 1.75.38h2c.51 0 1-.13 1.45-.36.63-.31 1.1-.86 1.33-1.49.16-.45.25-.91.25-1.38 0-.54-.1-1.05-.27-1.52L19 5.5C19 2.47 16.53 0 12 0z"/>
+              </svg>
+            </div>
+            <input type="password" id="l2-forced-new-pwd" placeholder="New Password" minlength="12" maxlength="128" required autocomplete="new-password" />
+          </div>
+
+          <div class="light-input-group" style="margin-bottom: 22px;">
+            <div class="light-input-icon left">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 1c-4.97 0-9 4.03-9 9s4.03 9 9 9 9-4.03 9-9c0-.17-.01-.34-.02-.5L9 16c-.26 0-.52.11-.69.31-.28.32-.48.73-.55 1.18-.13.8.04 1.65.43 2.29.26.42.62.77 1.06 1.01.31.17.65.27 1 .27h3c.35 0 .69-.11.99-.29.4-.25.7-.74.82-1.27.17-.75.23-1.52.16-2.25-.07-.73-.3-1.42-.68-2.01-.14-.22-.36-.37-.62-.48-.69-.34-1.07-.79-1.07-1.4V5c0-.32-.13-.63-.34-.85-.44-.47-1.2-.43-1.61-.06-.21.19-.39.47-.5.79-.19.59-.56 1.13-.92 1.58C9.71 3.9 10.79 3 12 3c.75 0 1.45.28 1.99.78.77.7 1.19 1.78 1.05 2.86-.15 1.18-.79 2.26-1.56 2.97-.18.17-.41.28-.68.34V8c0 .44.18.85.5 1.11.6.48 1.32.74 2.07.74.37 0 .74-.04 1.1-.12.59-.13 1.04-.44 1.33-.86.34-.49.49-1.09.4-1.71-.09-.6-.41-1.13-.87-1.5-.45-.37-1.01-.55-1.59-.37-.54.17-1.01.52-1.33.99-.53.8-.82 1.73-.82 2.68 0 1.05.28 2.04.77 2.89.22.38.55.68.94.87.56.26 1.15.38 1.75.38h2c.51 0 1-.13 1.45-.36.63-.31 1.1-.86 1.33-1.49.16-.45.25-.91.25-1.38 0-.54-.1-1.05-.27-1.52L19 5.5C19 2.47 16.53 0 12 0z"/>
+              </svg>
+            </div>
+            <input type="password" id="l2-forced-confirm-pwd" placeholder="Confirm New Password" minlength="12" maxlength="128" required autocomplete="new-password" />
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;gap:10px;">
+            <button type="button" id="l2-forced-pw-cancel" class="btn-pill-white">Cancel</button>
+            <button type="submit" id="l2-forced-pw-submit" class="light-btn btn-pill-lime">Change Password</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+export function wireForcedPasswordChange2(container, { onSubmit, onCancel } = {}) {
+  const errorEl = container.querySelector("#l2-forced-pw-error");
+  const form = container.querySelector("#l2-forced-pw-form");
+  const cancelBtn = container.querySelector("#l2-forced-pw-cancel");
+
+  if (cancelBtn) {
+    cancelBtn.addEventListener("click", () => {
+      if (typeof onCancel === "function") onCancel();
+    });
+  }
+
+  if (form && typeof onSubmit === "function") {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (errorEl) errorEl.style.display = "none";
+
+      const currentPassword = container.querySelector("#l2-forced-current-pwd")?.value || "";
+      const newPassword = container.querySelector("#l2-forced-new-pwd")?.value || "";
+      const confirmPassword = container.querySelector("#l2-forced-confirm-pwd")?.value || "";
+
+      if (!currentPassword || !newPassword || !confirmPassword) {
+        if (errorEl) {
+          errorEl.textContent = "Please fill in all password fields.";
+          errorEl.style.display = "block";
+        }
+        return;
+      }
+
+      if (newPassword !== confirmPassword) {
+        if (errorEl) {
+          errorEl.textContent = "Passwords do not match. Please verify.";
+          errorEl.style.display = "block";
+        }
+        return;
+      }
+
+      if (newPassword === currentPassword) {
+        if (errorEl) {
+          errorEl.textContent = "New password must be different from your current password.";
+          errorEl.style.display = "block";
+        }
+        return;
+      }
+
+      const submitBtn = container.querySelector("#l2-forced-pw-submit");
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Changing Password...";
+      }
+
+      try {
+        await onSubmit({ currentPassword, newPassword });
+      } catch (err) {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = "Change Password";
+        }
+        if (errorEl) {
+          errorEl.textContent = err.message || "Failed to change password.";
+          errorEl.style.display = "block";
+        }
+      }
+    });
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 4c. STEP-UP AUTHENTICATION — MFA CODE VERIFICATION FOR SENSITIVE ACTIONS
+// -----------------------------------------------------------------------------
+export function renderStepUpModal({ notice = "" } = {}) {
+  return `
+    ${renderBackgroundAndModalsHtml()}
+    <div class="l2-glass-wrapper">
+      <div class="light-glass-container auth-shell-container" id="step-up-view">
+        <div class="login-header">
+          <h2>Step-Up Authentication</h2>
+          <p class="login-subtitle">${notice || "Recent authentication is required for this action. Please enter your MFA verification code."}</p>
+        </div>
+
+        <div id="l2-step-up-error" class="l2-error-banner" style="display:none;"></div>
+
+        <form id="l2-step-up-form">
+          <div class="light-input-group" style="margin-top: 16px; margin-bottom: 22px;">
+            <div class="light-input-icon left">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2L1 21h22L12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>
+              </svg>
+            </div>
+            <input type="text" id="l2-step-up-code" placeholder="6-digit MFA code" maxlength="6" required inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" />
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;gap:10px;">
+            <button type="button" id="l2-step-up-cancel" class="btn-pill-white">Cancel</button>
+            <button type="submit" id="l2-step-up-submit" class="light-btn btn-pill-lime">Verify</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  `;
+}
+
+export function wireStepUpModal(container, { onSubmit, onCancel } = {}) {
+  const errorEl = container.querySelector("#l2-step-up-error");
+  const form = container.querySelector("#l2-step-up-form");
+  const cancelBtn = container.querySelector("#l2-step-up-cancel");
+
+  if (cancelBtn) {
+    cancelBtn.addEventListener("click", () => {
+      if (typeof onCancel === "function") onCancel();
+    });
+  }
+
+  if (form && typeof onSubmit === "function") {
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (errorEl) errorEl.style.display = "none";
+
+      const code = container.querySelector("#l2-step-up-code")?.value?.trim() || "";
+
+      if (!code || code.length !== 6) {
+        if (errorEl) {
+          errorEl.textContent = "Please enter a valid 6-digit MFA code.";
+          errorEl.style.display = "block";
+        }
+        return;
+      }
+
+      const submitBtn = container.querySelector("#l2-step-up-submit");
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Verifying...";
+      }
+
+      try {
+        await onSubmit({ code });
+      } catch (err) {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = "Verify";
+        }
+        if (errorEl) {
+          errorEl.textContent = err.message || "Step-up verification failed.";
+          errorEl.style.display = "block";
+        }
+      }
+    });
+  }
+}
+
+export function showStepUpModal({ notice = "" } = {}) {
+  return new Promise((resolve, reject) => {
+    // Remove any existing step-up modal
+    const existing = document.getElementById("l2-step-up-modal-overlay");
+    if (existing) existing.remove();
+
+    const overlay = document.createElement("div");
+    overlay.id = "l2-step-up-modal-overlay";
+    overlay.style = `
+      position: fixed; inset: 0; background: rgba(11,20,36,.6);
+      backdrop-filter: blur(6px); z-index: 10000;
+      display: flex; align-items: center; justify-content: center;
+      padding: 20px;
+    `;
+    overlay.innerHTML = `
+      <div class="light-glass-container auth-shell-container" style="width: min(440px, 92vw); max-height: 90vh; overflow-y: auto;">
+        <div class="login-header">
+          <h2>Step-Up Authentication</h2>
+          <p class="login-subtitle">${notice || "Recent authentication is required for this action. Please enter your MFA verification code."}</p>
+        </div>
+
+        <div id="l2-step-up-error" class="l2-error-banner" style="display:none;"></div>
+
+        <form id="l2-step-up-form">
+          <div class="light-input-group" style="margin-top: 16px; margin-bottom: 22px;">
+            <div class="light-input-icon left">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 2L1 21h22L12 2zm1 15h-2v-2h2v2zm0-4h-2V7h2v6z"/>
+              </svg>
+            </div>
+            <input type="text" id="l2-step-up-code" placeholder="6-digit MFA code" maxlength="6" required inputmode="numeric" pattern="[0-9]*" autocomplete="one-time-code" />
+          </div>
+
+          <div style="display:flex;justify-content:flex-end;gap:10px;">
+            <button type="button" id="l2-step-up-cancel" class="btn-pill-white">Cancel</button>
+            <button type="submit" id="l2-step-up-submit" class="light-btn btn-pill-lime">Verify</button>
+          </div>
+        </form>
+      </div>
+    `;
+
+    document.body.appendChild(overlay);
+
+    const errorEl = overlay.querySelector("#l2-step-up-error");
+    const form = overlay.querySelector("#l2-step-up-form");
+    const cancelBtn = overlay.querySelector("#l2-step-up-cancel");
+    const codeInput = overlay.querySelector("#l2-step-up-code");
+
+    const cleanup = () => {
+      overlay.remove();
+    };
+
+    if (cancelBtn) {
+      cancelBtn.addEventListener("click", () => {
+        cleanup();
+        reject(new Error("Step-up authentication cancelled."));
+      });
+    }
+
+    if (form) {
+      form.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (errorEl) errorEl.style.display = "none";
+
+        const code = codeInput?.value?.trim() || "";
+
+        if (!code || code.length !== 6) {
+          if (errorEl) {
+            errorEl.textContent = "Please enter a valid 6-digit MFA code.";
+            errorEl.style.display = "block";
+          }
+          return;
+        }
+
+        const submitBtn = overlay.querySelector("#l2-step-up-submit");
+        if (submitBtn) {
+          submitBtn.disabled = true;
+          submitBtn.textContent = "Verifying...";
+        }
+
+        try {
+          resolve({ code });
+        } catch (err) {
+          if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Verify";
+          }
+          if (errorEl) {
+            errorEl.textContent = err.message || "Step-up verification failed.";
+            errorEl.style.display = "block";
+          }
+        }
+      });
+    }
+  });
+}
+
+// -----------------------------------------------------------------------------
 // 5. REGISTRATION SCREEN (IMAGE 1 IN SET 1)
 // -----------------------------------------------------------------------------
 export function renderRegisterPage2({ organisationId = "ZAMORIN" } = {}) {

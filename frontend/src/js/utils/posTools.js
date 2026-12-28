@@ -16,8 +16,8 @@ function who() {
   return { role: u.role || state.role || "", cafeId: (localStorage.getItem("zamorin_bound_cafe_id") || u.cafeId || state.currentCafeId || "").trim() };
 }
 const errText = (e) => (e && (e.message || e.code)) || "Request failed.";
-const sel = (id, opts, label) => `<label class="p3-f"><span>${label}</span><select id="${id}" class="input">${opts.map((o) => `<option>${esc(o)}</option>`).join("")}</select></label>`;
-const inp = (id, label, ph = "", type = "text") => `<label class="p3-f"><span>${label}</span><input id="${id}" type="${type}" class="input" placeholder="${esc(ph)}"/></label>`;
+const sel = (id, opts, label) => `<label class="p3-f"><span>${label}</span><select id="${id}" class="z-input">${opts.map((o) => `<option>${esc(o)}</option>`).join("")}</select></label>`;
+const inp = (id, label, ph = "", type = "text") => `<label class="p3-f"><span>${label}</span><input id="${id}" type="${type}" class="z-input" placeholder="${esc(ph)}"/></label>`;
 const out = (id) => `<div id="${id}" class="p3-out" role="status" aria-live="polite"></div>`;
 const $ = (s) => document.querySelector(s);
 
@@ -40,27 +40,27 @@ export function openPosTools() {
     maxWidth: "640px", saveLabel: "Close", onSave: () => true,
     body: `<div class="p3-tools">
       <section><h4>Advance orders</h4><p class="text-muted">Register of advance bookings; use up planned stock when the order is made.</p>
-        <button id="p3-ao" class="btn" type="button">Open register</button></section>
+        <button id="p3-ao" class="z-btn" type="button">Open register</button></section>
       <section><h4>Gift cards</h4><p class="text-muted">Sell, check and use gift cards.</p>
-        <button id="p3-gc" class="btn" type="button">Open gift cards</button></section>
+        <button id="p3-gc" class="z-btn" type="button">Open gift cards</button></section>
       <section><h4>Printer check</h4><p class="text-muted">Stations with no online printer.</p>
-        <button id="p3-pc" class="btn" type="button">Check printers</button>${out("p3-pc-o")}</section>
+        <button id="p3-pc" class="z-btn" type="button">Check printers</button>${out("p3-pc-o")}</section>
       <section><h4>Find item by shortcode</h4>
-        ${inp("p3-sc", "Shortcode", "CB01")}<button id="p3-sc-b" class="btn" type="button">Look up</button>${out("p3-sc-o")}</section>
+        ${inp("p3-sc", "Shortcode", "CB01")}<button id="p3-sc-b" class="z-btn" type="button">Look up</button>${out("p3-sc-o")}</section>
       <section><h4>Find a kitchen ticket</h4>
-        ${inp("p3-kot", "KOT number", "KOT-101")}<button id="p3-kot-b" class="btn" type="button">Look up</button>${out("p3-kot-o")}</section>
+        ${inp("p3-kot", "KOT number", "KOT-101")}<button id="p3-kot-b" class="z-btn" type="button">Look up</button>${out("p3-kot-o")}</section>
       <section><h4>Moved-item slip</h4><p class="text-muted">Tells the kitchen an item moved tables; do not re-cook.</p>
         ${inp("p3-mf", "From table")}${inp("p3-mt", "To table")}${inp("p3-mr", "Reason", "Guest request")}
-        <label class="p3-f"><span>Items (one per line, e.g. 2 Cappuccino)</span><textarea id="p3-mi" class="input" rows="3"></textarea></label>
+        <label class="p3-f"><span>Items (one per line, e.g. 2 Cappuccino)</span><textarea id="p3-mi" class="z-input" rows="3"></textarea></label>
         ${sel("p3-mw", ["80", "58"], "Paper width (mm)")}
-        <button id="p3-mb" class="btn" type="button">Create slip</button>${out("p3-mo")}</section>
+        <button id="p3-mb" class="z-btn" type="button">Create slip</button>${out("p3-mo")}</section>
       <section><h4>Food-ready slip</h4>
         ${sel("p3-rs", STATIONS.filter((s) => s !== "ALL"), "Station")}${inp("p3-rt", "Table")}${inp("p3-ro", "Order ID")}
-        <label class="p3-f"><span>Items (one per line)</span><textarea id="p3-ri" class="input" rows="3"></textarea></label>
-        <button id="p3-rb" class="btn" type="button">Create slip</button>${out("p3-ro-o")}</section>
+        <label class="p3-f"><span>Items (one per line)</span><textarea id="p3-ri" class="z-input" rows="3"></textarea></label>
+        <button id="p3-rb" class="z-btn" type="button">Create slip</button>${out("p3-ro-o")}</section>
       ${canCorrect ? `<section><h4>Correct payment type</h4><p class="text-muted">Changes how a settled bill was paid. Totals and tax stay the same.</p>
         ${inp("p3-cb", "Bill ID", "BILL-…")}${sel("p3-co", TENDERS, "Was paid by")}${sel("p3-cn", TENDERS.slice().reverse(), "Should be")}${inp("p3-cr", "Reason (min 5 characters)")}
-        <button id="p3-cbtn" class="btn" type="button">Apply correction</button>${out("p3-cout")}</section>` : ""}
+        <button id="p3-cbtn" class="z-btn" type="button">Apply correction</button>${out("p3-cout")}</section>` : ""}
     </div>`,
   });
   $("#p3-gc").onclick = () => openGiftCards();
@@ -81,7 +81,7 @@ export function openPosTools() {
     const n = $("#p3-kot").value.trim(); if (!n) throw new Error("Enter a KOT number.");
     const d = (await apiGet(`/hardware/kot/by-number/${encodeURIComponent(n)}`, { bypassCache: true }))?.data;
     if (!d) throw new Error(`KOT ${n} not found.`);
-    return `<strong>${esc(d.kotNumber)}</strong> · ${esc(d.tableNumber || "—")} · ${esc(d.prepStation || "")} · <span class="badge">${esc(d.status)}</span><ul>${lines(d.lineItems)}</ul>`;
+    return `<strong>${esc(d.kotNumber)}</strong> · ${esc(d.tableNumber || "—")} · ${esc(d.prepStation || "")} · <span class="z-badge">${esc(d.status)}</span><ul>${lines(d.lineItems)}</ul>`;
   });
   $("#p3-mb").onclick = (e) => run(e.target, "#p3-mo", async () => {
     const fromTable = $("#p3-mf").value.trim(), toTable = $("#p3-mt").value.trim();

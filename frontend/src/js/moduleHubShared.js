@@ -42,7 +42,7 @@ export function renderModuleControlCentre({
                 ${escHtml(title)}
               </h1>
               ${badge ? `
-                <span class="badge ${badge.type || "badge-accent"}" style="font-size:11px; padding:2px 8px; font-weight:700;">
+                <span class="z-badge ${badge.type || "z-badge-accent"}" style="font-size:11px; padding:2px 8px; font-weight:700;">
                   ${escHtml(badge.label)}
                 </span>
               ` : ""}
@@ -56,7 +56,7 @@ export function renderModuleControlCentre({
             <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
               ${quickActions.map((qa) => `
                 <button
-                  class="btn ${qa.primary ? "btn-primary" : "btn-ghost"} btn-sm"
+                  class="z-btn ${qa.primary ? "z-btn-primary" : "z-btn-ghost"} z-btn-sm"
                   id="${escHtml(qa.id || "")}"
                   data-module-action="${escHtml(qa.action || "")}"
                   type="button"
@@ -89,7 +89,7 @@ export function renderModuleControlCentre({
 
       <!-- Attention / Exceptions Strip -->
       ${attentionItems.length > 0 ? `
-        <div class="card" style="padding:14px 18px; background:rgba(245, 158, 11, 0.08); border:1px solid rgba(245, 158, 11, 0.3); border-radius:var(--radius-md, 10px); display:flex; flex-direction:column; gap:8px;">
+        <div class="z-card" style="padding:14px 18px; background:rgba(245, 158, 11, 0.08); border:1px solid rgba(245, 158, 11, 0.3); border-radius:var(--radius-md, 10px); display:flex; flex-direction:column; gap:8px;">
           <div style="font-size:11.5px; font-weight:800; color:var(--amber, #f59e0b); display:flex; align-items:center; gap:6px; text-transform:uppercase; letter-spacing:0.5px;">
             <span>⚡</span> REQUIRES ATTENTION (${attentionItems.length})
           </div>
@@ -99,7 +99,7 @@ export function renderModuleControlCentre({
                 <span>• ${escHtml(item.message)}</span>
                 ${item.targetRoute ? `
                   <button
-                    class="btn btn-ghost btn-sm"
+                    class="z-btn z-btn-ghost z-btn-sm"
                     data-attention-route="${escHtml(item.targetRoute)}"
                     type="button"
                     style="font-size:11px; padding:2px 8px; color:var(--bronze-600, #b17d38); font-weight:700;"
@@ -145,7 +145,7 @@ export function renderModuleControlCentre({
 
       <!-- Recent Activity Feed (Optional Module-Level) -->
       ${recentActivity.length > 0 ? `
-        <div class="card" style="padding:18px 20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-md, 10px);">
+        <div class="z-card" style="padding:18px 20px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-md, 10px);">
           <div style="font-size:12px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px; color:var(--muted); margin-bottom:12px;">
             Recent Module Activity
           </div>
@@ -203,12 +203,12 @@ export function renderChildWorkspaceHeader({
               ${escHtml(statusBadge.label)}
             </span>
           ` : ""}
-          <button class="btn btn-ghost btn-sm" data-module-back="${escHtml(moduleKey)}" type="button" style="font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:4px;">
+          <button class="z-btn z-btn-ghost z-btn-sm" data-module-back="${escHtml(moduleKey)}" type="button" style="font-size:12px; font-weight:700; display:inline-flex; align-items:center; gap:4px;">
             <span>←</span> <span>Back to ${escHtml(moduleTitle)}</span>
           </button>
           ${topActions.map((act) => `
             <button
-              class="btn ${act.primary ? "btn-primary" : "btn-ghost"} btn-sm"
+              class="z-btn ${act.primary ? "z-btn-primary" : "z-btn-ghost"} z-btn-sm"
               id="${escHtml(act.id || "")}"
               data-action="${escHtml(act.action || "")}"
               type="button"

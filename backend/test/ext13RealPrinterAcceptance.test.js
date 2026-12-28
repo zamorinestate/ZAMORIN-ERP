@@ -277,7 +277,7 @@ test('EXT-13 — Real 58mm/80mm Thermal Printer Acceptance (33-Point Suite)', as
   // TEST 04 — Print Cancel Keeps Sale
   // -------------------------------------------------------------------------
   await t.test('04. Print cancel keeps sale: cancelling the print dialog leaves sale committed in database', () => {
-    const posTillSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'src', 'js', 'pages', 'posTill.js'), 'utf8');
+    const posTillSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'src', 'js', 'pages', 'operations', 'posTill.js'), 'utf8');
     assert.ok(posTillSrc.includes('openReceiptModal'), 'POS opens receipt modal after save');
     assert.ok(posTillSrc.includes('window.print()'), 'Uses window.print for browser/OS printing');
     assert.ok(!posTillSrc.includes('onCancel: cancelBill'), 'Print cancellation does not trigger bill rollback');
@@ -631,7 +631,7 @@ test('EXT-13 — Real 58mm/80mm Thermal Printer Acceptance (33-Point Suite)', as
   // TEST 21 — PENDING/Scan Irrelevant to POS Receipt
   // -------------------------------------------------------------------------
   await t.test('21. PENDING/scan irrelevant to POS receipt: POS checkout does not depend on camera/live scanner states', () => {
-    const posTillSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'src', 'js', 'pages', 'posTill.js'), 'utf8');
+    const posTillSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'src', 'js', 'pages', 'operations', 'posTill.js'), 'utf8');
     assert.ok(!posTillSrc.includes('PENDING_LIVE_SCANNER'), 'Zero PENDING_LIVE_SCANNER blockers in POS till');
     assert.ok(posTillSrc.includes('posAction === "SAVE"'), 'POS supports authoritative SAVE');
   });
@@ -697,7 +697,7 @@ test('EXT-13 — Real 58mm/80mm Thermal Printer Acceptance (33-Point Suite)', as
   // TEST 27 — REC-13 Offline Regression
   // -------------------------------------------------------------------------
   await t.test('27. REC-13 offline regression: offline receipt clearly states PENDING SYNCHRONIZATION', () => {
-    const posTillSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'src', 'js', 'pages', 'posTill.js'), 'utf8');
+    const posTillSrc = fs.readFileSync(path.join(FRONTEND_ROOT, 'src', 'js', 'pages', 'operations', 'posTill.js'), 'utf8');
     assert.ok(posTillSrc.includes('OFFLINE SALE — PENDING SYNCHRONIZATION'), 'Contains offline warning title');
     assert.ok(posTillSrc.includes('Official statutory GST invoice will be allocated upon server synchronization'), 'Notice text present');
   });

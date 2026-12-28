@@ -101,7 +101,10 @@ class BomDepletionService {
     const normBillId = normalizeId(billId);
     if (normBillId && (mongoose.connection?.readyState === 1 || StockMovement.findOne?.mock)) {
       try {
+        // Scoped by organisationId: billIds (BILL-<date>-<seq>) are NOT globally
+        // unique across tenants, so an unscoped match could wrongly skip depletion.
         let existingQuery = StockMovement.findOne({
+          organisationId: normalizeId(organisationId),
           referenceId: normBillId,
           referenceType: 'POS_SALE',
           movementType: 'CONSUMPTION',
@@ -297,8 +300,9 @@ class BomDepletionService {
       return { success: true, reversedCount: 0 };
     }
 
-    // Check if already reversed
+    // Check if already reversed (org-scoped: billIds are not globally unique)
     let checkQuery = StockMovement.findOne({
+      organisationId: normOrgId,
       referenceId: normBillId,
       referenceType: 'POS_SALE',
       movementType: 'REVERSAL',
@@ -309,8 +313,9 @@ class BomDepletionService {
       return { success: true, alreadyReversed: true, reversedCount: 0 };
     }
 
-    // Find all CONSUMPTION movements for this bill
+    // Find all CONSUMPTION movements for this bill (org-scoped)
     let movementsQuery = StockMovement.find({
+      organisationId: normOrgId,
       referenceId: normBillId,
       referenceType: 'POS_SALE',
       movementType: 'CONSUMPTION',

@@ -25,7 +25,7 @@ import { createRequire } from 'node:module';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const rootDir = path.resolve(__dirname, '..');
-const backendDir = path.join(rootDir, 'Backend');
+const backendDir = path.join(rootDir, 'backend');
 const require = createRequire(path.resolve(backendDir, 'package.json'));
 
 const mongoose = require('mongoose');

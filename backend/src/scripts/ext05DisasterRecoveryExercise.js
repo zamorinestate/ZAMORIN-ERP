@@ -758,7 +758,7 @@ class EXT05DisasterRecoveryOrchestrator {
     const scenario = 'BACKUP_DEVICE_SPOF_AND_SECONDARY_COPY';
     this.assertSafeSimulation(scenario);
 
-    const primaryBackupDir = options.primaryBackupDir || 'D:/Zamorin_Backups/EXT03F/PRIMARY';
+    const primaryBackupDir = options.primaryBackupDir || process.env.BACKUP_DIR || path.resolve(process.cwd(), 'backups');
     const secondaryBackupDir = options.secondaryBackupDir || null;
 
     // Calculate whether offsite or second device is available

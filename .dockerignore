@@ -31,6 +31,9 @@ artifacts
 scripts
 *.md
 *.xlsx
+# The Excel demo dataset is read at runtime by seedExcelDataset.js, so the
+# canonical workbooks under backend/ must survive the blanket exclusion above.
+!backend/src/scripts/datasets/source/*.xlsx
 *.json
 !backend/package.json
 !backend/package-lock.json

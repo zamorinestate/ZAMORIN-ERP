@@ -1,7 +1,8 @@
 // Sidebar grouping for every window, taken from the "Navigation by window" board of the UI kit reference.
 // Presentation only: routes, labels' permissions and route guards still come from navigation.js and the server.
-// Each group shows its pinned pages directly and the rest under a "More (n)" list. Any item a window has in
-// navigation.js that this layout does not mention is appended to the last group's More list, so nothing is lost.
+// Each group renders its pinned pages and the rest of its pages as ONE flat list — there is no nested
+// "More (n)" sub-accordion. Any item a window has in navigation.js that this layout does not mention is
+// appended to the last group's list, so nothing is lost.
 import { NAVIGATION, ROLES } from "./navigation.js";
 
 const G = {
@@ -16,7 +17,8 @@ const G = {
   portal: '<path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>',
 };
 
-// [group title, icon, pinned routes, more routes]. A route may be given as "route|Label override".
+// [group title, icon, leading routes, remaining routes] — both lists render flat, in order.
+// A route may be given as "route|Label override".
 const LAYOUT = {
   [ROLES.MASTER]: [
     ["Command", "command", ["dashboard|Command Centre"], []],

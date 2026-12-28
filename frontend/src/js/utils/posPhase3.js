@@ -28,7 +28,7 @@ function savePresets(list) { try { localStorage.setItem(KEY, JSON.stringify(list
 export function openShortcutSheet() {
   openModal({
     title: "Keyboard shortcuts",
-    body: `<table class="table" aria-label="POS keyboard shortcuts"><tbody>${SHORTCUTS.map(([k, d]) =>
+    body: `<table class="z-data-table" aria-label="POS keyboard shortcuts"><tbody>${SHORTCUTS.map(([k, d]) =>
       `<tr><td style="white-space:nowrap"><kbd class="mono">${esc(k)}</kbd></td><td>${esc(d)}</td></tr>`).join("")}</tbody></table>
       <p class="text-muted" style="font-size:12px;margin-top:10px">Shortcuts work on the POS screen only and never run while you are typing in a field.</p>`,
     saveLabel: "Close", onSave: () => true, maxWidth: "460px",
@@ -40,7 +40,7 @@ function openPresetManager() {
   openModal({
     title: "Preset cooking notes",
     body: `<p class="text-muted" style="font-size:12px">One note per line, up to 20. Saved on this terminal only.</p>
-      <textarea id="p3-presets" class="input" rows="9" style="width:100%" aria-label="Preset notes">${esc(list.join("\n"))}</textarea>`,
+      <textarea id="p3-presets" class="z-input" rows="9" style="width:100%" aria-label="Preset notes">${esc(list.join("\n"))}</textarea>`,
     saveLabel: "Save presets",
     onSave: () => {
       const next = (document.querySelector("#p3-presets")?.value || "").split("\n").map((s) => s.trim().slice(0, 60)).filter(Boolean);
@@ -97,7 +97,7 @@ export function startPosPhase3() {
       const h1 = document.querySelector("#page-content h1");
       if (h1) {
         const g = document.createElement("button");
-        g.id = "p6-gc-btn"; g.type = "button"; g.className = "btn btn-sm btn-secondary"; g.textContent = "Gift cards"; g.style.marginLeft = "12px";
+        g.id = "p6-gc-btn"; g.type = "button"; g.className = "z-btn z-btn-sm z-btn-secondary"; g.textContent = "Gift cards"; g.style.marginLeft = "12px";
         g.addEventListener("click", openGiftCards); h1.insertAdjacentElement("afterend", g);
       }
     }

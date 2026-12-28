@@ -20,9 +20,9 @@ export function enqueuePopup(notification) {
 }
 
 function severityAccent(sev) {
-  if (sev === "critical" || sev === "high") return "pill-coral";
-  if (sev === "warning") return "pill-amber";
-  return "pill-mint";
+  if (sev === "critical" || sev === "high") return "z-pill-coral";
+  if (sev === "warning") return "z-pill-amber";
+  return "z-pill-mint";
 }
 
 function renderNext() {
@@ -37,14 +37,14 @@ function renderNext() {
   const overlay = document.createElement("div");
   overlay.className = "dialog-overlay";
   overlay.innerHTML = `
-    <div class="glass-dark dialog-box" style="width:480px; max-width:calc(100vw - 40px);">
+    <div class="z-card dialog-box" style="width:480px; max-width:calc(100vw - 40px);">
       ${remaining > 0 ? `<div class="muted-white" style="font-size:11px; margin-bottom:10px;">1 of ${remaining + 1}</div>` : ""}
-      <div class="pill ${severityAccent(n.severity)}" style="margin-bottom:12px;">${n.category}</div>
+      <div class="z-pill ${severityAccent(n.severity)}" style="margin-bottom:12px;">${n.category}</div>
       <h3>${n.title}</h3>
       <p>${n.message}</p>
       <div class="dialog-actions">
-        <button class="btn btn-ghost" data-act="dismiss">Dismiss</button>
-        ${n.actionRequired ? `<button class="btn btn-primary" data-act="review">Review</button>` : `<button class="btn btn-primary" data-act="ack">Acknowledge</button>`}
+        <button class="z-btn z-btn-ghost" data-act="dismiss">Dismiss</button>
+        ${n.actionRequired ? `<button class="z-btn z-btn-primary" data-act="review">Review</button>` : `<button class="z-btn z-btn-primary" data-act="ack">Acknowledge</button>`}
       </div>
     </div>
   `;

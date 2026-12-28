@@ -1,6 +1,5 @@
 'use strict';
 
-const { User } = require('../models/User');
 const authService = require('../services/authService');
 
 const ACCESS_TOKEN_COOKIE =
@@ -71,14 +70,8 @@ async function authenticate(
     const {
       payload,
       session,
+      user,
     } = await authService.verifyAccessToken(accessToken);
-
-    const user = await User.findOne({
-      organisationId: payload.org,
-      userId: payload.sub,
-      accountStatus: 'ACTIVE',
-      archivedAt: null,
-    });
 
     if (!user) {
       return sendAuthenticationError(

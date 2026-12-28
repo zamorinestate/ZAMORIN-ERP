@@ -599,6 +599,20 @@ test('P15: Channels, QR Ordering & Front-Service Implementation Suite', async (s
       organisationId: 'ORG-ZAMORIN',
     });
 
+    // Waitlist is only valid when no tables can accommodate the party.
+    // Mark all available tables as OCCUPIED before waitlisting.
+    const allTables = await DiningTable.find({ cafeId: 'ZC-0001', organisationId: 'ORG-ZAMORIN' });
+    for (const t of allTables) {
+      if (t.status === 'AVAILABLE') {
+        await TableService.updateTableStatus({
+          tableId: t.tableId,
+          status: 'OCCUPIED',
+          cafeId: 'ZC-0001',
+          organisationId: 'ORG-ZAMORIN',
+        });
+      }
+    }
+
     const w1 = await TableReservationService.addToWaitlist({
       guestName: 'Vishnu Pillai',
       guestPhone: '+919876544444',
@@ -608,6 +622,14 @@ test('P15: Channels, QR Ordering & Front-Service Implementation Suite', async (s
     });
     assert.ok(w1.queueNumber);
     assert.equal(w1.status, 'WAITING');
+
+    // Free the table, then seat Vishnu into Table T-09
+    await TableService.updateTableStatus({
+      tableId: wlTable.tableId,
+      status: 'AVAILABLE',
+      cafeId: 'ZC-0001',
+      organisationId: 'ORG-ZAMORIN',
+    });
 
     // Seat Vishnu into Table T-09 (currently AVAILABLE)
     const seatedResult = await TableReservationService.seatWaitlistEntry({

@@ -590,7 +590,7 @@ test('REC-04A — POS Transaction-Integrity Reconciliation & Certification', asy
 
   await t.test('TC-A22: posTill.js safe fallback code checks 404/405 — not generic errors', () => {
     const src = fs.readFileSync(
-      path.join(__dirname, '../../frontend/src/js/pages/posTill.js'), 'utf8');
+      path.join(__dirname, '../../frontend/src/js/pages/operations/posTill.js'), 'utf8');
     assert.ok(src.includes('isRouteNotFound'),
       'posTill.js must contain isRouteNotFound guard');
     assert.ok(src.includes('=== 404'), 'posTill.js must check for 404');

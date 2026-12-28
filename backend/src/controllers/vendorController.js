@@ -1076,6 +1076,33 @@ const masterApproveInvoiceAndPostInventory = asyncHandler(async (request, respon
     const postingId = `POST-${Date.now().toString(36).toUpperCase()}-${Math.floor(Math.random() * 900 + 100)}`;
     const stockMovementIds = [];
 
+    // Batch preload: one query for all posting line-items' stock configs
+    // instead of one findOne per line (N+1). The map holds the same hydrated
+    // docs each iteration previously re-read, so in-place mutation + save()
+    // (and the create-then-re-read path for repeated itemIds) behave
+    // identically to the old per-line reads.
+    const stockConfigMap = new Map();
+    const postingItemIds = [...new Set(
+      (po.lineItems || [])
+        .filter((line) => line.itemType !== 'SERVICE' && Number(line.receivedQuantityBase || 0) > 0)
+        .map((line) => line.itemId)
+        .filter(Boolean)
+    )];
+    if (postingItemIds.length > 0) {
+      const postingConfigs = await CafeInventoryConfig.find(
+        {
+          organisationId: po.organisationId,
+          cafeId: po.cafeId,
+          itemId: { $in: postingItemIds },
+        },
+        null,
+        sessionOpt
+      );
+      for (const cfg of postingConfigs) {
+        stockConfigMap.set(cfg.itemId, cfg);
+      }
+    }
+
     // Atomic Inventory Posting for GOODS lines (Service lines NEVER post stock)
     for (const line of (po.lineItems || [])) {
       if (line.itemType === 'SERVICE') {
@@ -1086,15 +1113,7 @@ const masterApproveInvoiceAndPostInventory = asyncHandler(async (request, respon
       const receivedDelta = line.receivedQuantityBase || 0;
       if (receivedDelta <= 0) continue;
 
-      let config = await CafeInventoryConfig.findOne(
-        {
-          organisationId: po.organisationId,
-          cafeId: po.cafeId,
-          itemId: line.itemId,
-        },
-        null,
-        sessionOpt
-      );
+      const config = stockConfigMap.get(line.itemId);
 
       const balanceBefore = config ? (config.currentQuantityBase || 0) : 0;
       const balanceAfter = balanceBefore + receivedDelta;
@@ -1111,10 +1130,16 @@ const masterApproveInvoiceAndPostInventory = asyncHandler(async (request, respon
           currentQuantityBase: balanceAfter,
           availableQuantityBase: balanceAfter,
         };
+        let createdConfig;
         if (session) {
-          await CafeInventoryConfig.create([configDoc], { session });
+          [createdConfig] = await CafeInventoryConfig.create([configDoc], { session });
         } else {
-          await CafeInventoryConfig.create(configDoc);
+          createdConfig = await CafeInventoryConfig.create(configDoc);
+        }
+        if (createdConfig) {
+          // Register the new config so a repeated itemId sees it (the old
+          // per-line findOne would have re-read the just-created doc).
+          stockConfigMap.set(line.itemId, createdConfig);
         }
       }
 

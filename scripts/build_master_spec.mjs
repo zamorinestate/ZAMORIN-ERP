@@ -1081,7 +1081,7 @@ When a module fails during mount, \`router.js\` renders a standardized recovery 
 doc += `## 19. Reports, Exports, Printing, and Data-Management Functions
 
 ### 19.1 The 25 Core Report Categories (\`reportsAnalytics.js\`)
-The reporting suite in \`Frontend/src/js/pages/reportsAnalytics.js\` contains 25 dedicated analytical suites:
+The reporting suite in \`Frontend/src/js/pages/insights/reportsAnalytics.js\` contains 25 dedicated analytical suites:
 
 1. **Daily Sales & Revenue Summary:** Gross sales, net sales, taxes, discounts, tender breakdown per café.
 2. **Multi-Outlet Benchmark Report:** Comparative revenue, ticket size, and table turns across outlets.

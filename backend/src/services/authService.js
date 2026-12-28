@@ -999,12 +999,23 @@ async function verifyAccessToken(accessToken) {
     );
   }
 
-  const session = await Session.findOne({
-    sessionId: payload.sid,
-    organisationId: payload.org,
-    userId: payload.sub,
-    status: 'ACTIVE',
-  });
+  // Fetch the session and the user concurrently: both queries only need the
+  // (already verified) payload, so this collapses two sequential roundtrips
+  // into one parallel batch on every authenticated request.
+  const [session, user] = await Promise.all([
+    Session.findOne({
+      sessionId: payload.sid,
+      organisationId: payload.org,
+      userId: payload.sub,
+      status: 'ACTIVE',
+    }),
+    User.findOne({
+      organisationId: payload.org,
+      userId: payload.sub,
+      accountStatus: 'ACTIVE',
+      archivedAt: null,
+    }),
+  ]);
 
   if (!session || !session.isActive()) {
     throw new Error(
@@ -1027,6 +1038,9 @@ async function verifyAccessToken(accessToken) {
   return {
     payload,
     session,
+    // May be null when the account was deactivated/Archived between token
+    // issuance and verification — authenticate() reports USER_UNAVAILABLE.
+    user,
   };
 }
 

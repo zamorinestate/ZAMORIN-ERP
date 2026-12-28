@@ -74,12 +74,12 @@ export function stateBlock(kind, title, text = "", actions = []) {
   const cls = { error: "st-err", success: "st-ok", offline: "st-offline", denied: "st-denied" }[kind] || "";
   return `<div class="st ${cls}" role="${kind === "error" ? "alert" : "status"}"><div class="st-icon"><svg class="i" viewBox="0 0 24 24" aria-hidden="true">${ICON[kind] || ICON.empty}</svg></div>
     <h3>${esc(title)}</h3>${text ? `<p>${esc(text)}</p>` : ""}
-    ${actions.length ? `<div class="st-actions">${actions.map((a) => `<button type="button" class="btn ${a.primary ? "btn-primary" : "btn-secondary"} btn-sm" ${a.id ? `id="${esc(a.id)}"` : ""}>${esc(a.label)}</button>`).join("")}</div>` : ""}</div>`;
+    ${actions.length ? `<div class="st-actions">${actions.map((a) => `<button type="button" class="z-btn ${a.primary ? "z-btn-primary" : "z-btn-secondary"} z-btn-sm" ${a.id ? `id="${esc(a.id)}"` : ""}>${esc(a.label)}</button>`).join("")}</div>` : ""}</div>`;
 }
 
 /** Button that is disabled for a stated reason (tooltip + aria). */
-export function reasonButton(label, reason, cls = "btn-secondary") {
-  return `<span class="tt"><button type="button" class="btn ${cls}" aria-disabled="true" aria-describedby="r-${esc(label)}">${esc(label)}</button><span class="tt-bubble" role="tooltip" id="r-${esc(label)}">${esc(reason)}</span></span>`;
+export function reasonButton(label, reason, cls = "z-btn-secondary") {
+  return `<span class="tt"><button type="button" class="z-btn ${cls}" aria-disabled="true" aria-describedby="r-${esc(label)}">${esc(label)}</button><span class="tt-bubble" role="tooltip" id="r-${esc(label)}">${esc(reason)}</span></span>`;
 }
 
 /* ---------- Appearance: theme / font family / font size ---------- */

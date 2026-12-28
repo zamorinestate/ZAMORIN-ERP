@@ -40,14 +40,14 @@ let historyFilterStatus = "ALL";
 
 export function renderStaffAttendance() {
   return `
-    <div class="page-enter staff-attendance-root" id="staff-attendance-page-container" style="max-width:1160px; margin:0 auto; padding:12px 16px 60px 16px;">
+    <div class="page-enter staff-attendance-root" id="staff-attendance-page-container" style="padding-bottom:60px;">
       <!-- Header Mount -->
       <div id="attendance-header-mount">
         ${renderHeader()}
       </div>
 
       <!-- Navigation Tabs -->
-      <div class="card" style="padding:8px 12px; margin-bottom:20px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm);">
+      <div class="z-card" style="padding:8px 12px; margin-bottom:20px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm);">
         <div class="flex items-center gap-xs flex-wrap" id="attendance-nav-tabs">
           ${renderNavTab("TODAY", "Today's Shift & Punch ⏱️")}
           ${renderNavTab("ROSTER", "Weekly Roster 🗓️")}
@@ -76,13 +76,13 @@ function renderHeader() {
       <div>
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
           <h1 style="font-size:24px; font-weight:700; margin:0; color:var(--ink);">My Attendance &amp; Shifts</h1>
-          <span class="badge" style="background:rgba(180,83,9,0.12); color:#b45309; font-weight:600; font-size:12px; padding:4px 10px; border-radius:12px; white-space:nowrap;">EMP-SCR-003</span>
+          <span class="z-badge" style="background:rgba(180,83,9,0.12); color:#b45309; font-weight:600; font-size:12px; padding:4px 10px; border-radius:12px; white-space:nowrap;">EMP-SCR-003</span>
         </div>
         <p style="font-size:13px; color:var(--muted); margin:4px 0 0;">${state.user?.primaryCafeName || state.user?.primaryCafeId || "Zamorin Operations"} · Employee Attendance &amp; Shifts Self-Service</p>
       </div>
 
       <!-- Live Server Clock Badge -->
-      <div class="card" style="padding:8px 14px; background:var(--surface); border-radius:10px; border:1px solid var(--line); box-shadow:var(--shadow-xs); display:flex; align-items:center; gap:12px; flex-shrink:0;">
+      <div class="z-card" style="padding:8px 14px; background:var(--surface); border-radius:10px; border:1px solid var(--line); box-shadow:var(--shadow-xs); display:flex; align-items:center; gap:12px; flex-shrink:0;">
         <div>
           <div style="font-size:10px; font-weight:700; color:#059669; text-transform:uppercase; letter-spacing:0.04em; display:flex; align-items:center; gap:4px;">
             <span>●</span>
@@ -93,7 +93,7 @@ function renderHeader() {
           </div>
           <div style="font-size:11px; color:var(--muted);">${istDate}</div>
         </div>
-        <button class="btn btn-xs btn-ghost" id="btn-sync-time" title="Resync server clock" style="padding:4px 8px;" type="button">
+        <button class="z-btn z-btn-xs z-btn-ghost" id="btn-sync-time" title="Resync server clock" style="padding:4px 8px;" type="button">
           ${icon("refresh", 13)}
         </button>
       </div>
@@ -104,7 +104,7 @@ function renderHeader() {
 function renderNavTab(tabId, label) {
   const isActive = activeTab === tabId;
   return `
-    <button class="btn btn-sm ${isActive ? "btn-primary" : "btn-ghost"}" data-tab-id="${tabId}" type="button" style="border-radius:var(--radius-md); font-weight:${isActive ? "700" : "500"}; font-size:12.5px; padding:6px 14px;">
+    <button class="z-btn z-btn-sm ${isActive ? "z-btn-primary" : "z-btn-ghost"}" data-tab-id="${tabId}" type="button" style="border-radius:var(--radius-md); font-weight:${isActive ? "700" : "500"}; font-size:12.5px; padding:6px 14px;">
       ${label}
     </button>
   `;
@@ -145,23 +145,23 @@ function renderTodayTab() {
   const isOnBreak = status === "ON_BREAK";
   const isCheckedOut = status === "CHECKED_OUT";
 
-  let statusBadge = `<span class="badge badge-subtle" style="font-size:11px;">NOT STARTED</span>`;
+  let statusBadge = `<span class="z-badge z-badge-subtle" style="font-size:11px;">NOT STARTED</span>`;
   let statusText = "You have not checked in for today's shift yet.";
   if (isCheckedIn) {
-    statusBadge = `<span class="badge badge-mint" style="font-size:11px; font-weight:700;">CHECKED IN</span>`;
+    statusBadge = `<span class="z-badge z-badge-mint" style="font-size:11px; font-weight:700;">CHECKED IN</span>`;
     statusText = `Checked in at ${formatTimeStr(today.checkInAt)}. Shift in progress.`;
   } else if (isOnBreak) {
-    statusBadge = `<span class="badge" style="font-size:11px; font-weight:700; background:rgba(245,158,11,0.15); color:#d97706; padding:3px 8px; border-radius:10px;">ON BREAK</span>`;
+    statusBadge = `<span class="z-badge" style="font-size:11px; font-weight:700; background:rgba(245,158,11,0.15); color:#d97706; padding:3px 8px; border-radius:10px;">ON BREAK</span>`;
     statusText = `Currently on break. Shift paused.`;
   } else if (isCheckedOut) {
-    statusBadge = `<span class="badge badge-gold" style="font-size:11px; font-weight:700;">ATTENDANCE COMPLETED</span>`;
+    statusBadge = `<span class="z-badge z-badge-gold" style="font-size:11px; font-weight:700;">ATTENDANCE COMPLETED</span>`;
     statusText = `Shift completed. Checked out at ${formatTimeStr(today.checkOutAt)}.`;
   }
 
   return `
     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:20px; margin-bottom:24px;">
       <!-- Shift & Status Card -->
-      <div class="card" style="padding:22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle);">
+      <div class="z-card" style="padding:22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle);">
         <div class="flex items-center justify-between" style="margin-bottom:14px;">
           <div style="font-size:12px; font-weight:700; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.04em;">
             Today's Assigned Shift
@@ -195,28 +195,28 @@ function renderTodayTab() {
         <!-- Punch CTA -->
         <div style="margin-top:10px; display:flex; flex-direction:column; gap:10px;">
           ${!isCheckedIn && !isOnBreak && !isCheckedOut
-            ? `<button class="btn btn-primary btn-block" id="btn-trigger-checkin" style="padding:12px; font-size:15px; font-weight:800;">
+            ? `<button class="z-btn z-btn-primary z-btn-block" id="btn-trigger-checkin" style="padding:12px; font-size:15px; font-weight:800;">
                 ${icon("check", 16)} Check In (Secure Geo-Selfie)
                </button>`
             : isCheckedIn
             ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-                <button class="btn btn-secondary btn-block" id="btn-trigger-break-start" style="padding:12px; font-size:14px; font-weight:700;">
+                <button class="z-btn z-btn-secondary z-btn-block" id="btn-trigger-break-start" style="padding:12px; font-size:14px; font-weight:700;">
                   ☕ Start Break
                 </button>
-                <button class="btn btn-coral btn-block" id="btn-trigger-checkout" style="padding:12px; font-size:14px; font-weight:800; background:var(--color-accent-coral);">
+                <button class="z-btn z-btn-coral z-btn-block" id="btn-trigger-checkout" style="padding:12px; font-size:14px; font-weight:800; background:var(--color-accent-coral);">
                   ${icon("check", 16)} Check Out
                 </button>
               </div>`
             : isOnBreak
             ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-                <button class="btn btn-primary btn-block" id="btn-trigger-break-end" style="padding:12px; font-size:14px; font-weight:700;">
+                <button class="z-btn z-btn-primary z-btn-block" id="btn-trigger-break-end" style="padding:12px; font-size:14px; font-weight:700;">
                   ▶ End Break
                 </button>
-                <button class="btn btn-coral btn-block" id="btn-trigger-checkout" style="padding:12px; font-size:14px; font-weight:800; background:var(--color-accent-coral);">
+                <button class="z-btn z-btn-coral z-btn-block" id="btn-trigger-checkout" style="padding:12px; font-size:14px; font-weight:800; background:var(--color-accent-coral);">
                   ${icon("check", 16)} Check Out
                 </button>
               </div>`
-            : `<div class="pill pill-mint flex items-center justify-center gap-xs" style="padding:10px; font-size:13px; font-weight:700;">
+            : `<div class="z-pill z-pill-mint flex items-center justify-center gap-xs" style="padding:10px; font-size:13px; font-weight:700;">
                 ✓ Today's Attendance Verified &amp; Recorded
                </div>`
           }
@@ -228,13 +228,13 @@ function renderTodayTab() {
       </div>
 
       <!-- Live Punch Summary & Verification Readiness -->
-      <div class="card" style="padding:22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle); display:flex; flex-direction:column; justify-content:between;">
+      <div class="z-card" style="padding:22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle); display:flex; flex-direction:column; justify-content:between;">
         <div>
           <div class="flex items-center justify-between" style="margin-bottom:14px;">
             <div style="font-size:12px; font-weight:700; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.04em;">
               Verification Readiness Check
             </div>
-            <span class="badge badge-mint" style="font-size:10px;">ALL SIGNALS READY</span>
+            <span class="z-badge z-badge-mint" style="font-size:10px;">ALL SIGNALS READY</span>
           </div>
 
           <!-- Readiness signals -->
@@ -243,19 +243,19 @@ function renderTodayTab() {
               <span style="font-size:12.5px; color:var(--text-primary); display:flex; align-items:center; gap:6px;">
                 <span>📍</span> GPS Geofence (Main Outlet)
               </span>
-              <span class="badge badge-mint" style="font-size:10px;">In Radius (8m)</span>
+              <span class="z-badge z-badge-mint" style="font-size:10px;">In Radius (8m)</span>
             </div>
             <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
               <span style="font-size:12.5px; color:var(--text-primary); display:flex; align-items:center; gap:6px;">
                 <span>📷</span> Device Camera Access
               </span>
-              <span class="badge badge-mint" style="font-size:10px;">Granted</span>
+              <span class="z-badge z-badge-mint" style="font-size:10px;">Granted</span>
             </div>
             <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
               <span style="font-size:12.5px; color:var(--text-primary); display:flex; align-items:center; gap:6px;">
                 <span>📶</span> Network Connectivity
               </span>
-              <span class="badge badge-mint" style="font-size:10px;">Active &amp; Low Latency</span>
+              <span class="z-badge z-badge-mint" style="font-size:10px;">Active &amp; Low Latency</span>
             </div>
           </div>
 
@@ -272,7 +272,7 @@ function renderTodayTab() {
         <!-- Discrepancy trigger -->
         <div style="padding-top:12px; border-top:1px solid var(--border-subtle); display:flex; align-items:center; justify-content:space-between;">
           <span style="font-size:11.5px; color:var(--text-muted);">Discrepancy or missed punch?</span>
-          <button class="btn btn-xs btn-ghost" id="btn-request-correction-today" style="color:var(--brand-gold); font-weight:600;">
+          <button class="z-btn z-btn-xs z-btn-ghost" id="btn-request-correction-today" style="color:var(--brand-gold); font-weight:600;">
             Request Correction →
           </button>
         </div>
@@ -280,7 +280,7 @@ function renderTodayTab() {
     </div>
 
     <!-- Attendance Policy Explainer Card (P2 Premium Option) -->
-    <div class="card" style="padding:18px 22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle); margin-bottom:24px;">
+    <div class="z-card" style="padding:18px 22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle); margin-bottom:24px;">
       <div class="flex items-center justify-between cursor-pointer" id="explainer-toggle-btn">
         <div style="font-size:14px; font-weight:700; color:var(--text-primary); display:flex; align-items:center; gap:8px;">
           <span>📖</span>
@@ -310,12 +310,12 @@ function renderTodayTab() {
     </div>
 
     <!-- Recent Punches Strip -->
-    <div class="card" style="padding:20px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle);">
+    <div class="z-card" style="padding:20px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle);">
       <div class="flex items-center justify-between" style="margin-bottom:14px;">
         <div style="font-size:14px; font-weight:700; color:var(--text-primary);">
           Recent Attendance History
         </div>
-        <button class="btn btn-xs btn-ghost" id="btn-view-full-history" style="color:var(--brand-gold);">
+        <button class="z-btn z-btn-xs z-btn-ghost" id="btn-view-full-history" style="color:var(--brand-gold);">
           View Full History →
         </button>
       </div>
@@ -342,8 +342,8 @@ function renderRecentHistoryRows() {
         </div>
       </div>
       <div class="flex items-center gap-xs">
-        ${r.isLate ? `<span class="badge badge-coral" style="font-size:10.5px;">Late</span>` : ""}
-        <span class="badge ${r.status === "CHECKED_OUT" ? "badge-mint" : r.status === "HOLIDAY" ? "badge-gold" : "badge-subtle"}" style="font-size:10.5px;">
+        ${r.isLate ? `<span class="z-badge z-badge-coral" style="font-size:10.5px;">Late</span>` : ""}
+        <span class="z-badge ${r.status === "CHECKED_OUT" ? "z-badge-mint" : r.status === "HOLIDAY" ? "z-badge-gold" : "z-badge-subtle"}" style="font-size:10.5px;">
           ${(r.status || "COMPLETED").replace(/_/g, " ")}
         </span>
       </div>
@@ -364,7 +364,7 @@ function renderWeeklyRosterTab() {
   let scheduleCardsHtml = "";
   if (schedule.length === 0) {
     scheduleCardsHtml = `
-      <div class="card" style="padding:40px 24px; text-align:center; background:var(--bg-surface-1); border-radius:var(--radius-lg); border:1px dashed var(--border-subtle); grid-column:1/-1;">
+      <div class="z-card" style="padding:40px 24px; text-align:center; background:var(--bg-surface-1); border-radius:var(--radius-lg); border:1px dashed var(--border-subtle); grid-column:1/-1;">
         <div style="font-size:36px; margin-bottom:12px;">🗓️</div>
         <div style="font-size:16px; font-weight:700; color:var(--text-primary); margin-bottom:6px;">
           No Published Roster for Current Period
@@ -372,7 +372,7 @@ function renderWeeklyRosterTab() {
         <div style="font-size:13px; color:var(--text-muted); max-width:480px; margin:0 auto 20px; line-height:1.5;">
           Management has not yet published the weekly shift roster for your assigned outlet. As soon as the roster is published, your duty times will appear here.
         </div>
-        <button class="btn btn-sm btn-primary" id="btn-open-shift-change" type="button" style="font-weight:600;">
+        <button class="z-btn z-btn-sm z-btn-primary" id="btn-open-shift-change" type="button" style="font-weight:600;">
           + Submit Shift Request / Availability
         </button>
       </div>
@@ -395,15 +395,15 @@ function renderWeeklyRosterTab() {
         : (item.startTime && item.endTime ? `${item.startTime} – ${item.endTime}` : (item.shiftName || "Standard Shift"));
 
       return `
-        <div class="card" style="padding:18px 20px; background:var(--bg-surface-1); border-radius:var(--radius-lg); border:1px solid var(--border-subtle); box-shadow:var(--shadow-xs); display:flex; flex-direction:column; justify-content:space-between; gap:12px;">
+        <div class="z-card" style="padding:18px 20px; background:var(--bg-surface-1); border-radius:var(--radius-lg); border:1px solid var(--border-subtle); box-shadow:var(--shadow-xs); display:flex; flex-direction:column; justify-content:space-between; gap:12px;">
           <div>
             <div class="flex items-center justify-between" style="margin-bottom:8px;">
               <span style="font-size:12px; font-weight:700; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.04em;">
                 ${weekdayStr}
               </span>
               ${isOff
-                ? `<span class="badge" style="background:rgba(107,114,128,0.12); color:#6b7280; font-size:11px; font-weight:700; padding:2px 8px; border-radius:10px;">WEEKLY OFF</span>`
-                : `<span class="badge badge-mint" style="font-size:11px; font-weight:700; padding:2px 8px; border-radius:10px;">SCHEDULED</span>`
+                ? `<span class="z-badge" style="background:rgba(107,114,128,0.12); color:#6b7280; font-size:11px; font-weight:700; padding:2px 8px; border-radius:10px;">WEEKLY OFF</span>`
+                : `<span class="z-badge z-badge-mint" style="font-size:11px; font-weight:700; padding:2px 8px; border-radius:10px;">SCHEDULED</span>`
               }
             </div>
 
@@ -417,13 +417,13 @@ function renderWeeklyRosterTab() {
 
             <div class="flex items-center gap-xs flex-wrap" style="font-size:12px; color:var(--text-muted);">
               <span>📍 ${item.cafeId || cafeName}</span>
-              ${isOvernight ? `<span class="badge" style="background:rgba(99,102,241,0.12); color:#6366f1; font-size:10.5px; font-weight:600; padding:2px 6px; border-radius:6px;">🌙 Overnight</span>` : ''}
+              ${isOvernight ? `<span class="z-badge" style="background:rgba(99,102,241,0.12); color:#6366f1; font-size:10.5px; font-weight:600; padding:2px 6px; border-radius:6px;">🌙 Overnight</span>` : ''}
               ${item.shiftName && !isOff ? `<span style="color:var(--text-secondary);">(${item.shiftName})</span>` : ''}
             </div>
           </div>
 
           <div style="border-top:1px solid var(--border-subtle); padding-top:10px; display:flex; justify-content:flex-end;">
-            <button class="btn btn-xs btn-ghost btn-trigger-shift-change" type="button" data-shift-date="${item.date}" data-shift-name="${item.shiftName || ''}" style="font-size:11.5px; font-weight:600; color:var(--brand-gold);">
+            <button class="z-btn z-btn-xs z-btn-ghost btn-trigger-shift-change" type="button" data-shift-date="${item.date}" data-shift-name="${item.shiftName || ''}" style="font-size:11.5px; font-weight:600; color:var(--brand-gold);">
               Request Shift Change →
             </button>
           </div>
@@ -435,7 +435,7 @@ function renderWeeklyRosterTab() {
   return `
     <div style="margin-bottom:24px;">
       <!-- Roster Header Banner -->
-      <div class="card" style="padding:20px 24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle); margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;">
+      <div class="z-card" style="padding:20px 24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle); margin-bottom:20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:16px;">
         <div>
           <div style="font-size:18px; font-weight:800; color:var(--text-primary); margin-bottom:4px;">
             Weekly Shift Schedule &amp; Assigned Roster
@@ -445,10 +445,10 @@ function renderWeeklyRosterTab() {
           </div>
         </div>
         <div class="flex items-center gap-sm">
-          <button class="btn btn-sm btn-secondary" id="btn-refresh-roster" type="button" style="font-size:12px; font-weight:600;">
+          <button class="z-btn z-btn-sm z-btn-secondary" id="btn-refresh-roster" type="button" style="font-size:12px; font-weight:600;">
             ${icon("refresh", 13)} Refresh Roster
           </button>
-          <button class="btn btn-sm btn-primary" id="btn-open-shift-change" type="button" style="font-weight:700; font-size:12px;">
+          <button class="z-btn z-btn-sm z-btn-primary" id="btn-open-shift-change" type="button" style="font-weight:700; font-size:12px;">
             + Request Shift Change
           </button>
         </div>
@@ -456,15 +456,15 @@ function renderWeeklyRosterTab() {
 
       <!-- Stat Badges Strip -->
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-bottom:20px;">
-        <div class="card" style="padding:14px 18px; background:var(--bg-surface-1); border-radius:var(--radius-md); border:1px solid var(--border-subtle);">
+        <div class="z-card" style="padding:14px 18px; background:var(--bg-surface-1); border-radius:var(--radius-md); border:1px solid var(--border-subtle);">
           <div style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Scheduled Shifts</div>
           <div style="font-size:22px; font-weight:800; color:var(--text-primary); margin-top:2px;">${totalAssigned} Days</div>
         </div>
-        <div class="card" style="padding:14px 18px; background:var(--bg-surface-1); border-radius:var(--radius-md); border:1px solid var(--border-subtle);">
+        <div class="z-card" style="padding:14px 18px; background:var(--bg-surface-1); border-radius:var(--radius-md); border:1px solid var(--border-subtle);">
           <div style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Scheduled Rest / Off</div>
           <div style="font-size:22px; font-weight:800; color:#6b7280; margin-top:2px;">${weeklyOffs} Days</div>
         </div>
-        <div class="card" style="padding:14px 18px; background:var(--bg-surface-1); border-radius:var(--radius-md); border:1px solid var(--border-subtle);">
+        <div class="z-card" style="padding:14px 18px; background:var(--bg-surface-1); border-radius:var(--radius-md); border:1px solid var(--border-subtle);">
           <div style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase;">Operating Outlet</div>
           <div style="font-size:15px; font-weight:700; color:var(--text-primary); margin-top:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${cafeName}</div>
         </div>
@@ -486,7 +486,7 @@ function renderCalendarTab() {
   const monthNameShort = curDate.toLocaleString("en-IN", { month: "short", year: "numeric" });
 
   return `
-    <div class="card" style="padding:22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle); margin-bottom:24px;">
+    <div class="z-card" style="padding:22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle); margin-bottom:24px;">
       <!-- Month navigation & Filter -->
       <div class="flex items-center justify-between flex-wrap gap-sm" style="margin-bottom:18px;">
         <div>
@@ -498,9 +498,9 @@ function renderCalendarTab() {
           </div>
         </div>
         <div class="flex items-center gap-xs">
-          <button class="btn btn-xs btn-ghost" id="btn-cal-prev" title="Previous Month">◀</button>
+          <button class="z-btn z-btn-xs z-btn-ghost" id="btn-cal-prev" title="Previous Month">◀</button>
           <span style="font-size:12.5px; font-weight:700; color:var(--brand-gold);">${monthNameShort}</span>
-          <button class="btn btn-xs btn-ghost" id="btn-cal-next" title="Next Month">▶</button>
+          <button class="z-btn z-btn-xs z-btn-ghost" id="btn-cal-next" title="Next Month">▶</button>
         </div>
       </div>
 
@@ -564,30 +564,30 @@ function renderTimecardTab() {
       ${renderTimecardKpis()}
 
       <!-- Timecard Table Card -->
-      <div class="card" style="padding:20px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle);">
+      <div class="z-card" style="padding:20px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle);">
         <div class="flex items-center justify-between flex-wrap gap-sm" style="margin-bottom:16px;">
           <div style="font-size:15px; font-weight:800; color:var(--text-primary);">
             ${new Date().toLocaleString("en-IN", { month: "long", year: "numeric" })} Detailed Daily Timecard
           </div>
           <!-- Export & Filter Controls (P2 Option) -->
           <div class="flex items-center gap-xs flex-wrap">
-            <select class="input" id="sel-history-filter" style="padding:4px 8px; font-size:12px;">
+            <select class="z-input" id="sel-history-filter" style="padding:4px 8px; font-size:12px;">
               <option value="ALL">All Records</option>
               <option value="PRESENT">Present Only</option>
               <option value="LATE">Late Arrivals</option>
               <option value="EXCEPTIONS">Exceptions Only</option>
             </select>
-            <button class="btn btn-xs btn-secondary" id="btn-export-csv">
+            <button class="z-btn z-btn-xs z-btn-secondary" id="btn-export-csv">
               XLSX
             </button>
-            <button class="btn btn-xs btn-secondary" onclick="window.print()">
+            <button class="z-btn z-btn-xs z-btn-secondary" onclick="window.print()">
               ${icon("printer", 13)} Print Statement
             </button>
           </div>
         </div>
 
         <div style="overflow-x:auto;">
-          <table class="table" style="width:100%; font-size:12.5px; border-collapse:collapse;">
+          <table class="z-data-table" style="width:100%; font-size:12.5px; border-collapse:collapse;">
             <thead>
               <tr style="border-bottom:1px solid var(--border-subtle); color:var(--text-secondary); text-align:left;">
                 <th style="padding:8px;">Date</th>
@@ -618,7 +618,7 @@ function renderTimecardKpis() {
   const days = recs.length;
   const onTime = days ? (((days - lates) / days) * 100).toFixed(1) + "%" : "—";
   const card = (label, value, sub) => `
-    <div class="kpi-card" style="background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px;">
+    <div class="z-kpi-card" style="background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px;">
       <div style="font-size:11.5px; color:var(--muted); text-transform:uppercase; font-weight:700; letter-spacing:0.4px;">${label}</div>
       <div style="font-size:26px; font-weight:800; color:var(--ink); margin-top:4px;">${value}</div>
       <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">${sub}</div>
@@ -656,9 +656,9 @@ function renderTimecardRows() {
       <td style="padding:10px 8px; color:var(--brand-gold); font-weight:600;">${checkOut}</td>
       <td style="padding:10px 8px; font-weight:700; color:var(--text-primary);">${worked}</td>
       <td style="padding:10px 8px; color:var(--text-secondary);">${ot}</td>
-      <td style="padding:10px 8px;"><span class="badge ${isLate ? "badge-coral" : "badge-subtle"}" style="font-size:10.5px;">${statusLabel}</span></td>
+      <td style="padding:10px 8px;"><span class="z-badge ${isLate ? "z-badge-coral" : "z-badge-subtle"}" style="font-size:10.5px;">${statusLabel}</span></td>
       <td style="padding:10px 8px; text-align:right;">
-        <button class="btn btn-xs btn-ghost btn-view-day-drilldown" data-att-id="${attId}" data-date="${dateLabel}">
+        <button class="z-btn z-btn-xs z-btn-ghost btn-view-day-drilldown" data-att-id="${attId}" data-date="${dateLabel}">
           Details →
         </button>
       </td>
@@ -672,7 +672,7 @@ function renderCorrectionsTab() {
   return `
     <div style="margin-bottom:24px;">
       <!-- Action Required Exceptions Banner -->
-      <div class="card" style="padding:18px 20px; background:rgba(239,122,133,0.08); border:1px solid rgba(239,122,133,0.25); border-radius:var(--radius-lg); margin-bottom:20px;">
+      <div class="z-card" style="padding:18px 20px; background:rgba(239,122,133,0.08); border:1px solid rgba(239,122,133,0.25); border-radius:var(--radius-lg); margin-bottom:20px;">
         <div class="flex items-center justify-between flex-wrap gap-sm">
           <div>
             <div style="font-size:13px; font-weight:700; color:var(--color-accent-coral); margin-bottom:2px; display:flex; align-items:center; gap:6px;">
@@ -683,14 +683,14 @@ function renderCorrectionsTab() {
               Your shift on <strong>14 Aug 2026</strong> has an unclosed punch. Submit a correction request with your actual exit time.
             </div>
           </div>
-          <button class="btn btn-sm btn-primary" id="btn-fix-missing-punch">
+          <button class="z-btn z-btn-sm z-btn-primary" id="btn-fix-missing-punch">
             Fix Missing Punch
           </button>
         </div>
       </div>
 
       <!-- Corrections Tracking Table -->
-      <div class="card" style="padding:22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle); margin-bottom:20px;">
+      <div class="z-card" style="padding:22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle); margin-bottom:20px;">
         <div class="flex items-center justify-between" style="margin-bottom:16px;">
           <div>
             <div style="font-size:15px; font-weight:800; color:var(--text-primary);">
@@ -700,7 +700,7 @@ function renderCorrectionsTab() {
               Track formal requests submitted for check-in/out adjustments.
             </div>
           </div>
-          <button class="btn btn-sm btn-secondary" id="btn-new-correction">
+          <button class="z-btn z-btn-sm z-btn-secondary" id="btn-new-correction">
             + New Correction Request
           </button>
         </div>
@@ -710,7 +710,7 @@ function renderCorrectionsTab() {
             <div>
               <div class="flex items-center gap-xs">
                 <span style="font-size:13px; font-weight:700; color:var(--text-primary);">14 Aug 2026</span>
-                <span class="badge badge-gold" style="font-size:10px;">PENDING REVIEW</span>
+                <span class="z-badge z-badge-gold" style="font-size:10px;">PENDING REVIEW</span>
               </div>
               <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">
                 Requested Check-Out: <strong>5:30 PM</strong> · Reason: "Biometric reader was offline at closing"
@@ -723,7 +723,7 @@ function renderCorrectionsTab() {
             <div>
               <div class="flex items-center gap-xs">
                 <span style="font-size:13px; font-weight:700; color:var(--text-primary);">08 Aug 2026</span>
-                <span class="badge badge-mint" style="font-size:10px;">APPROVED</span>
+                <span class="z-badge z-badge-mint" style="font-size:10px;">APPROVED</span>
               </div>
               <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">
                 Adjusted Check-In: <strong>9:00 AM</strong> · Decision by Café Admin / Master
@@ -735,7 +735,7 @@ function renderCorrectionsTab() {
       </div>
 
       <!-- Employee-Safe Audit Change History (P2 Option) -->
-      <div class="card" style="padding:20px; background:var(--bg-surface-1); border-radius:var(--radius-lg); border:1px solid var(--border-subtle);">
+      <div class="z-card" style="padding:20px; background:var(--bg-surface-1); border-radius:var(--radius-lg); border:1px solid var(--border-subtle);">
         <div style="font-size:14px; font-weight:800; color:var(--text-primary); margin-bottom:12px;">
           📜 Attendance Record Change History
         </div>
@@ -773,7 +773,7 @@ function renderAttestationTab() {
   return `
     <div style="margin-bottom:24px;">
       <!-- Attestation Box -->
-      <div class="card" style="padding:22px; background:rgba(200,157,92,0.08); border:1px solid rgba(200,157,92,0.25); border-radius:var(--radius-lg); margin-bottom:20px;">
+      <div class="z-card" style="padding:22px; background:rgba(200,157,92,0.08); border:1px solid rgba(200,157,92,0.25); border-radius:var(--radius-lg); margin-bottom:20px;">
         <div style="font-size:15px; font-weight:800; color:var(--text-primary); margin-bottom:6px;">
           📋 Monthly Timecard Review &amp; Attestation
         </div>
@@ -782,17 +782,17 @@ function renderAttestationTab() {
         </div>
 
         <div class="flex items-center gap-sm flex-wrap">
-          <button class="btn btn-sm btn-primary" id="btn-confirm-attestation" style="font-weight:700;">
+          <button class="z-btn z-btn-sm z-btn-primary" id="btn-confirm-attestation" style="font-weight:700;">
             ✓ Confirm Attendance Reviewed
           </button>
-          <button class="btn btn-sm btn-secondary" id="btn-report-discrepancy">
+          <button class="z-btn z-btn-sm z-btn-secondary" id="btn-report-discrepancy">
             ⚠️ Report Discrepancy
           </button>
         </div>
       </div>
 
       <!-- Printable Statement Card -->
-      <div class="card" style="padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); border:1px solid var(--border-subtle);" id="printable-attendance-statement">
+      <div class="z-card" style="padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); border:1px solid var(--border-subtle);" id="printable-attendance-statement">
         <div class="flex items-center justify-between" style="margin-bottom:20px; padding-bottom:14px; border-bottom:1px solid var(--border-subtle);">
           <div>
             <div style="font-size:18px; font-weight:800; color:var(--text-primary);">Zamorin Artisan Roasters</div>
@@ -824,7 +824,7 @@ function renderAttestationTab() {
           </div>
         </div>
 
-        <button class="btn btn-sm btn-secondary btn-block" onclick="window.print()">
+        <button class="z-btn z-btn-sm z-btn-secondary z-btn-block" onclick="window.print()">
           ${icon("printer", 14)} Export / Print Full PDF Statement
         </button>
       </div>
@@ -910,10 +910,14 @@ export function wireStaffAttendance(root) {
 
     // Check In trigger -> Verification flow modal
     container.querySelector("#btn-trigger-checkin")?.addEventListener("click", () => {
-      openVerificationModal("CHECK_IN", () => {
-        refreshTabContent();
-        loadInitialData();
-      });
+      try {
+        openVerificationModal("CHECK_IN", () => {
+          refreshTabContent();
+          loadInitialData();
+        });
+      } catch (err) {
+        showToast("Check-in failed: " + (err?.message || "unknown error"), "coral");
+      }
     });
 
     // Break Start trigger
@@ -1068,7 +1072,7 @@ export function wireStaffAttendance(root) {
   function updateNavTabs() {
     root.querySelectorAll("[data-tab-id]").forEach((b) => {
       const isAct = b.dataset.tabId === activeTab;
-      b.className = `btn btn-sm ${isAct ? "btn-primary" : "btn-ghost"}`;
+      b.className = `z-btn z-btn-sm ${isAct ? "z-btn-primary" : "z-btn-ghost"}`;
     });
   }
 
@@ -1106,7 +1110,9 @@ export function wireStaffAttendance(root) {
 
 // ── VERIFICATION FLOW MODAL (ROTATING QR + GPS + LIVE SELFIE) ────────────────
 export function openVerificationModal(flowType, onDoneCallback) {
-  let existing = document.getElementById("attendance-verification-modal");
+  try {
+    showToast("Check-in: opening verification modal...", "info");
+    let existing = document.getElementById("attendance-verification-modal");
   if (existing) {
     if (typeof existing._cleanup === "function") existing._cleanup();
     existing.remove();
@@ -1123,8 +1129,8 @@ export function openVerificationModal(flowType, onDoneCallback) {
   const isCheckIn = flowType === "CHECK_IN";
   const modal = document.createElement("div");
   modal.id = "attendance-verification-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
-  modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.82); z-index:1050; padding:16px; backdrop-filter:blur(4px);";
+  modal.className = "modal-backdrop flex items-center justify-center open";
+  modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.82); z-index:1050; padding:16px; backdrop-filter:blur(4px); display:flex; align-items:center; justify-content:center; overflow-y:auto;";
 
   let cleanupA11y = () => {};
   const cleanup = () => {
@@ -1145,89 +1151,113 @@ export function openVerificationModal(flowType, onDoneCallback) {
     modal.remove();
   };
 
-  modal.innerHTML = `
-    <div class="card" style="width:100%; max-width:500px; padding:22px; background:var(--bg-surface-1, #18181b); border-radius:var(--radius-lg, 12px); box-shadow:var(--shadow-lg); border:1px solid var(--border-subtle, #27272a); color:var(--text-primary, #f4f4f5);">
-      <div class="flex items-center justify-between" style="margin-bottom:14px;">
-        <div id="verif-modal-title" style="font-size:16px; font-weight:800; color:var(--text-primary, #f4f4f5); display:flex; align-items:center; gap:8px;">
-          <span>${isCheckIn ? "⏱️ Secure Shift Check-In" : "⏱️ Secure Shift Check-Out"}</span>
-        </div>
-        <button class="btn btn-xs btn-ghost" id="vmodal-close-btn" style="font-size:16px; cursor:pointer;" type="button" aria-label="Close verification dialog">✕</button>
-      </div>
-
-      <!-- Verification Steps Track -->
-      <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:16px;">
-        <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--bg-surface-2, #27272a); border-radius:var(--radius-sm, 6px);" id="vstep-1-indicator">
-          <span style="font-size:12px; font-weight:600;">1. Rotating Café QR Code</span>
-          <span class="badge badge-gold" id="vstep-1-badge" style="font-size:10px;">SCANNING</span>
-        </div>
-        <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--bg-surface-2, #27272a); border-radius:var(--radius-sm, 6px); opacity:0.6;" id="vstep-2-indicator">
-          <span style="font-size:12px; font-weight:600;">2. GPS Geofence Check</span>
-          <span class="badge badge-subtle" id="vstep-2-badge" style="font-size:10px;">PENDING</span>
-        </div>
-        <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--bg-surface-2, #27272a); border-radius:var(--radius-sm, 6px); opacity:0.6;" id="vstep-3-indicator">
-          <span style="font-size:12px; font-weight:600;">3. Live Front-Camera Selfie</span>
-          <span class="badge badge-subtle" id="vstep-3-badge" style="font-size:10px;">PENDING</span>
-        </div>
-      </div>
-
-      <!-- Live Video / Capture Preview Viewport -->
-      <div style="position:relative; width:100%; height:260px; background:#000000; border-radius:var(--radius-md, 8px); overflow:hidden; margin-bottom:14px; display:flex; align-items:center; justify-content:center; border:1px solid var(--border-subtle, #3f3f46);">
-        <video id="vmodal-video" playsinline muted autoplay style="width:100%; height:100%; object-fit:cover; display:block;"></video>
-        <img id="vmodal-preview" style="width:100%; height:100%; object-fit:cover; display:none;" alt="Captured Selfie" />
-
-        <!-- Scanner Reticle (Step 1) -->
-        <div id="vmodal-scanner-reticle" style="position:absolute; inset:20px; border:2px dashed rgba(200,157,92,0.85); border-radius:12px; pointer-events:none; display:flex; flex-direction:column; justify-content:space-between; align-items:center; padding:12px;">
-          <div style="background:rgba(0,0,0,0.7); color:#ffffff; font-size:11px; padding:3px 10px; border-radius:20px; font-weight:600;">
-            Point camera at Café Attendance QR
+  try {
+    modal.innerHTML = `
+    <div class="z-card" style="width:100%; max-width:500px; max-height:92vh; display:flex; flex-direction:column; background:var(--surface, #ffffff); border-radius:var(--radius-lg, 12px); box-shadow:var(--shadow-pop, var(--shadow-lg)); border:1px solid var(--line, #d6e0f0); color:var(--ink, #0f1e3d); overflow:hidden;">
+      <!-- Header (fixed top) -->
+      <div style="flex:0 0 auto; padding:14px 18px; background:var(--surface, #ffffff); border-bottom:1px solid var(--line, #d6e0f0); z-index:5;">
+        <div class="flex items-center justify-between">
+          <div id="verif-modal-title" style="font-size:16px; font-weight:800; color:var(--ink, #0f1e3d); display:flex; align-items:center; gap:8px;">
+            <span>${isCheckIn ? "⏱️ Secure Shift Check-In" : "⏱️ Secure Shift Check-Out"}</span>
           </div>
-          <div style="width:75%; height:2px; background:var(--brand-gold, #c89d5c); box-shadow:0 0 10px var(--brand-gold, #c89d5c);"></div>
-          <div style="font-size:10.5px; color:rgba(255,255,255,0.75);">Auto-detecting challenge...</div>
-        </div>
-
-        <!-- Face Guide Oval (Step 3) -->
-        <div id="vmodal-face-guide" style="position:absolute; width:150px; height:190px; border:2px dashed rgba(52,211,153,0.85); border-radius:50%; pointer-events:none; display:none; box-shadow:0 0 12px rgba(52,211,153,0.3);"></div>
-
-        <!-- Spinner / Notice Overlay -->
-        <div id="vmodal-loading-overlay" style="position:absolute; inset:0; background:rgba(0,0,0,0.75); display:none; flex-direction:column; align-items:center; justify-content:center; gap:8px;">
-          <div class="za-spinner" style="width:30px; height:30px; border:3px solid rgba(255,255,255,0.2); border-top-color:var(--brand-gold, #c89d5c); border-radius:50%; animation:spin 0.8s linear infinite;"></div>
-          <span id="vmodal-loading-text" style="font-size:12.5px; color:#ffffff; font-weight:600;">Validating challenge...</span>
+          <button class="z-btn z-btn-xs z-btn-ghost" id="vmodal-close-btn" style="font-size:16px; cursor:pointer; color:var(--ink, #0f1e3d);" type="button" aria-label="Close verification dialog">✕</button>
         </div>
       </div>
 
-      <!-- Verified Café Banner with Company Logo (Step 1 Success) -->
-      <div id="vmodal-verified-cafe-banner" style="display:none; align-items:center; gap:12px; padding:10px 14px; background:var(--bg-surface-2, #18181b); border:1px solid var(--border-subtle, #27272a); border-radius:var(--radius-sm, 6px); margin-bottom:14px;"></div>
-
-      <!-- Error / Notice Banner -->
-      <div id="vmodal-status-banner" style="display:none; padding:10px 14px; border-radius:var(--radius-sm, 6px); font-size:12px; margin-bottom:14px;"></div>
-
-      <!-- Step 1 Fallback: Manual QR Token Input (Dev / Camera Disabled fallback) -->
-      <div id="vmodal-manual-qr-wrap" style="margin-bottom:14px; font-size:11.5px;">
-        <details style="cursor:pointer; color:var(--text-muted, #a1a1aa);">
-          <summary style="font-weight:600;">Manual Token Entry (Dev / Fallback)</summary>
-          <div style="display:flex; gap:8px; margin-top:8px;">
-            <input type="text" id="vmodal-manual-token-input" class="input" placeholder="Paste Attendance QR challenge token..." style="flex:1; font-size:12px; padding:6px 10px;" />
-            <button class="btn btn-sm btn-secondary" id="btn-submit-manual-qr" type="button" style="font-size:11px;">Verify Token</button>
+      <!-- Scrollable content -->
+      <div style="flex:1 1 auto; overflow-y:auto; padding:14px 18px;">
+        <!-- Verification Steps Track -->
+        <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:16px;">
+          <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--surface-2, #f1f5fb); border:1px solid var(--line, #d6e0f0); border-radius:var(--radius-sm, 6px); color:var(--ink, #0f1e3d);" id="vstep-1-indicator">
+            <span style="font-size:12px; font-weight:600;">1. Rotating Café QR Code</span>
+            <span class="z-badge z-badge-gold" id="vstep-1-badge" style="font-size:10px;">SCANNING</span>
           </div>
-        </details>
+          <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--surface-2, #f1f5fb); border:1px solid var(--line, #d6e0f0); border-radius:var(--radius-sm, 6px); color:var(--ink, #0f1e3d); opacity:0.65;" id="vstep-2-indicator">
+            <span style="font-size:12px; font-weight:600;">2. GPS Geofence Check</span>
+            <span class="z-badge z-badge-subtle" id="vstep-2-badge" style="font-size:10px;">PENDING</span>
+          </div>
+          <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--surface-2, #f1f5fb); border:1px solid var(--line, #d6e0f0); border-radius:var(--radius-sm, 6px); color:var(--ink, #0f1e3d); opacity:0.65;" id="vstep-3-indicator">
+            <span style="font-size:12px; font-weight:600;">3. Live Front-Camera Selfie</span>
+            <span class="z-badge z-badge-subtle" id="vstep-3-badge" style="font-size:10px;">PENDING</span>
+          </div>
+        </div>
+
+        <!-- Live Video / Capture Preview Viewport -->
+        <div id="vmodal-camera-viewport" style="position:relative; width:100%; height:260px; background:#000000; border-radius:var(--radius-md, 8px); overflow:hidden; margin-bottom:14px; display:flex; align-items:center; justify-content:center; border:1px solid var(--line-strong, #cbd5e6);">
+          <video id="vmodal-video" playsinline muted autoplay style="width:100%; height:100%; object-fit:cover; display:block;"></video>
+          <img id="vmodal-preview" style="width:100%; height:100%; object-fit:cover; display:none;" alt="Captured Selfie" />
+
+          <!-- Scanner Reticle (Step 1) -->
+          <div id="vmodal-scanner-reticle" style="position:absolute; inset:20px; border:2px dashed rgba(200,157,92,0.85); border-radius:12px; pointer-events:none; display:flex; flex-direction:column; justify-content:space-between; align-items:center; padding:12px;">
+            <div style="background:rgba(0,0,0,0.7); color:#ffffff; font-size:11px; padding:3px 10px; border-radius:20px; font-weight:600;">
+              Point camera at Café Attendance QR
+            </div>
+            <div style="width:75%; height:2px; background:var(--brand-gold, #c89d5c); box-shadow:0 0 10px var(--brand-gold, #c89d5c);"></div>
+            <div style="font-size:10.5px; color:rgba(255,255,255,0.75);">Auto-detecting challenge...</div>
+          </div>
+
+          <!-- Face Guide Oval (Step 3) -->
+          <div id="vmodal-face-guide" style="position:absolute; width:150px; height:190px; border:2px dashed rgba(52,211,153,0.85); border-radius:50%; pointer-events:none; display:none; box-shadow:0 0 12px rgba(52,211,153,0.3);"></div>
+
+          <!-- Spinner / Notice Overlay -->
+          <div id="vmodal-loading-overlay" style="position:absolute; inset:0; background:rgba(0,0,0,0.75); display:none; flex-direction:column; align-items:center; justify-content:center; gap:8px;">
+            <div class="za-spinner" style="width:30px; height:30px; border:3px solid rgba(255,255,255,0.2); border-top-color:var(--brand-gold, #c89d5c); border-radius:50%; animation:spin 0.8s linear infinite;"></div>
+            <span id="vmodal-loading-text" style="font-size:12.5px; color:#ffffff; font-weight:600;">Validating challenge...</span>
+          </div>
+        </div>
+
+        <!-- Verified Café Banner with Company Logo (Step 1 Success) -->
+        <div id="vmodal-verified-cafe-banner" style="display:none; align-items:center; gap:12px; padding:10px 14px; background:var(--surface-2, #f1f5fb); border:1px solid var(--line, #d6e0f0); border-radius:var(--radius-sm, 6px); margin-bottom:14px;"></div>
+
+        <!-- Error / Notice Banner -->
+        <div id="vmodal-status-banner" style="display:none; padding:10px 14px; border-radius:var(--radius-sm, 6px); font-size:12px; margin-bottom:14px;"></div>
+
+        <!-- Step 1 Camera Controls (Start / Restart Scanning) -->
+        <div id="vmodal-camera-controls" style="margin-bottom:14px; display:flex; flex-direction:column; gap:8px;">
+          <button class="z-btn z-btn-primary z-btn-block" id="btn-start-scanner" type="button" style="padding:12px; font-weight:800; font-size:14px; display:flex; align-items:center; justify-content:center; gap:8px;">
+            ${icon("camera", 16)} Start Camera &amp; Scan QR
+          </button>
+          <div id="vmodal-scanner-hint" style="font-size:11px; color:var(--mute, #54637f); text-align:center; display:none;">
+            Point the rear camera at the café's rotating Attendance QR code. Auto-detects when in frame.
+          </div>
+        </div>
+
+        <!-- Step 1 Fallback: Manual QR Token Input -->
+        <div id="vmodal-manual-qr-wrap" style="margin-bottom:14px; border:1px dashed var(--line-strong, #cbd5e6); border-radius:var(--radius-sm, 6px); padding:12px; background:var(--surface-2, #f1f5fb);">
+          <div style="font-size:11.5px; font-weight:700; color:var(--ink, #0f1e3d); margin-bottom:8px; display:flex; align-items:center; gap:6px;">
+            <span>⌨️</span> Manual Token Entry
+          </div>
+          <div style="display:flex; gap:8px;">
+            <input type="text" id="vmodal-manual-token-input" class="z-input" placeholder="Paste Attendance QR challenge token..." style="flex:1; font-size:12px; padding:6px 10px;" />
+            <button class="z-btn z-btn-sm z-btn-secondary" id="btn-submit-manual-qr" type="button" style="font-size:11px;">Verify Token</button>
+          </div>
+        </div>
       </div>
 
-      <!-- Action Controls -->
-      <div id="vmodal-actions" style="display:flex; gap:10px;">
-        <button class="btn btn-secondary" id="btn-vmodal-cancel" type="button" style="flex:1; padding:10px; font-weight:600;">
-          Cancel
-        </button>
-        <button class="btn btn-primary" id="btn-vmodal-action" type="button" style="flex:2; padding:10px; font-weight:800; font-size:13.5px;" disabled>
-          Scanning QR...
-        </button>
+      <!-- Footer (fixed bottom) -->
+      <div style="flex:0 0 auto; padding:14px 18px; background:var(--surface, #ffffff); border-top:1px solid var(--line, #d6e0f0); z-index:5;">
+        <div id="vmodal-actions" style="display:flex; gap:10px;">
+          <button class="z-btn z-btn-secondary" id="btn-vmodal-cancel" type="button" style="flex:1; padding:10px; font-weight:600;">
+            Cancel
+          </button>
+          <button class="z-btn z-btn-primary" id="btn-vmodal-action" type="button" style="flex:2; padding:10px; font-weight:800; font-size:13.5px;" disabled>
+            Scanning QR...
+          </button>
+        </div>
       </div>
     </div>
   `;
 
   document.body.appendChild(modal);
+  showToast("Check-in: modal added to DOM", "info");
+  const computed = getComputedStyle(modal);
+  showToast("Check-in: display=" + computed.display + " offsetParent=" + !!(modal.offsetParent) + " zIndex=" + computed.zIndex, "info");
   cleanupA11y = setupModalA11y(modal, { onClose: close, titleId: "verif-modal-title" });
+  showToast("Check-in: A11y setup complete", "info");
 
   const videoEl = modal.querySelector("#vmodal-video");
   const previewEl = modal.querySelector("#vmodal-preview");
+  const cameraViewportEl = modal.querySelector("#vmodal-camera-viewport");
   const scannerReticle = modal.querySelector("#vmodal-scanner-reticle");
   const faceGuide = modal.querySelector("#vmodal-face-guide");
   const loadingOverlay = modal.querySelector("#vmodal-loading-overlay");
@@ -1238,6 +1268,8 @@ export function openVerificationModal(flowType, onDoneCallback) {
   const btnManualVerify = modal.querySelector("#btn-submit-manual-qr");
   const btnCancel = modal.querySelector("#btn-vmodal-cancel");
   const btnAction = modal.querySelector("#btn-vmodal-action");
+  const btnStartScanner = modal.querySelector("#btn-start-scanner");
+  const scannerHint = modal.querySelector("#vmodal-scanner-hint");
 
   const step1Ind = modal.querySelector("#vstep-1-indicator");
   const step1Badge = modal.querySelector("#vstep-1-badge");
@@ -1260,7 +1292,17 @@ export function openVerificationModal(flowType, onDoneCallback) {
       statusBanner.style.display = "none";
       return;
     }
+    // If scanning was active, restart scanner instead of closing
+    if (qrScannerCancel) {
+      close();
+      return;
+    }
     close();
+  });
+
+  // Start / restart QR scanner
+  btnStartScanner.addEventListener("click", () => {
+    startQrScanner();
   });
 
   const showLoading = (text) => {
@@ -1292,13 +1334,23 @@ export function openVerificationModal(flowType, onDoneCallback) {
     faceGuide.style.display = "none";
     videoEl.style.display = "block";
     previewEl.style.display = "none";
+    btnStartScanner.style.display = "none";
+    scannerHint.style.display = "block";
     btnAction.disabled = true;
     btnAction.textContent = "Scanning QR...";
 
     try {
       activeStream = await openCamera(videoEl, "environment");
     } catch (err) {
-      showError(err?.message || "Could not open camera. Please use manual token entry below.");
+      // On mobile, play() can be blocked. Show the start button again so the
+      // user can retry after granting/interacting.
+      btnStartScanner.style.display = "flex";
+      scannerHint.style.display = "none";
+      if (err.code === 'CAMERA_PLAY_BLOCKED') {
+        showError(err.message);
+      } else {
+        showError(err?.message || "Could not open camera. Please use manual token entry below.");
+      }
       btnAction.textContent = "Camera Unavailable";
       return;
     }
@@ -1313,6 +1365,9 @@ export function openVerificationModal(flowType, onDoneCallback) {
       if (scanErr && scanErr.code !== "QR_LIB_MISSING") {
         showError(scanErr.message || "QR scanning failed. Try manual entry.");
       }
+      // Allow restart
+      btnStartScanner.style.display = "flex";
+      scannerHint.style.display = "none";
     }
   }
 
@@ -1336,8 +1391,9 @@ export function openVerificationModal(flowType, onDoneCallback) {
     try {
       const res = await apiPost("/attendance/qr/verify", { qrToken: token });
       hideLoading();
+      showToast("QR verify response: " + JSON.stringify(res?.data ?? res).slice(0, 200), "info");
 
-      if (!res?.data?.verified) {
+      if (!res?.data?.valid) {
         throw new Error(res?.data?.message || "Invalid Attendance QR token.");
       }
 
@@ -1345,7 +1401,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
       verifiedCafe = res.data;
 
       // Mark Step 1 complete with verified café identity & Company Logo
-      step1Badge.className = "badge badge-mint";
+      step1Badge.className = "z-badge z-badge-mint";
       step1Badge.textContent = `✓ ${res.data.cafeName || res.data.cafeId}`;
 
       const verifiedBanner = modal.querySelector("#vmodal-verified-cafe-banner");
@@ -1357,17 +1413,23 @@ export function openVerificationModal(flowType, onDoneCallback) {
           </div>
           <div>
             <div style="font-size:11px; font-weight:800; color:var(--color-accent-mint, #2E7D32); text-transform:uppercase; letter-spacing:0.5px;">✓ Café Verified</div>
-            <div style="font-size:13.5px; font-weight:700; color:var(--text-primary);">${res.data.cafeName || res.data.cafeId}</div>
+            <div style="font-size:13.5px; font-weight:700; color:var(--ink, #0f1e3d);">${res.data.cafeName || res.data.cafeId}</div>
           </div>
         `;
       }
+
+      // Hide camera viewport after QR is verified — no longer needed until selfie step
+      cameraViewportEl.style.display = "none";
+      scannerReticle.style.display = "none";
+      btnStartScanner.style.display = "none";
+      scannerHint.style.display = "none";
 
       // Transition to Step 2
       await runGeofenceVerification();
     } catch (err) {
       hideLoading();
       showError(err?.message || "Failed to verify Attendance QR challenge. Please try scanning again.");
-      step1Badge.className = "badge badge-coral";
+      step1Badge.className = "z-badge z-badge-coral";
       step1Badge.textContent = "INVALID QR";
       // Allow retry
       setTimeout(() => startQrScanner(), 2000);
@@ -1378,7 +1440,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
   async function runGeofenceVerification() {
     clearError();
     step2Ind.style.opacity = "1";
-    step2Badge.className = "badge badge-gold";
+    step2Badge.className = "z-badge z-badge-gold";
     step2Badge.textContent = "LOCATING...";
     showLoading("Acquiring high-accuracy GPS coordinates...");
 
@@ -1399,7 +1461,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
       }
 
       geoCoords = pos;
-      step2Badge.className = "badge badge-mint";
+      step2Badge.className = "z-badge z-badge-mint";
       const dist = Math.round(geoRes.data.distanceMeters || 0);
       step2Badge.textContent = `✓ In Radius (${dist}m, ±${Math.round(pos.accuracyMeters)}m)`;
 
@@ -1407,7 +1469,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
       await startSelfieCapture();
     } catch (err) {
       hideLoading();
-      step2Badge.className = "badge badge-coral";
+      step2Badge.className = "z-badge z-badge-coral";
       step2Badge.textContent = "GEO FAILED";
       showError(err?.message || "Geofence verification failed. Ensure location services are enabled.");
       btnAction.disabled = false;
@@ -1420,7 +1482,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
   async function startSelfieCapture() {
     clearError();
     step3Ind.style.opacity = "1";
-    step3Badge.className = "badge badge-gold";
+    step3Badge.className = "z-badge z-badge-gold";
     step3Badge.textContent = "READY TO CAPTURE";
 
     // Switch camera to front 'user' camera
@@ -1429,6 +1491,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
       activeStream = null;
     }
 
+    cameraViewportEl.style.display = "flex";
     scannerReticle.style.display = "none";
     if (manualWrap) manualWrap.style.display = "none";
     faceGuide.style.display = "block";
@@ -1454,7 +1517,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
         faceGuide.style.display = "none";
         previewEl.style.display = "block";
 
-        step3Badge.className = "badge badge-mint";
+        step3Badge.className = "z-badge z-badge-mint";
         step3Badge.textContent = "✓ SELFIE CAPTURED";
 
         isRetakeMode = true;
@@ -1526,8 +1589,24 @@ export function openVerificationModal(flowType, onDoneCallback) {
     }
   }
 
-  // Start sequence at Step 1
-  startQrScanner();
+  // Start sequence at Step 1 — wait for user to tap "Start Camera & Scan QR"
+  // (mobile browsers require a user gesture before camera access).
+  btnStartScanner.style.display = "flex";
+  scannerHint.style.display = "none";
+  btnAction.disabled = true;
+  btnAction.textContent = "Scan QR to begin";
+} catch (setupErr) {
+  // Surface any modal setup failure as a toast so mobile users aren't left
+  // staring at a blank screen after camera permission.
+  console.error("[Attendance] Verification modal setup failed:", setupErr);
+  showToast("Check-in failed to load: " + (setupErr?.message || "unknown error"), "coral");
+  try { modal.remove(); } catch {}
+}
+} catch (err) {
+  console.error("[Attendance] openVerificationModal failed:", err);
+  showToast("Check-in failed to start: " + (err?.message || "unknown error"), "coral");
+}
+
 }
 
 export { openVerificationModal as openPunchVerificationModal };
@@ -1549,7 +1628,7 @@ function openPunchReceiptModal(flowType, attendance) {
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1060; padding:16px;";
 
   modal.innerHTML = `
-    <div class="card" style="width:100%; max-width:440px; padding:26px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-lg); text-align:center;">
+    <div class="z-card" style="width:100%; max-width:440px; padding:26px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-lg); text-align:center;">
       <div style="display:flex; justify-content:center; align-items:center; margin-bottom:14px;">
         <div style="width:48px; height:48px; display:inline-block;">
           ${CANONICAL_ZAMORIN_COMPANY_LOGO_SVG}
@@ -1569,7 +1648,7 @@ function openPunchReceiptModal(flowType, attendance) {
         <div class="flex justify-between"><span>Verification:</span><strong style="color:var(--color-accent-mint);">Geo-Selfie + QR Verified</strong></div>
       </div>
 
-      <button class="btn btn-primary btn-block" id="receipt-done-btn" style="padding:10px; font-weight:700;">
+      <button class="z-btn z-btn-primary z-btn-block" id="receipt-done-btn" style="padding:10px; font-weight:700;">
         Done &amp; Return
       </button>
     </div>
@@ -1598,12 +1677,12 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
   modal.innerHTML = `
-    <div class="card" style="width:100%; max-width:500px; padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-lg);">
+    <div class="z-card" style="width:100%; max-width:500px; padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-lg);">
       <div class="flex items-center justify-between" style="margin-bottom:16px;">
         <div id="corr-modal-title" style="font-size:16px; font-weight:800; color:var(--text-primary);">
           Request Attendance Correction
         </div>
-        <button class="btn btn-xs btn-ghost" id="cmodal-close-btn" style="font-size:16px;" aria-label="Close correction modal">✕</button>
+        <button class="z-btn z-btn-xs z-btn-ghost" id="cmodal-close-btn" style="font-size:16px;" aria-label="Close correction modal">✕</button>
       </div>
 
       <div style="font-size:12.5px; color:var(--text-secondary); margin-bottom:16px;">
@@ -1615,7 +1694,7 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
           <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
             Attendance Shift Date *
           </label>
-          <input type="date" id="corr-date-input" class="input" style="width:100%;" value="${defaultDate}" />
+          <input type="date" id="corr-date-input" class="z-input" style="width:100%;" value="${defaultDate}" />
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
@@ -1623,13 +1702,13 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
             <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
               Actual Check-In *
             </label>
-            <input type="time" id="corr-in-input" class="input" style="width:100%;" value="09:00" />
+            <input type="time" id="corr-in-input" class="z-input" style="width:100%;" value="09:00" />
           </div>
           <div>
             <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
               Actual Check-Out *
             </label>
-            <input type="time" id="corr-out-input" class="input" style="width:100%;" value="17:30" />
+            <input type="time" id="corr-out-input" class="z-input" style="width:100%;" value="17:30" />
           </div>
         </div>
 
@@ -1637,7 +1716,7 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
           <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
             Mandatory Reason for Correction *
           </label>
-          <textarea id="corr-reason-input" class="input" rows="3" placeholder="Explain the reason for discrepancy (e.g. café QR scanner timeout during rush hours)..." style="width:100%; resize:none;"></textarea>
+          <textarea id="corr-reason-input" class="z-input" rows="3" placeholder="Explain the reason for discrepancy (e.g. café QR scanner timeout during rush hours)..." style="width:100%; resize:none;"></textarea>
         </div>
 
         <!-- Optional Supporting Attachment Picker (P2 Option) -->
@@ -1645,13 +1724,13 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
           <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
             Optional Supporting Attachment (PDF, JPG, PNG)
           </label>
-          <input type="file" id="corr-file-input" class="input" accept=".pdf,.png,.jpg,.jpeg" style="width:100%; padding:6px;" />
+          <input type="file" id="corr-file-input" class="z-input" accept=".pdf,.png,.jpg,.jpeg" style="width:100%; padding:6px;" />
         </div>
       </div>
 
       <div class="flex justify-end gap-sm">
-        <button class="btn btn-secondary" id="cmodal-cancel-btn">Cancel</button>
-        <button class="btn btn-primary" id="cmodal-submit-btn" style="font-weight:700;">
+        <button class="z-btn z-btn-secondary" id="cmodal-cancel-btn">Cancel</button>
+        <button class="z-btn z-btn-primary" id="cmodal-submit-btn" style="font-weight:700;">
           Submit Request
         </button>
       </div>
@@ -1731,12 +1810,12 @@ function openShiftChangeModal(onDoneCallback, prefill = {}) {
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
   modal.innerHTML = `
-    <div class="card" style="width:100%; max-width:500px; padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-lg);">
+    <div class="z-card" style="width:100%; max-width:500px; padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-lg);">
       <div class="flex items-center justify-between" style="margin-bottom:16px;">
         <div id="shift-change-modal-title" style="font-size:16px; font-weight:800; color:var(--text-primary);">
           Request Shift Change / Swap
         </div>
-        <button class="btn btn-xs btn-ghost" id="scmodal-close-btn" style="font-size:16px;" aria-label="Close dialog">✕</button>
+        <button class="z-btn z-btn-xs z-btn-ghost" id="scmodal-close-btn" style="font-size:16px;" aria-label="Close dialog">✕</button>
       </div>
 
       <div style="font-size:12.5px; color:var(--text-secondary); margin-bottom:16px;">
@@ -1749,13 +1828,13 @@ function openShiftChangeModal(onDoneCallback, prefill = {}) {
             <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
               Requested Date *
             </label>
-            <input type="date" id="sc-date-input" class="input" style="width:100%;" value="${defaultDate}" />
+            <input type="date" id="sc-date-input" class="z-input" style="width:100%;" value="${defaultDate}" />
           </div>
           <div>
             <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
               End Date (Optional)
             </label>
-            <input type="date" id="sc-enddate-input" class="input" style="width:100%;" />
+            <input type="date" id="sc-enddate-input" class="z-input" style="width:100%;" />
           </div>
         </div>
 
@@ -1763,14 +1842,14 @@ function openShiftChangeModal(onDoneCallback, prefill = {}) {
           <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
             Currently Assigned Shift
           </label>
-          <input type="text" id="sc-curr-input" class="input" style="width:100%;" value="${defaultCurrentShift}" />
+          <input type="text" id="sc-curr-input" class="z-input" style="width:100%;" value="${defaultCurrentShift}" />
         </div>
 
         <div>
           <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
             Requested Shift / Timing *
           </label>
-          <select id="sc-target-input" class="input" style="width:100%;">
+          <select id="sc-target-input" class="z-input" style="width:100%;">
             <option value="MORNING">Morning Duty Shift (07:00 – 15:30)</option>
             <option value="AFTERNOON">Standard Afternoon Shift (11:00 – 19:30)</option>
             <option value="EVENING">Evening Rush Shift (14:30 – 23:00)</option>
@@ -1783,20 +1862,20 @@ function openShiftChangeModal(onDoneCallback, prefill = {}) {
           <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
             Reason for Request *
           </label>
-          <textarea id="sc-reason-input" class="input" rows="3" placeholder="Provide reason for shift change (e.g. personal exam, transit scheduling)..." style="width:100%; resize:none;"></textarea>
+          <textarea id="sc-reason-input" class="z-input" rows="3" placeholder="Provide reason for shift change (e.g. personal exam, transit scheduling)..." style="width:100%; resize:none;"></textarea>
         </div>
 
         <div>
           <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
             Additional Notes (Optional)
           </label>
-          <input type="text" id="sc-notes-input" class="input" placeholder="Any additional coordination details..." style="width:100%;" />
+          <input type="text" id="sc-notes-input" class="z-input" placeholder="Any additional coordination details..." style="width:100%;" />
         </div>
       </div>
 
       <div class="flex justify-end gap-sm">
-        <button class="btn btn-secondary" id="scmodal-cancel-btn">Cancel</button>
-        <button class="btn btn-primary" id="scmodal-submit-btn" style="font-weight:700;">
+        <button class="z-btn z-btn-secondary" id="scmodal-cancel-btn">Cancel</button>
+        <button class="z-btn z-btn-primary" id="scmodal-submit-btn" style="font-weight:700;">
           Submit Request
         </button>
       </div>
@@ -1872,12 +1951,12 @@ function openDiscrepancyModal(onDoneCallback) {
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
   modal.innerHTML = `
-    <div class="card" style="width:100%; max-width:480px; padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-lg);">
+    <div class="z-card" style="width:100%; max-width:480px; padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-lg);">
       <div class="flex items-center justify-between" style="margin-bottom:16px;">
         <div id="discrepancy-modal-title" style="font-size:16px; font-weight:800; color:var(--text-primary);">
           Report Attendance Discrepancy
         </div>
-        <button class="btn btn-xs btn-ghost" id="dmodal-close-btn" style="font-size:16px;" aria-label="Close discrepancy modal">✕</button>
+        <button class="z-btn z-btn-xs z-btn-ghost" id="dmodal-close-btn" style="font-size:16px;" aria-label="Close discrepancy modal">✕</button>
       </div>
 
       <div style="font-size:12.5px; color:var(--text-secondary); margin-bottom:16px;">
@@ -1889,7 +1968,7 @@ function openDiscrepancyModal(onDoneCallback) {
           <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
             Discrepancy Category *
           </label>
-          <select id="dmodal-category" class="input" style="width:100%;">
+          <select id="dmodal-category" class="z-input" style="width:100%;">
             <option value="HOURS">Incorrect Worked Hours</option>
             <option value="OVERTIME">Missing / Unapproved Overtime</option>
             <option value="ABSENCE">Wrongly Marked Absent</option>
@@ -1901,13 +1980,13 @@ function openDiscrepancyModal(onDoneCallback) {
           <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
             Details &amp; Affected Dates *
           </label>
-          <textarea id="dmodal-memo" class="input" rows="3" placeholder="Describe the discrepancy clearly..." style="width:100%; resize:none;"></textarea>
+          <textarea id="dmodal-memo" class="z-input" rows="3" placeholder="Describe the discrepancy clearly..." style="width:100%; resize:none;"></textarea>
         </div>
       </div>
 
       <div class="flex justify-end gap-sm">
-        <button class="btn btn-secondary" id="dmodal-cancel-btn">Cancel</button>
-        <button class="btn btn-coral" id="dmodal-submit-btn" style="font-weight:700;">
+        <button class="z-btn z-btn-secondary" id="dmodal-cancel-btn">Cancel</button>
+        <button class="z-btn z-btn-coral" id="dmodal-submit-btn" style="font-weight:700;">
           Submit Discrepancy
         </button>
       </div>
@@ -1965,12 +2044,12 @@ function openDayDrilldownModal(dateStr, record) {
   const attId = record?.id || record?.attendanceId || record?._id;
 
   modal.innerHTML = `
-    <div class="card" style="width:100%; max-width:480px; padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-lg);">
+    <div class="z-card" style="width:100%; max-width:480px; padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-lg);">
       <div class="flex items-center justify-between" style="margin-bottom:14px;">
         <div id="drilldown-modal-title" style="font-size:16px; font-weight:800; color:var(--text-primary);">
           Attendance Day Breakdown
         </div>
-        <button class="btn btn-xs btn-ghost" id="ddmodal-close-btn" style="font-size:16px;" aria-label="Close breakdown modal">✕</button>
+        <button class="z-btn z-btn-xs z-btn-ghost" id="ddmodal-close-btn" style="font-size:16px;" aria-label="Close breakdown modal">✕</button>
       </div>
 
       <div style="font-size:14px; font-weight:700; color:var(--brand-gold); margin-bottom:16px;">
@@ -1996,7 +2075,7 @@ function openDayDrilldownModal(dateStr, record) {
       </div>
 
       <!-- View Presence Evidence Button -->
-      <button class="btn btn-sm btn-primary" id="ddmodal-view-evidence-btn" style="width:100%; margin-bottom:14px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:8px;">
+      <button class="z-btn z-btn-sm z-btn-primary" id="ddmodal-view-evidence-btn" style="width:100%; margin-bottom:14px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:8px;">
         📷 View Presence Evidence
       </button>
 
@@ -2006,10 +2085,10 @@ function openDayDrilldownModal(dateStr, record) {
       </div>
 
       <div class="flex justify-between items-center" style="padding-top:12px; border-top:1px solid var(--border-subtle);">
-        <button class="btn btn-sm btn-ghost" id="ddmodal-corr-btn" style="color:var(--brand-gold);">
+        <button class="z-btn z-btn-sm z-btn-ghost" id="ddmodal-corr-btn" style="color:var(--brand-gold);">
           Request Correction
         </button>
-        <button class="btn btn-sm btn-secondary" id="ddmodal-done-btn">
+        <button class="z-btn z-btn-sm z-btn-secondary" id="ddmodal-done-btn">
           Close
         </button>
       </div>

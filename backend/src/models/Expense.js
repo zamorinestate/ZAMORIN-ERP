@@ -322,6 +322,21 @@ const expenseSchema = new mongoose.Schema(
       default: '',
     },
 
+    // Recurring expense support (e.g. monthly rent, electricity, water bills)
+    recurrence: {
+      frequency: {
+        type: String,
+        enum: ['NONE', 'DAILY', 'WEEKLY', 'MONTHLY', 'QUARTERLY', 'YEARLY'],
+        default: 'NONE',
+        index: true,
+      },
+      nextDueDate: { type: String, trim: true, default: null, match: /^\d{4}-\d{2}-\d{2}$/ },
+      endDate: { type: String, trim: true, default: null, match: /^\d{4}-\d{2}-\d{2}$/ },
+      instanceCount: { type: Number, default: 0, min: 0 },
+      maxInstances: { type: Number, default: null, min: 1 },
+      parentExpenseId: { type: String, trim: true, default: null, uppercase: true, index: true },
+    },
+
     receiptUrl: {
       type: String,
       trim: true,
@@ -521,6 +536,41 @@ const expenseSchema = new mongoose.Schema(
     },
 
     updatedBy: {
+      type: String,
+      trim: true,
+      uppercase: true,
+      default: null,
+    },
+
+    // ── Demo provenance ──────────────────────────────────────────────────────
+    // Rows written by the draft generator are flagged so the client can correct
+    // them and so a re-seed never overwrites a client-verified record.
+    dataProvenance: {
+      type: String,
+      enum: ['CLIENT', 'GENERATED', 'CLIENT_CORRECTED'],
+      default: 'CLIENT',
+      index: true,
+    },
+
+    reviewStatus: {
+      type: String,
+      enum: ['DRAFT', 'CONFIRMED'],
+      default: 'CONFIRMED',
+      index: true,
+    },
+
+    draftSeed: {
+      type: String,
+      trim: true,
+      default: null,
+    },
+
+    reviewedAt: {
+      type: Date,
+      default: null,
+    },
+
+    reviewedBy: {
       type: String,
       trim: true,
       uppercase: true,

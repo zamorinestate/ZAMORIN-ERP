@@ -18,19 +18,19 @@ export function openAdvanceOrders() {
   openModal({
     title: "Advance orders", maxWidth: "820px", saveLabel: "Close", onSave: () => true,
     body: `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end;margin-bottom:10px">
-      <label class="p3-f"><span>Status</span><select id="ao-st" class="input">${STATUSES.map((s) => `<option value="${s}">${s || "All"}</option>`).join("")}</select></label>
-      <label class="p3-f"><span>Find by slip number</span><input id="ao-slip" class="input" placeholder="RV-… or ADV-DEP-…"></label>
-      <button id="ao-find" class="btn" type="button">Find</button><button id="ao-ref" class="btn" type="button">Refresh</button></div>
+      <label class="p3-f"><span>Status</span><select id="ao-st" class="z-input">${STATUSES.map((s) => `<option value="${s}">${s || "All"}</option>`).join("")}</select></label>
+      <label class="p3-f"><span>Find by slip number</span><input id="ao-slip" class="z-input" placeholder="RV-… or ADV-DEP-…"></label>
+      <button id="ao-find" class="z-btn" type="button">Find</button><button id="ao-ref" class="z-btn" type="button">Refresh</button></div>
       <div id="ao-out" role="status" aria-live="polite"></div>`,
   });
   const out = () => document.querySelector("#ao-out");
   const draw = () => {
     const m = paginate(rows, page, size);
-    out().innerHTML = rows.length ? `<div style="overflow-x:auto"><table class="table" aria-label="Advance orders"><thead><tr><th>Slip</th><th>Customer</th><th>Event</th><th>Deposit</th><th>Unapplied</th><th>Status</th><th>Stock</th><th></th></tr></thead><tbody>${m.rows.map((r) => `<tr>
+    out().innerHTML = rows.length ? `<div style="overflow-x:auto"><table class="z-data-table" aria-label="Advance orders"><thead><tr><th>Slip</th><th>Customer</th><th>Event</th><th>Deposit</th><th>Unapplied</th><th>Status</th><th>Stock</th><th></th></tr></thead><tbody>${m.rows.map((r) => `<tr>
       <td class="mono">${esc(r.receiptVoucherNumber || r.depositId)}</td><td>${esc(r.customerName)}</td>
       <td>${esc((r.targetEventDate || "").slice(0, 10))}</td><td>${inr(r.depositAmountPaisa)}</td><td>${inr(r.unappliedAmountPaisa)}</td>
-      <td><span class="badge">${esc(r.status)}</span></td><td>${esc(r.stockConsumptionStatus || "—")}</td>
-      <td>${canConsume && r.stockConsumptionStatus !== "CONSUMED" && r.status !== "CANCELLED" ? `<button class="btn btn-sm ao-use" data-id="${esc(r.depositId)}">Consume stock</button>` : ""}</td></tr>`).join("")}</tbody></table></div>${renderPager(m, KEY)}`
+      <td><span class="z-badge">${esc(r.status)}</span></td><td>${esc(r.stockConsumptionStatus || "—")}</td>
+      <td>${canConsume && r.stockConsumptionStatus !== "CONSUMED" && r.status !== "CANCELLED" ? `<button class="z-btn z-btn-sm ao-use" data-id="${esc(r.depositId)}">Consume stock</button>` : ""}</td></tr>`).join("")}</tbody></table></div>${renderPager(m, KEY)}`
       : `<p class="text-muted">No advance orders found.</p>`;
     wirePager(out(), KEY, (c) => { page = c.page; size = c.size; draw(); });
     out().querySelectorAll(".ao-use").forEach((b) => b.addEventListener("click", () => consume(b)));

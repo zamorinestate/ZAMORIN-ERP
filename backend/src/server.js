@@ -254,6 +254,9 @@ function createZeroDepCompression() {
     const originalSend = res.send.bind(res);
 
     res.send = function (body) {
+      // Duplicate send while an async compression is in flight: ignore it
+      // (ending here would race the pending compressed write).
+      if (res._zamorinCompressing) return res;
       if (res.headersSent || !body) return originalSend(body);
 
       const isBuffer = Buffer.isBuffer(body);
@@ -269,25 +272,40 @@ function createZeroDepCompression() {
       }
 
       res.setHeader('Vary', 'Accept-Encoding');
-      if (acceptEncoding.includes('br')) {
+
+      // Async compression on the libuv threadpool — never block the event
+      // loop with *Sync zlib (the previous brotliCompressSync/gzipSync
+      // implementation cost tens of ms of blocked main-thread time per
+      // large response under concurrency).
+      const encoding = acceptEncoding.includes('br') ? 'br' : 'gzip';
+      res._zamorinCompressing = true;
+
+      const finish = (err, compressed) => {
+        if (err || !Buffer.isBuffer(compressed)) {
+          // Compression failed — fall back to the original body as-is.
+          if (!res.headersSent) originalSend(body);
+          return;
+        }
         try {
-          const compressed = zlib.brotliCompressSync(buf, {
-            params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 },
-          });
-          res.setHeader('Content-Encoding', 'br');
+          res.setHeader('Content-Encoding', encoding);
           res.setHeader('Content-Length', compressed.length);
-          return res.end(compressed);
-        } catch (_) {}
-      } else if (acceptEncoding.includes('gzip')) {
-        try {
-          const compressed = zlib.gzipSync(buf, { level: 6 });
-          res.setHeader('Content-Encoding', 'gzip');
-          res.setHeader('Content-Length', compressed.length);
-          return res.end(compressed);
-        } catch (_) {}
+          res.end(compressed, () => {});
+        } catch (_) {
+          // Response already closed (client aborted) — nothing to do.
+        }
+      };
+
+      if (encoding === 'br') {
+        zlib.brotliCompress(
+          buf,
+          { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } },
+          finish
+        );
+      } else {
+        zlib.gzip(buf, { level: 6 }, finish);
       }
 
-      return originalSend(body);
+      return res;
     };
 
     next();
@@ -546,15 +564,13 @@ async function listen(
   // resolves to ::1 on many systems) reaches the API instead of failing with
   // "could not be reached" because the server only listened on IPv4.
   //
-  // IMPORTANT: in some container runtimes (e.g. Render) the kernel has
+  // IMPORTANT: in some container runtimes the kernel has
   // net.ipv6.bindv6only=1, so binding to '::' (even with ipv6Only:false) ends
-  // up accepting IPv6 traffic only. The platform's health checks reach the
-  // container over IPv4 (127.0.0.1 / container IP), which then get
-  // "connection refused" and the backend is reported unhealthy. We therefore
-  // verify that an IPv4 client can actually connect to a '::' listener; if it
-  // cannot, we fall back to an explicit '0.0.0.0' (IPv4) bind. This keeps the
-  // IPv6 localhost convenience where the OS supports dual-stack while never
-  // breaking IPv4-only environments.
+  // up accepting IPv6 traffic only. Health checks reach the container over IPv4
+  // (127.0.0.1 / container IP), which then get "connection refused" and the
+  // backend (and anything depending on it, e.g. Caddy) is reported unhealthy.
+  // We therefore verify that an IPv4 client can actually connect to a '::'
+  // listener; if it cannot, we fall back to an explicit '0.0.0.0' (IPv4) bind.
   const requestedHost = String(host || '').trim();
   const net = require('node:net');
 
@@ -590,14 +606,11 @@ async function listen(
       });
     });
 
-  // Build the ordered list of candidate bind hosts.
   const candidates = [];
   const addCandidate = (h) => {
     if (h && !candidates.includes(h)) candidates.push(h);
   };
   if (!requestedHost || requestedHost === '0.0.0.0') {
-    // Prefer dual-stack '::' first (covers IPv6 localhost + IPv4 when the OS
-    // supports it), but always keep an explicit IPv4 bind as a fallback.
     addCandidate('::');
     addCandidate('0.0.0.0');
   } else {
@@ -615,9 +628,6 @@ async function listen(
       continue;
     }
 
-    // If we bound to '::', confirm an IPv4 client can actually reach it.
-    // When the OS is IPv6-only (bindv6only=1) this fails and we fall through
-    // to the explicit '0.0.0.0' bind instead of returning an IPv6-only socket.
     if (candidateHost === '::') {
       const ok = await ipv4Reachable(port);
       if (!ok) {
