@@ -20,6 +20,9 @@ const {
   createQuote,
   getInstitutionalSchedule,
   getInstitutionalAccounts,
+  createInstitutionalAccount,
+  declineQuote,
+  cancelDepartmentOrder,
   getInstitutionalIntegrityStatus,
 } = require('../controllers/departmentOrderController');
 
@@ -54,7 +57,19 @@ router.post(
   createQuote
 );
 
-// 4. Institutional Accounts
+router.post(
+  '/quotes/:quoteId/decline',
+  authorize('DEPARTMENT_ORDERS_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }),
+  declineQuote
+);
+
+// 4. Institutional Accounts (giving credit is a master decision)
+router.post(
+  '/accounts',
+  authorize('DEPARTMENT_ORDERS_WRITE', { allowedRoles: ['MASTER'] }),
+  createInstitutionalAccount
+);
+
 router.get(
   '/accounts',
   authorize('DEPARTMENT_ORDERS_READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),
@@ -104,6 +119,12 @@ router.post(
   '/:orderId/settle',
   authorize('DEPARTMENT_ORDERS_WRITE', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),
   recordOrderSettlement
+);
+
+router.post(
+  '/:orderId/cancel',
+  authorize('DEPARTMENT_ORDERS_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }),
+  cancelDepartmentOrder
 );
 
 module.exports = router;

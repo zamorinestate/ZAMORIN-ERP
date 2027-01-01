@@ -15,6 +15,9 @@ import { navigate } from '../../router.js';
 
 
 /** The month that has just ended, which is the one being settled. */
+let cafesList = [];
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
 function lastMonth() {
   const [year, month] = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).split("-").map(Number);
   const key = month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, "0")}`;
@@ -138,7 +141,7 @@ export async function wireRevenueShare(container, subroute) {
   if (!container) return;
 
   // Global Delegated Event Listener for all Revenue Share Actions & Buttons
-  container.addEventListener('click', (e) => {
+  if (!container._revenueShareWired) container.addEventListener('click', (e) => {
     const btn = e.target.closest('button, [data-rs-action], [data-rs-hub-tile], [data-back-to-hub]');
     if (!btn) return;
 
@@ -155,8 +158,7 @@ export async function wireRevenueShare(container, subroute) {
       return;
     }
 
-    const action = btn.dataset.rsAction || btn.id;
-    if (!action) return;
+    const action = btn.dataset.rsAction || btn.id || '';
 
     if (action === 'btn-child-add-space' || action === 'btn-add-outlet' || action === 'add-outlet') {
       e.preventDefault();
@@ -196,36 +198,32 @@ export async function wireRevenueShare(container, subroute) {
       const id = btn.dataset.id;
       apiPost(`/revenue-share/sales/${id}/approve`, { isCertified: true })
         .then(() => {
-          const item = salesList.find((s) => s.submissionId === id);
-          if (item) item.status = 'APPROVED';
-          showToast(`Sales report ${id} approved & certified.`, 'success');
-          renderActiveTab();
+          showToast(`Sales report ${id} approved.`, 'success');
+          loadAllData();
         })
         .catch((err) => showToast(err?.message || 'The sales report could not be approved.', 'error'));
     } else if (btn.classList.contains('btn-approve-settlement')) {
       e.preventDefault();
       const id = btn.dataset.id;
       confirmAction({
-        title: "Approve Settlement & Post to GL",
-        description: `Are you sure you want to authoritatively approve settlement <strong>${id}</strong> and post the invoice to Finance General Ledger?`,
-        confirmLabel: "Approve & Post",
+        title: "Approve settlement",
+        description: `This records the amount in <strong>${id}</strong> as owed by the operator. It cannot be edited afterwards.`,
+        confirmLabel: "Approve",
         onConfirm: async () => {
           try {
-            await apiPost(`/revenue-share/settlements/${id}/approve`, { notes: 'Approved by Master / Finance Head' });
-          } catch {
-            // fallback
+            await apiPost(`/revenue-share/settlements/${id}/approve`, {});
+          } catch (err) {
+            showToast(err?.message || 'The settlement was not approved.', 'error');
+            return;
           }
-          const item = settlementsList.find((s) => s.settlementId === id);
-          if (item) {
-            item.status = 'APPROVED';
-            item.financePosting = { financeInvoiceId: 'INV-2026-08' };
-          }
-          showToast(`Settlement ${id} approved and posted to Finance ledger.`, 'success');
-          renderActiveTab();
+          showToast(`Settlement ${id} approved. The amount is now owed by the operator.`, 'success');
+          await loadAllData();
         }
       });
     }
   });
+
+  container._revenueShareWired = true;
 
   // Tab switching logic
   const tabBtns = container.querySelectorAll('.rs-tab-btn');
@@ -264,92 +262,48 @@ export async function wireRevenueShare(container, subroute) {
     }
   });
 
-  if (!overviewData) {
-    _loadSampleFixture();
-  }
+  if (!overviewData) overviewData = EMPTY_OVERVIEW;
   renderActiveTab();
   loadAllData();
 }
 
+const EMPTY_OVERVIEW = { metrics: {} };
+
 async function loadAllData() {
-  const safeGet = (path) => apiGet(path).catch(() => ({ data: null }));
+  let failed = 0;
+  const get = (path) => apiGet(path, { bypassCache: true }).catch(() => { failed += 1; return { data: null }; });
+  const [ovRes, outRes, opRes, agRes, rrRes, ssRes, stRes, pyRes, recRes, depRes, dspRes, cafeRes] = await Promise.all([
+    get('/revenue-share/overview'),
+    get('/revenue-share/outlets'),
+    get('/revenue-share/operators'),
+    get('/revenue-share/agreements'),
+    get('/revenue-share/rate-rules'),
+    get('/revenue-share/sales'),
+    get('/revenue-share/settlements'),
+    get('/revenue-share/payments'),
+    get('/revenue-share/recoveries'),
+    get('/revenue-share/deposits'),
+    get('/revenue-share/disputes'),
+    get('/cafes'),
+  ]);
 
-  try {
-    const [ovRes, outRes, opRes, agRes, rrRes, ssRes, stRes, pyRes, recRes, depRes, dspRes] =
-      await Promise.all([
-        safeGet('/revenue-share/overview'),
-        safeGet('/revenue-share/outlets'),
-        safeGet('/revenue-share/operators'),
-        safeGet('/revenue-share/agreements'),
-        safeGet('/revenue-share/rate-rules'),
-        safeGet('/revenue-share/sales'),
-        safeGet('/revenue-share/settlements'),
-        safeGet('/revenue-share/payments'),
-        safeGet('/revenue-share/recoveries'),
-        safeGet('/revenue-share/deposits'),
-        safeGet('/revenue-share/disputes'),
-      ]);
+  // A list that failed to load keeps what was shown before.
+  overviewData    = ovRes.data  || overviewData || EMPTY_OVERVIEW;
+  outletsList     = outRes.data?.outlets    || outletsList;
+  operatorsList   = opRes.data?.operators   || operatorsList;
+  agreementsList  = agRes.data?.agreements  || agreementsList;
+  rateRulesList   = rrRes.data?.rateRules   || rateRulesList;
+  salesList       = ssRes.data?.submissions || salesList;
+  settlementsList = stRes.data?.settlements || settlementsList;
+  paymentsList    = pyRes.data?.payments    || paymentsList;
+  recoveriesList  = recRes.data?.recoveries || recoveriesList;
+  depositsList    = depRes.data?.deposits   || depositsList;
+  disputesList    = dspRes.data?.disputes   || disputesList;
+  cafesList       = cafeRes.data?.cafes     || cafesList;
 
-    // ── If ALL API calls returned null data, load canonical sample fixture
-    const allNull = [ovRes, outRes, opRes, agRes, rrRes, ssRes, stRes, pyRes, recRes, depRes, dspRes]
-      .every((r) => r.data === null);
-    if (allNull) {
-      _loadSampleFixture();
-      return;
-    }
-
-    overviewData    = ovRes.data  || _SAMPLE_OVERVIEW;
-    outletsList     = outRes.data?.outlets    || _SAMPLE_OUTLETS;
-    operatorsList   = opRes.data?.operators   || _SAMPLE_OPERATORS;
-    agreementsList  = agRes.data?.agreements  || _SAMPLE_AGREEMENTS;
-    rateRulesList   = rrRes.data?.rateRules   || [];
-    salesList       = ssRes.data?.submissions || _SAMPLE_SALES;
-    settlementsList = stRes.data?.settlements || _SAMPLE_SETTLEMENTS;
-    paymentsList    = pyRes.data?.payments    || [];
-    recoveriesList  = recRes.data?.recoveries || [];
-    depositsList    = depRes.data?.deposits   || _SAMPLE_DEPOSITS;
-    disputesList    = dspRes.data?.disputes   || [];
-
-    updateKpis();
-    renderActiveTab();
-  } catch (err) {
-    console.warn('[Revenue Share] API unreachable — loading sample data:', err.message);
-    _loadSampleFixture();
-  }
-}
-
-// ── Canonical sample fixtures (dev / staging / offline fallback) ──────────────
-const _SAMPLE_OVERVIEW = {
-  metrics: {
-    totalGrossSalesPaisa: 0,
-    totalRevenueShareEarnedPaisa: 0,
-    totalOutstandingPaisa: 0,
-    collectionRatePercent: null,
-    activeOutletsCount: 0,
-    activeAgreementsCount: 0,
-  },
-};
-const _SAMPLE_OUTLETS = [];
-const _SAMPLE_OPERATORS = [];
-const _SAMPLE_AGREEMENTS = [];
-const _SAMPLE_SALES = [];
-const _SAMPLE_SETTLEMENTS = [];
-const _SAMPLE_DEPOSITS = [];
-
-function _loadSampleFixture() {
-  overviewData    = _SAMPLE_OVERVIEW;
-  outletsList     = _SAMPLE_OUTLETS;
-  operatorsList   = _SAMPLE_OPERATORS;
-  agreementsList  = _SAMPLE_AGREEMENTS;
-  rateRulesList   = [];
-  salesList       = _SAMPLE_SALES;
-  settlementsList = _SAMPLE_SETTLEMENTS;
-  paymentsList    = [];
-  recoveriesList  = [];
-  depositsList    = _SAMPLE_DEPOSITS;
-  disputesList    = [];
   updateKpis();
   renderActiveTab();
+  if (failed) showToast('Some revenue share records could not be loaded. Press Refresh to try again.', 'error');
 }
 
 function updateKpis() {
@@ -611,12 +565,7 @@ function renderOverviewTab() {
 }
 
 function wireOverviewTab() {
-  document.querySelectorAll('[data-rs-hub-tile]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const tileId = btn.dataset.rsHubTile;
-      navigate('revenue-share/' + tileId);
-    });
-  });
+  // Buttons are handled by the delegated listener in wireRevenueShare.
 }
 
 // ── 0. Universal Design-System Modal Helper ─────────────────────────────────
@@ -703,7 +652,7 @@ function renderOutletsTab() {
                 : outletsList.map((o) => `
                   <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
                     <td style="padding:10px; font-weight:700; font-family:var(--font-mono, monospace); color:var(--primary);">${o.outletId}</td>
-                    <td style="padding:10px; font-weight:700; color:var(--ink);">${o.name}</td>
+                    <td style="padding:10px; font-weight:700; color:var(--ink);">${esc(o.name)}</td>
                     <td style="padding:10px;"><span class="z-badge z-badge-neutral">${o.spaceType}</span></td>
                     <td style="padding:10px;">${o.zoneFloor || 'Ground'} ${o.stallNumber ? `(#${o.stallNumber})` : ''}</td>
                     <td style="padding:10px; font-family:var(--font-mono, monospace);">${o.areaSqFt} sq ft</td>
@@ -724,9 +673,7 @@ function renderOutletsTab() {
 }
 
 function wireOutletsTab() {
-  document.getElementById('btn-add-outlet')?.addEventListener('click', () => {
-    showCreateOutletModal();
-  });
+  // Buttons are handled by the delegated listener in wireRevenueShare.
 }
 
 function showCreateOutletModal() {
@@ -736,6 +683,12 @@ function showCreateOutletModal() {
     icon: '🏪',
     contentHtml: `
       <form id="form-create-outlet">
+        <div style="margin-bottom:14px;">
+          <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Café *</label>
+          <select id="out-cafe" class="z-input z-select" required style="width:100%;">
+            ${cafesList.map((c) => `<option value="${esc(c.cafeId)}">${esc(c.name || c.cafeId)}</option>`).join('')}
+          </select>
+        </div>
         <div style="margin-bottom:14px;">
           <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Space Name *</label>
           <input type="text" id="out-name" class="z-input" required placeholder="e.g. Main Atrium Specialty Kiosk" style="width:100%;" />
@@ -777,10 +730,10 @@ function showCreateOutletModal() {
       modalRoot.querySelector('#form-create-outlet')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const payload = {
-          cafeId: state.currentCafeId || state.selectedCafeId || '',
+          cafeId: document.getElementById('out-cafe').value,
           name: document.getElementById('out-name').value,
           spaceType: document.getElementById('out-type').value,
-          areaSqFt: Number(document.getElementById('out-area').value) || 120,
+          areaSqFt: Number(document.getElementById('out-area').value) || 0,
           zoneFloor: document.getElementById('out-zone').value,
           stallNumber: document.getElementById('out-stall').value,
         };
@@ -793,24 +746,10 @@ function showCreateOutletModal() {
             await loadAllData();
             return;
           }
+          showToast('The server did not save this. Please try again.', 'error');
         } catch (err) {
-          console.warn('[Revenue Share] API error, using optimistic local update:', err);
+          showToast(err?.message || 'The server did not save this. Please try again.', 'error');
         }
-
-        const newOutlet = {
-          outletId: 'OUT-' + String(outletsList.length + 1).padStart(4, '0'),
-          name: payload.name,
-          spaceType: payload.spaceType,
-          areaSqFt: payload.areaSqFt,
-          zoneFloor: payload.zoneFloor,
-          stallNumber: payload.stallNumber,
-          currentOperatorId: null,
-          status: 'AVAILABLE',
-        };
-        outletsList.push(newOutlet);
-        showToast('Commercial space registered successfully.', 'success');
-        close();
-        renderActiveTab();
       });
     }
   });
@@ -850,7 +789,7 @@ function renderOperatorsTab() {
                 : operatorsList.map((op) => `
                   <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
                     <td style="padding:10px; font-weight:700; font-family:var(--font-mono, monospace); color:var(--primary);">${op.operatorId}</td>
-                    <td style="padding:10px; font-weight:700; color:var(--ink);">${op.legalName || op.name}</td>
+                    <td style="padding:10px; font-weight:700; color:var(--ink);">${esc(op.legalName || op.name)}</td>
                     <td style="padding:10px;">${op.tradeName || '—'}</td>
                     <td style="padding:10px; font-family:var(--font-mono, monospace);">${op.gstin || '—'}</td>
                     <td style="padding:10px; font-family:var(--font-mono, monospace);">${op.panNumber || '—'}</td>
@@ -870,9 +809,7 @@ function renderOperatorsTab() {
 }
 
 function wireOperatorsTab() {
-  document.getElementById('btn-add-operator')?.addEventListener('click', () => {
-    showCreateOperatorModal();
-  });
+  // Buttons are handled by the delegated listener in wireRevenueShare.
 }
 
 function showCreateOperatorModal() {
@@ -925,23 +862,10 @@ function showCreateOperatorModal() {
             await loadAllData();
             return;
           }
+          showToast('The server did not save this. Please try again.', 'error');
         } catch (err) {
-          console.warn('[Revenue Share] API error, using optimistic local update:', err);
+          showToast(err?.message || 'The server did not save this. Please try again.', 'error');
         }
-
-        const newOp = {
-          operatorId: 'OP-' + String(operatorsList.length + 1).padStart(4, '0'),
-          legalName: payload.legalName,
-          name: payload.legalName,
-          tradeName: payload.tradeName,
-          gstin: payload.gstin,
-          panNumber: payload.panNumber,
-          status: 'ACTIVE',
-        };
-        operatorsList.push(newOp);
-        showToast('Operator onboarded successfully.', 'success');
-        close();
-        renderActiveTab();
       });
     }
   });
@@ -987,7 +911,7 @@ function renderAgreementsTab() {
                       <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
                         <td style="padding:10px; font-weight:700; font-family:var(--font-mono, monospace); color:var(--primary);">${ag.agreementId} (v${ag.agreementVersion || ag.version || 1})</td>
                         <td style="padding:10px; font-weight:700; color:var(--ink);">${ag.outletId}</td>
-                        <td style="padding:10px;">${ag.partnerName || ag.operatorId}</td>
+                        <td style="padding:10px;">${esc(ag.partnerName || ag.operatorId)}</td>
                         <td style="padding:10px; font-size:12px; font-family:var(--font-mono, monospace);">${ag.commencementDate || ag.effectiveFrom} to ${ag.expiryDate || ag.effectiveTo}</td>
                         <td style="padding:10px; font-weight:800; font-family:var(--font-mono, monospace); color:var(--success);">${ag.sharePercentage || ag.rateValue}%</td>
                         <td style="padding:10px; font-family:var(--font-mono, monospace);">₹${((ag.minimumGuaranteeMonthlyPaisa || ag.flatFeePaisa || 0) / 100).toFixed(2)}/mo</td>
@@ -1047,12 +971,7 @@ function renderAgreementsTab() {
 }
 
 function wireAgreementsTab() {
-  document.getElementById('btn-add-agreement')?.addEventListener('click', () => {
-    showCreateAgreementModal();
-  });
-  document.getElementById('btn-add-rate-rule')?.addEventListener('click', () => {
-    showAddRateRuleModal();
-  });
+  // Buttons are handled by the delegated listener in wireRevenueShare.
 }
 
 function showCreateAgreementModal() {
@@ -1066,13 +985,13 @@ function showCreateAgreementModal() {
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Outlet *</label>
             <select id="agr-outlet" class="z-input z-select" style="width:100%;">
-              ${outletsList.map((o) => `<option value="${o.outletId}">${o.outletId} - ${o.name}</option>`).join('')}
+              ${outletsList.map((o) => `<option value="${o.outletId}">${esc(o.name)} (${o.outletId})</option>`).join('')}
             </select>
           </div>
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Operator *</label>
             <select id="agr-operator" class="z-input z-select" style="width:100%;">
-              ${operatorsList.map((op) => `<option value="${op.operatorId}">${op.operatorId} - ${op.legalName || op.name}</option>`).join('')}
+              ${operatorsList.map((op) => `<option value="${op.operatorId}">${esc(op.legalName || op.name)} (${op.operatorId})</option>`).join('')}
             </select>
           </div>
         </div>
@@ -1096,13 +1015,6 @@ function showCreateAgreementModal() {
             <input placeholder="e.g. 45000" type="number" step="100" id="agr-mg" class="z-input" style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
         </div>
-        <div style="margin-bottom:18px;">
-          <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:700; color:var(--ink); cursor:pointer;">
-            <input type="checkbox" id="agr-exclude-addons" style="accent-color:var(--color-accent-amber);" />
-            <span>Exclude Item Add-Ons &amp; Modifiers from Commission Calculation</span>
-          </label>
-          <span style="font-size:11px; color:var(--muted); display:block; margin-left:24px;">Excludes customer customizations and paid add-ons from revenue share calculation base.</span>
-        </div>
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px; padding-top:14px; border-top:1px solid var(--line);">
           <button type="button" class="z-btn z-btn-secondary" id="btn-cancel-modal">Cancel</button>
           <button type="submit" class="z-btn z-btn-primary">Create Agreement</button>
@@ -1113,9 +1025,8 @@ function showCreateAgreementModal() {
       modalRoot.querySelector('#btn-cancel-modal')?.addEventListener('click', close);
       modalRoot.querySelector('#form-create-agreement')?.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const shareVal = parseFloat(document.getElementById('agr-share').value) || 12;
+        const shareVal = parseFloat(document.getElementById('agr-share').value) || 0;
         const mgVal = parseFloat(document.getElementById('agr-mg').value) || 0;
-        const excludeAddons = document.getElementById('agr-exclude-addons')?.checked;
         const payload = {
           outletId: document.getElementById('agr-outlet').value,
           operatorId: document.getElementById('agr-operator').value,
@@ -1123,7 +1034,6 @@ function showCreateAgreementModal() {
           expiryDate: document.getElementById('agr-expiry').value,
           sharePercentage: shareVal,
           minimumGuaranteeMonthlyPaisa: Math.round(mgVal * 100),
-          includeAddonsInCommission: !excludeAddons,
           status: 'ACTIVE',
         };
 
@@ -1135,26 +1045,10 @@ function showCreateAgreementModal() {
             await loadAllData();
             return;
           }
+          showToast('The server did not save this. Please try again.', 'error');
         } catch (err) {
-          console.warn('[Revenue Share] API error, using optimistic local update:', err);
+          showToast(err?.message || 'The server did not save this. Please try again.', 'error');
         }
-
-        const newAg = {
-          agreementId: 'AGR-' + String(agreementsList.length + 1).padStart(4, '0'),
-          agreementVersion: 1,
-          outletId: payload.outletId,
-          operatorId: payload.operatorId,
-          partnerName: payload.operatorId,
-          commencementDate: payload.commencementDate,
-          expiryDate: payload.expiryDate,
-          sharePercentage: payload.sharePercentage,
-          minimumGuaranteeMonthlyPaisa: payload.minimumGuaranteeMonthlyPaisa,
-          status: 'ACTIVE',
-        };
-        agreementsList.push(newAg);
-        showToast('Revenue share agreement created successfully.', 'success');
-        close();
-        renderActiveTab();
       });
     }
   });
@@ -1170,24 +1064,42 @@ function showAddRateRuleModal() {
         <div style="margin-bottom:14px;">
           <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Outlet *</label>
           <select id="rr-outlet" class="z-input z-select" style="width:100%;">
-            ${outletsList.map((o) => `<option value="${o.outletId}">${o.outletId} - ${o.name}</option>`).join('')}
+            ${outletsList.map((o) => `<option value="${o.outletId}">${esc(o.name)} (${o.outletId})</option>`).join('')}
           </select>
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Calculation Method</label>
             <select id="rr-method" class="z-input z-select" style="width:100%;">
-              <option value="FLAT_PERCENTAGE">Flat Percentage</option>
-              <option value="TIERED_VOLUME">Tiered Volume</option>
-              <option value="MINIMUM_GUARANTEE_PLUS_PERCENT">MG + Percentage</option>
-              <option value="HIGHER_OF_MG_OR_PERCENT">Higher of MG or %</option>
-              <option value="CATEGORY_DIFFERENTIATED">Category Differentiated</option>
+              <option value="PERCENTAGE_ONLY">Percentage of sales</option>
+              <option value="FIXED_AMOUNT_ONLY">Fixed amount</option>
+              <option value="FIXED_PLUS_PERCENTAGE">Fixed amount plus percentage</option>
+              <option value="HIGHER_OF_FIXED_OR_PERCENTAGE">Fixed amount or percentage, whichever is higher</option>
+              <option value="PERCENTAGE_WITH_MINIMUM_GUARANTEE">Percentage with a minimum</option>
+              <option value="PERCENTAGE_WITH_MAXIMUM_CAP">Percentage with a maximum</option>
             </select>
           </div>
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Effective From</label>
             <input type="date" id="rr-from" class="z-input" required value="${new Date().toISOString().split('T')[0]}" style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
+          <div>
+            <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Percentage (%)</label>
+            <input type="number" id="rr-percent" class="z-input" min="0" max="100" step="0.1" style="width:100%;" />
+          </div>
+          <div>
+            <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Fixed, minimum or maximum amount (₹)</label>
+            <input type="number" id="rr-amount" class="z-input" min="0" step="0.01" style="width:100%;" />
+          </div>
+        </div>
+        <div style="margin-bottom:14px;">
+          <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Counted on</label>
+          <select id="rr-basis" class="z-input z-select" style="width:100%;">
+            <option value="GROSS_SALES">Sales after discounts and returns, with GST</option>
+            <option value="NET_SALES_EXCLUDING_GST">Sales after discounts and returns, without GST</option>
+          </select>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px; padding-top:14px; border-top:1px solid var(--line);">
           <button type="button" class="z-btn z-btn-secondary" id="btn-cancel-modal">Cancel</button>
@@ -1199,11 +1111,26 @@ function showAddRateRuleModal() {
       modalRoot.querySelector('#btn-cancel-modal')?.addEventListener('click', close);
       modalRoot.querySelector('#form-add-rate-rule')?.addEventListener('submit', async (e) => {
         e.preventDefault();
+        const method = document.getElementById('rr-method').value;
+        const percentage = Number(document.getElementById('rr-percent').value) || 0;
+        const amountPaisa = Math.round((Number(document.getElementById('rr-amount').value) || 0) * 100);
+        if (method !== 'FIXED_AMOUNT_ONLY' && percentage <= 0) {
+          showToast('Enter the percentage.', 'error');
+          return;
+        }
+        if (method !== 'PERCENTAGE_ONLY' && amountPaisa <= 0) {
+          showToast('Enter the amount.', 'error');
+          return;
+        }
         const payload = {
           outletId: document.getElementById('rr-outlet').value,
-          calculationMethod: document.getElementById('rr-method').value,
+          calculationMethod: method,
+          percentage,
+          fixedAmountPaisa: method.includes('FIXED') ? amountPaisa : 0,
+          minimumGuaranteePaisa: method.includes('MINIMUM') ? amountPaisa : 0,
+          maximumCapPaisa: method.includes('MAXIMUM') ? amountPaisa : 0,
           effectiveFrom: document.getElementById('rr-from').value,
-          calculationBasis: 'GROSS_LESS_RETURNS',
+          calculationBasis: document.getElementById('rr-basis').value,
           status: 'ACTIVE',
         };
 
@@ -1215,23 +1142,10 @@ function showAddRateRuleModal() {
             await loadAllData();
             return;
           }
+          showToast('The server did not save this. Please try again.', 'error');
         } catch (err) {
-          console.warn('[Revenue Share] API error, using optimistic local update:', err);
+          showToast(err?.message || 'The server did not save this. Please try again.', 'error');
         }
-
-        const newRr = {
-          rateRuleId: 'RR-' + String(rateRulesList.length + 1).padStart(4, '0'),
-          outletId: payload.outletId,
-          calculationMethod: payload.calculationMethod,
-          calculationBasis: payload.calculationBasis,
-          effectiveFrom: payload.effectiveFrom,
-          effectiveTo: null,
-          status: 'ACTIVE',
-        };
-        rateRulesList.push(newRr);
-        showToast('Rate rule added successfully.', 'success');
-        close();
-        renderActiveTab();
       });
     }
   });
@@ -1301,24 +1215,7 @@ function renderSalesTab() {
 }
 
 function wireSalesTab() {
-  document.getElementById('btn-submit-sales')?.addEventListener('click', () => {
-    showSubmitSalesModal();
-  });
-
-  document.querySelectorAll('.btn-approve-sale').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const id = btn.dataset.id;
-      try {
-        await apiPost(`/revenue-share/sales/${id}/approve`, { isCertified: true });
-        showToast(`Sales report ${id} approved & certified.`, 'success');
-      } catch {
-        const item = salesList.find((s) => s.submissionId === id);
-        if (item) item.status = 'APPROVED';
-        showToast(`Sales report ${id} approved & certified.`, 'success');
-      }
-      renderActiveTab();
-    });
-  });
+  // Buttons are handled by the delegated listener in wireRevenueShare.
 }
 
 function showSubmitSalesModal() {
@@ -1332,7 +1229,7 @@ function showSubmitSalesModal() {
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Outlet *</label>
             <select id="ss-outlet" class="z-input z-select" style="width:100%;">
-              ${outletsList.map((o) => `<option value="${o.outletId}">${o.outletId} - ${o.name}</option>`).join('')}
+              ${outletsList.map((o) => `<option value="${o.outletId}">${esc(o.name)} (${o.outletId})</option>`).join('')}
             </select>
           </div>
           <div>
@@ -1375,8 +1272,8 @@ function showSubmitSalesModal() {
           businessDate: dateVal,
           grossSalesPaisa: Math.round(grossVal * 100),
           discountsPaisa: Math.round(discVal * 100),
-          taxPaisa: Math.round(gstVal * 100),
-          source: 'PORTAL_ENTRY',
+          gstPaisa: Math.round(gstVal * 100),
+          source: 'MANUAL',
         };
 
         try {
@@ -1387,23 +1284,10 @@ function showSubmitSalesModal() {
             await loadAllData();
             return;
           }
+          showToast('The server did not save this. Please try again.', 'error');
         } catch (err) {
-          console.warn('[Revenue Share] API error, using optimistic local update:', err);
+          showToast(err?.message || 'The server did not save this. Please try again.', 'error');
         }
-
-        const newSale = {
-          submissionId: 'SS-' + dateVal.replace(/-/g, '') + '-00' + (salesList.length + 1),
-          outletId: payload.outletId,
-          businessDate: payload.businessDate,
-          grossSalesPaisa: payload.grossSalesPaisa,
-          netEligibleRevenuePaisa: payload.grossSalesPaisa - payload.discountsPaisa,
-          source: 'PORTAL_ENTRY',
-          status: 'SUBMITTED',
-        };
-        salesList.push(newSale);
-        showToast('Sales report submitted successfully.', 'success');
-        close();
-        renderActiveTab();
       });
     }
   });
@@ -1467,7 +1351,7 @@ function renderSettlementsTab() {
                       ${
                         st.status === 'CALCULATED' || st.status === 'DRAFT'
                           ? `<button class="z-btn z-btn-sm z-btn-primary btn-approve-settlement" data-id="${st.settlementId}" style="padding:4px 10px; font-size:11px;">✓ Approve &amp; Post</button>`
-                          : `<span style="color:var(--success); font-weight:700; font-size:11.5px;">✓ Posted (${st.financePosting?.financeInvoiceId || 'GL-AR-001'})</span>`
+                          : `<span style="color:var(--success); font-weight:700; font-size:11.5px;">✓ ${st.financePosting?.financeInvoiceId || 'Approved'}</span>`
                       }
                     </td>
                   </tr>
@@ -1481,38 +1365,7 @@ function renderSettlementsTab() {
 }
 
 function wireSettlementsTab() {
-  document.getElementById('btn-simulate-settlement')?.addEventListener('click', () => {
-    showSimulateSettlementModal();
-  });
-
-  document.getElementById('btn-create-settlement')?.addEventListener('click', () => {
-    showCreateSettlementModal();
-  });
-
-  document.querySelectorAll('.btn-approve-settlement').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.dataset.id;
-      confirmAction({
-        title: "Approve Settlement & Post to GL",
-        description: `Are you sure you want to authoritatively approve settlement <strong>${id}</strong> and post the invoice to Finance General Ledger?`,
-        confirmLabel: "Approve & Post",
-        onConfirm: async () => {
-          try {
-            await apiPost(`/revenue-share/settlements/${id}/approve`, { notes: 'Approved by Master / Finance Head' });
-            showToast(`Settlement ${id} approved and posted to Finance ledger.`, 'success');
-          } catch {
-            const item = settlementsList.find((s) => s.settlementId === id);
-            if (item) {
-              item.status = 'APPROVED';
-              item.financePosting = { financeInvoiceId: 'INV-2026-08' };
-            }
-            showToast(`Settlement ${id} approved and posted to Finance ledger.`, 'success');
-          }
-          renderActiveTab();
-        }
-      });
-    });
-  });
+  // Buttons are handled by the delegated listener in wireRevenueShare.
 }
 
 function showSimulateSettlementModal() {
@@ -1525,7 +1378,7 @@ function showSimulateSettlementModal() {
         <div style="margin-bottom:14px;">
           <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Outlet *</label>
           <select id="sim-outlet" class="z-input z-select" style="width:100%;">
-            ${outletsList.map((o) => `<option value="${o.outletId}">${o.outletId} - ${o.name}</option>`).join('')}
+            ${outletsList.map((o) => `<option value="${o.outletId}">${esc(o.name)} (${o.outletId})</option>`).join('')}
           </select>
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:18px;">
@@ -1558,12 +1411,13 @@ function showSimulateSettlementModal() {
           if (json && json.success && json.data) {
             simData = json.data.simulation || json.data;
           }
-        } catch {
-          console.warn('[Revenue Share] Simulation request failed.');
+        } catch (err) {
+          showToast(err?.message || 'The trial calculation did not work.', 'error');
+          return;
         }
 
         if (!simData) {
-          showToast('The server could not run the simulation, so no figures are shown.', 'error');
+          showToast('The trial calculation did not work.', 'error');
           return;
         }
 
@@ -1584,7 +1438,7 @@ function renderSimulationBanner(sim) {
         <h4 style="margin:0; color:var(--primary); font-size:14.5px; font-weight:800; display:flex; align-items:center; gap:8px;">
           <span>🔬</span> <span>Calculation Simulation Snapshot (${sim.outletId} • ${sim.periodStart} to ${sim.periodEnd})</span>
         </h4>
-        <span class="z-badge z-badge-accent" style="font-size:11px; font-weight:800;">DRY RUN (NO DB WRITE)</span>
+        <span class="z-badge z-badge-accent" style="font-size:11px; font-weight:800;">${sim.pendingSubmissionCount ? `${sim.pendingSubmissionCount} sales reports not approved yet` : 'Trial only, nothing saved'}</span>
       </div>
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:14px; margin-top:14px; font-size:12.5px;">
         <div style="padding:8px 12px; background:rgba(0,0,0,0.15); border-radius:8px;">
@@ -1622,11 +1476,11 @@ function showCreateSettlementModal() {
         <div style="margin-bottom:14px;">
           <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Outlet *</label>
           <select id="st-outlet" class="z-input z-select" style="width:100%;">
-            ${outletsList.map((o) => `<option value="${o.outletId}">${o.outletId} - ${o.name}</option>`).join('')}
+            ${outletsList.map((o) => `<option value="${o.outletId}">${esc(o.name)} (${o.outletId})</option>`).join('')}
           </select>
         </div>
         <div style="margin-bottom:14px;">
-          <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Period Key * (e.g. 2026-08)</label>
+          <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Period Key *</label>
           <input type="text" id="st-key" class="z-input" required value="${lastMonth().key}" style="width:100%; font-family:var(--font-mono, monospace);" />
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:18px;">
@@ -1664,25 +1518,10 @@ function showCreateSettlementModal() {
             await loadAllData();
             return;
           }
+          showToast('The server did not save this. Please try again.', 'error');
         } catch (err) {
-          console.warn('[Revenue Share] API error, using optimistic local update:', err);
+          showToast(err?.message || 'The server did not save this. Please try again.', 'error');
         }
-
-        const newSt = {
-          settlementId: 'SET-' + payload.periodKey.replace(/-/g, '') + '-00' + (settlementsList.length + 1),
-          outletId: payload.outletId,
-          periodKey: payload.periodKey,
-          periodFrom: payload.periodStart,
-          periodTo: payload.periodEnd,
-          totalGrossSalesPaisa: 48500000,
-          netPayablePaisa: 5820000,
-          balanceOutstandingPaisa: 5820000,
-          status: 'CALCULATED',
-        };
-        settlementsList.push(newSt);
-        showToast('Settlement draft calculated successfully.', 'success');
-        close();
-        renderActiveTab();
       });
     }
   });
@@ -1744,9 +1583,7 @@ function renderPaymentsTab() {
 }
 
 function wirePaymentsTab() {
-  document.getElementById('btn-record-payment')?.addEventListener('click', () => {
-    showRecordPaymentModal();
-  });
+  // Buttons are handled by the delegated listener in wireRevenueShare.
 }
 
 function showRecordPaymentModal() {
@@ -1760,7 +1597,7 @@ function showRecordPaymentModal() {
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Operator *</label>
             <select id="pay-operator" class="z-input z-select" style="width:100%;">
-              ${operatorsList.map((op) => `<option value="${op.operatorId}">${op.operatorId} - ${op.legalName || op.name}</option>`).join('')}
+              ${operatorsList.map((op) => `<option value="${op.operatorId}">${esc(op.legalName || op.name)} (${op.operatorId})</option>`).join('')}
             </select>
           </div>
           <div>
@@ -1780,12 +1617,13 @@ function showRecordPaymentModal() {
               <option value="UPI">UPI Payment</option>
               <option value="CHEQUE">Bank Cheque</option>
               <option value="DIRECT_DEBIT">Direct Debit</option>
+              <option value="CASH">Cash</option>
             </select>
           </div>
         </div>
         <div style="margin-bottom:18px;">
           <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">UTR / Transaction Reference</label>
-          <input type="text" id="pay-utr" class="z-input" placeholder="e.g. UTR-2026-0814-9901" style="width:100%; font-family:var(--font-mono, monospace);" />
+          <input type="text" id="pay-utr" class="z-input" placeholder="From the bank message" style="width:100%; font-family:var(--font-mono, monospace);" />
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px; padding-top:14px; border-top:1px solid var(--line);">
           <button type="button" class="z-btn z-btn-secondary" id="btn-cancel-modal">Cancel</button>
@@ -1804,7 +1642,6 @@ function showRecordPaymentModal() {
           amountPaisa: Math.round(amountVal * 100),
           paymentMode: document.getElementById('pay-mode').value,
           transactionReferenceUtr: document.getElementById('pay-utr').value,
-          status: 'CLEARED',
         };
 
         try {
@@ -1815,23 +1652,10 @@ function showRecordPaymentModal() {
             await loadAllData();
             return;
           }
+          showToast('The server did not save this. Please try again.', 'error');
         } catch (err) {
-          console.warn('[Revenue Share] API error, using optimistic local update:', err);
+          showToast(err?.message || 'The server did not save this. Please try again.', 'error');
         }
-
-        const newPay = {
-          paymentId: 'PAY-' + payload.paymentDate.replace(/-/g, '') + '-00' + (paymentsList.length + 1),
-          operatorId: payload.operatorId,
-          paymentDate: payload.paymentDate,
-          amountPaisa: payload.amountPaisa,
-          paymentMode: payload.paymentMode,
-          transactionReferenceUtr: payload.transactionReferenceUtr,
-          status: 'CLEARED',
-        };
-        paymentsList.push(newPay);
-        showToast('Payment recorded successfully.', 'success');
-        close();
-        renderActiveTab();
       });
     }
   });
@@ -1891,9 +1715,7 @@ function renderRecoveriesTab() {
 }
 
 function wireRecoveriesTab() {
-  document.getElementById('btn-record-meter')?.addEventListener('click', () => {
-    showLogRecoveryModal();
-  });
+  // Buttons are handled by the delegated listener in wireRevenueShare.
 }
 
 function showLogRecoveryModal() {
@@ -1907,7 +1729,7 @@ function showLogRecoveryModal() {
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Outlet *</label>
             <select id="rec-outlet" class="z-input z-select" style="width:100%;">
-              ${outletsList.map((o) => `<option value="${o.outletId}">${o.outletId} - ${o.name}</option>`).join('')}
+              ${outletsList.map((o) => `<option value="${o.outletId}">${esc(o.name)} (${o.outletId})</option>`).join('')}
             </select>
           </div>
           <div>
@@ -1963,23 +1785,10 @@ function showLogRecoveryModal() {
             await loadAllData();
             return;
           }
+          showToast('The server did not save this. Please try again.', 'error');
         } catch (err) {
-          console.warn('[Revenue Share] API error, using optimistic local update:', err);
+          showToast(err?.message || 'The server did not save this. Please try again.', 'error');
         }
-
-        const newRec = {
-          recoveryId: 'REC-' + payload.periodKey.replace(/-/g, '') + '-00' + (recoveriesList.length + 1),
-          outletId: payload.outletId,
-          utilityType: payload.utilityType,
-          periodKey: payload.periodKey,
-          unitsConsumed: payload.unitsConsumed,
-          amountPaisa: payload.amountPaisa,
-          status: 'BILLED',
-        };
-        recoveriesList.push(newRec);
-        showToast('Utility recovery logged successfully.', 'success');
-        close();
-        renderActiveTab();
       });
     }
   });
@@ -2064,7 +1873,7 @@ function renderDepositsTab() {
                         <td style="padding:10px; font-weight:700; color:var(--ink);">${dp.outletId}</td>
                         <td style="padding:10px;"><span class="z-badge z-badge-neutral">${dp.caseType}</span></td>
                         <td style="padding:10px; text-align:right; font-weight:800; font-family:var(--font-mono, monospace); color:var(--danger);">₹${((dp.disputedAmountPaisa || 0) / 100).toFixed(2)}</td>
-                        <td style="padding:10px; font-size:12px;">${dp.reason}</td>
+                        <td style="padding:10px; font-size:12px;">${esc(dp.reason)}</td>
                         <td style="padding:10px; text-align:center;">
                           <span class="z-badge z-badge-warning">
                             ${dp.status}
@@ -2083,12 +1892,7 @@ function renderDepositsTab() {
 }
 
 function wireDepositsTab() {
-  document.getElementById('btn-record-deposit')?.addEventListener('click', () => {
-    showRecordDepositModal();
-  });
-  document.getElementById('btn-add-dispute')?.addEventListener('click', () => {
-    showAddDisputeModal();
-  });
+  // Buttons are handled by the delegated listener in wireRevenueShare.
 }
 
 function showRecordDepositModal() {
@@ -2101,7 +1905,7 @@ function showRecordDepositModal() {
         <div style="margin-bottom:14px;">
           <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Operator *</label>
           <select id="dep-operator" class="z-input z-select" style="width:100%;">
-            ${operatorsList.map((op) => `<option value="${op.operatorId}">${op.operatorId} - ${op.legalName || op.name}</option>`).join('')}
+            ${operatorsList.map((op) => `<option value="${op.operatorId}">${esc(op.legalName || op.name)} (${op.operatorId})</option>`).join('')}
           </select>
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:18px;">
@@ -2128,8 +1932,7 @@ function showRecordDepositModal() {
         const payload = {
           operatorId: document.getElementById('dep-operator').value,
           heldBalancePaisa: Math.round(amountVal * 100),
-          requiredAmountPaisa: Math.round(amountVal * 100),
-          status: 'HELD',
+          notes: document.getElementById('dep-bank').value ? `Held in ${document.getElementById('dep-bank').value}` : '',
         };
 
         try {
@@ -2140,22 +1943,10 @@ function showRecordDepositModal() {
             await loadAllData();
             return;
           }
+          showToast('The server did not save this. Please try again.', 'error');
         } catch (err) {
-          console.warn('[Revenue Share] API error, using optimistic local update:', err);
+          showToast(err?.message || 'The server did not save this. Please try again.', 'error');
         }
-
-        const newDep = {
-          depositId: 'DEP-00' + (depositsList.length + 1),
-          agreementId: agreementsList[0]?.agreementId || 'AGR-0001',
-          operatorId: payload.operatorId,
-          requiredAmountPaisa: payload.requiredAmountPaisa,
-          heldBalancePaisa: payload.heldBalancePaisa,
-          status: 'HELD',
-        };
-        depositsList.push(newDep);
-        showToast('Security deposit recorded.', 'success');
-        close();
-        renderActiveTab();
       });
     }
   });
@@ -2171,22 +1962,24 @@ function showAddDisputeModal() {
         <div style="margin-bottom:14px;">
           <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Outlet *</label>
           <select id="disp-outlet" class="z-input z-select" style="width:100%;">
-            ${outletsList.map((o) => `<option value="${o.outletId}">${o.outletId} - ${o.name}</option>`).join('')}
+            ${outletsList.map((o) => `<option value="${o.outletId}">${esc(o.name)} (${o.outletId})</option>`).join('')}
           </select>
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Case Type</label>
             <select id="disp-type" class="z-input z-select" style="width:100%;">
-              <option value="SALES_UNDERREPORTING">Sales Underreporting</option>
-              <option value="UTILITY_DISPUTE">Utility Meter Dispute</option>
-              <option value="LATE_PAYMENT">Persistent Late Settlement</option>
-              <option value="BREACH_OF_TERMS">Operational Terms Breach</option>
+              <option value="SALES_VARIANCE">Sales not fully reported</option>
+              <option value="SETTLEMENT_CALCULATION">Settlement amount</option>
+              <option value="UTILITY_RECOVERY">Electricity or water charge</option>
+              <option value="MAINTENANCE_DAMAGE">Damage or maintenance</option>
+              <option value="PAYMENT_DEFAULT">Late or missing payment</option>
+              <option value="COMPLIANCE_BREACH">Terms not followed</option>
             </select>
           </div>
           <div>
-            <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Disputed Amount (₹)</label>
-            <input placeholder="e.g. 12500" type="number" step="0.01" id="disp-amount" class="z-input" style="width:100%; font-family:var(--font-mono, monospace);" />
+            <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Disputed Amount (₹) *</label>
+            <input placeholder="e.g. 12500" type="number" step="0.01" id="disp-amount" class="z-input" min="0.01" required style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
         </div>
         <div style="margin-bottom:18px;">
@@ -2215,27 +2008,15 @@ function showAddDisputeModal() {
         try {
           const json = await apiPost('/revenue-share/disputes', payload);
           if (json && json.success) {
-            showToast('Dispute case registered and flagged for legal review.', 'info');
+            showToast('Dispute saved.', 'info');
             close();
             await loadAllData();
             return;
           }
+          showToast('The server did not save this. Please try again.', 'error');
         } catch (err) {
-          console.warn('[Revenue Share] API error, using optimistic local update:', err);
+          showToast(err?.message || 'The server did not save this. Please try again.', 'error');
         }
-
-        const newDisp = {
-          disputeId: 'DISP-00' + (disputesList.length + 1),
-          outletId: payload.outletId,
-          caseType: payload.caseType,
-          disputedAmountPaisa: payload.disputedAmountPaisa,
-          reason: payload.reason,
-          status: 'OPEN',
-        };
-        disputesList.push(newDisp);
-        showToast('Dispute case registered and flagged for legal review.', 'info');
-        close();
-        renderActiveTab();
       });
     }
   });

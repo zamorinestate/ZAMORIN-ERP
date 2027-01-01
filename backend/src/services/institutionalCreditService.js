@@ -298,6 +298,9 @@ async function collectReceivableAtomic({
     if (receivable.status === 'COLLECTED' || receivable.outstandingAmountPaisa <= 0) {
       throw new ApiError(409, 'RECEIVABLE_ALREADY_PAID', `Receivable ${recId} is already fully collected.`);
     }
+    if (recId.startsWith('AR-RS-')) {
+      throw new ApiError(409, 'USE_REVENUE_SHARE', 'Record this payment under Revenue Share, so the settlement is updated too.');
+    }
     if (['WRITTEN_OFF', 'CANCELLED'].includes(receivable.status)) {
       throw new ApiError(409, 'INVALID_RECEIVABLE_STATE', `Receivable ${recId} status is ${receivable.status}; cannot collect.`);
     }
