@@ -95,8 +95,8 @@ test('SHARED INFRASTRUCTURE — Implementation Verification Suite', async (t) =>
       assert.strictEqual(result.totals.subtotalPaisa, 40000);
       assert.strictEqual(result.totals.discountPaisa, 5000);
       assert.strictEqual(result.totals.taxablePaisa, 35000);
-      assert.strictEqual(result.totals.taxPaisa, 2000); // 5% GST on line items (40000 * 5%)
-      assert.strictEqual(result.totals.totalPaisa, 37000);
+      assert.strictEqual(result.totals.taxPaisa, 1750); // 5% GST on the discounted price (35000 * 5%)
+      assert.strictEqual(result.totals.totalPaisa, 36750);
       assert.ok(result.htmlPreview.includes('Receipt Preview'));
     });
 

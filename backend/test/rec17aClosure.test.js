@@ -176,6 +176,8 @@ describe('REC-17A — Final Closure & Authoritative AP Verification Suite', () =
     await VendorLedgerEntry.collection.deleteMany({});
     await CashTransaction.deleteMany({});
     await SequenceCounter.deleteMany({});
+    // Numbering starts again with the counters, so the audit entries must go too
+    await mongoose.connection.collection('audit_events').deleteMany({});
   });
 
   // 01. LINEAGE & BRANCH VALIDATION
