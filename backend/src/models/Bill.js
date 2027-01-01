@@ -1126,14 +1126,16 @@ billSchema.index(
   { name: 'org_cafe_date_status' }
 );
 
+// Partial, not sparse: a compound sparse index still counts empty values, so
+// only one record without a value could ever be saved.
 billSchema.index(
   { organisationId: 1, invoiceNumber: 1 },
-  { unique: true, sparse: true, name: 'org_invoice_number_unique' }
+  { unique: true, partialFilterExpression: { invoiceNumber: { $type: 'string', $gt: '' } }, name: 'org_invoice_number_unique_v2' }
 );
 
 billSchema.index(
   { organisationId: 1, cafeId: 1, saleAttemptId: 1 },
-  { unique: true, sparse: true, name: 'org_cafe_sale_attempt_unique' }
+  { unique: true, partialFilterExpression: { saleAttemptId: { $type: 'string', $gt: '' } }, name: 'org_cafe_sale_attempt_unique_v2' }
 );
 
 billSchema.index(

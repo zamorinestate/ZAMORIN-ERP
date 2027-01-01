@@ -189,7 +189,7 @@ walletLedgerSchema.index(
 
 walletLedgerSchema.index(
   { organisationId: 1, idempotencyKey: 1 },
-  { unique: true, sparse: true, name: 'org_idempotency_idx' }
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string', $gt: '' } }, name: 'org_idempotency_idx_v2' }
 );
 
 const WalletLedger =

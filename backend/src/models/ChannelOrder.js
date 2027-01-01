@@ -286,7 +286,7 @@ channelOrderSchema.index({ organisationId: 1, cafeId: 1, status: 1, receivedAt: 
 channelOrderSchema.index({ organisationId: 1, cafeId: 1, channel: 1, status: 1 });
 channelOrderSchema.index(
   { organisationId: 1, cafeId: 1, idempotencyKey: 1 },
-  { unique: true, sparse: true }
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string', $gt: '' } }, name: 'org_cafe_idempotency_v2' }
 );
 
 const ChannelOrder =

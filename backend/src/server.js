@@ -651,6 +651,9 @@ async function startServer() {
       environment.mongodbMinPoolSize,
   });
 
+  const { replaceSparseIndexes } = require('./config/replaceSparseIndexes');
+  await replaceSparseIndexes();
+
   // Explicit infrastructure initialization: Redis & distributed services
   await initializeDistributedInfrastructure(environment);
 

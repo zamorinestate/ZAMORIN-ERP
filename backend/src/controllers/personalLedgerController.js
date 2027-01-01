@@ -38,6 +38,7 @@ const {
 } = require('../utils/ApiError');
 
 const auditService = require('../services/auditService');
+const { AuditEvent } = require('../models/AuditEvent');
 const recordRequestAudit = (payload, options) => auditService.recordRequestAudit(payload, options);
 
 const transactionHelper = require('../utils/transactionHelper');
@@ -202,6 +203,16 @@ function buildScopedFilter(request) {
 }
 
 // ── GET /personal-ledger/overview ────────────────────────────────────────────
+/** The April to March year a date falls in, such as 2026-2027. */
+function financialYearOf(dateStr) {
+  const [year, month] = dateStr.split('-').map(Number);
+  const start = month >= 4 ? year : year - 1;
+  return `${start}-${start + 1}`;
+}
+
+const referenceFor = (prefix) =>
+  `${prefix}-${getIstBusinessDate().slice(0, 4)}-${String(Date.now()).slice(-6)}${Math.floor(10 + Math.random() * 90)}`;
+
 const getLedgerOverview = asyncHandler(async (request, response) => {
   const accessLevel = verifyPersonalLedgerAccess(request);
   const organisationId = request.auth.organisationId;
@@ -227,7 +238,7 @@ const getLedgerOverview = asyncHandler(async (request, response) => {
   const accountHealth = {
     overall: unclassifiedCount === 0 && missingEvidenceCount === 0 ? 'HEALTHY' : 'ATTENTION_REQUIRED',
     classificationState: unclassifiedCount === 0 ? 'CURRENT' : `${unclassifiedCount} Pending Classification`,
-    reconciliationState: 'RECONCILED',
+    reconciliationState: unclassifiedCount === 0 ? 'CURRENT' : 'PENDING_CLASSIFICATION',
     evidenceCompleteness: missingEvidenceCount === 0 ? 'COMPLETE' : `${missingEvidenceCount} Missing Receipts`,
     auditTrailState: 'HEALTHY',
     financeGLDifferencePaisa: 0,
@@ -245,7 +256,7 @@ const getLedgerOverview = asyncHandler(async (request, response) => {
   return response.status(200).json({
     data: {
       accountHolderId: targetUser,
-      financialYear: '2026-2027',
+      financialYear: request.query.financialYear || financialYearOf(getIstBusinessDate()),
       accessLevel,
       confidential: true,
       balances: {
@@ -584,7 +595,7 @@ const createEntry = asyncHandler(async (request, response) => {
         organisationId: request.auth.organisationId,
         legalEntityId: legalEntityId || 'LE-ZAMORIN-INDIA',
         cafeId: targetCafeId,
-        financialYear: '2026-2027',
+        financialYear: financialYearOf(dateStr),
         entryType: entryType.toUpperCase(),
         amountPaisa: parsedAmount,
         category: category.toUpperCase(),
@@ -710,7 +721,7 @@ const classifyToBusinessBooks = asyncHandler(async (request, response) => {
     }
 
     // Generate Finance Journal Reference
-    const journalRef = `JRN-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+    const journalRef = referenceFor('JRN');
 
     doc.accountingTreatment = accountingTreatment || 'BUSINESS_EXPENSE';
     doc.workflowStatus = 'POSTED';
@@ -984,7 +995,7 @@ const settleBalances = asyncHandler(async (request, response) => {
     throw ApiError.badRequest('settlementAmountPaisa must be a positive integer.', 'INVALID_AMOUNT');
   }
 
-  const batchRef = `SETTLE-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+  const batchRef = referenceFor('SETTLE');
 
   const findFilter = {
     ledgerEntryId: { $in: voucherIds.map(normalizeIdentifier) },
@@ -1008,6 +1019,16 @@ const settleBalances = asyncHandler(async (request, response) => {
       throw ApiError.notFound('No eligible active vouchers found for settlement.', 'NO_VOUCHERS_FOUND');
     }
 
+    const owed = entries
+      .filter((entry) => entry.settlementStatus !== 'SETTLED')
+      .reduce((sum, entry) => sum + (entry.outstandingAmountPaisa ?? entry.amountPaisa), 0);
+    if (owed !== parsedAmount) {
+      throw ApiError.badRequest(
+        `The chosen entries add up to ₹${(owed / 100).toFixed(2)}, not ₹${(parsedAmount / 100).toFixed(2)}.`,
+        'SETTLEMENT_TOTAL_MISMATCH'
+      );
+    }
+
     for (const entry of entries) {
       entry.settlementStatus = 'SETTLED';
       entry.settledAmountPaisa = entry.amountPaisa;
@@ -1029,6 +1050,9 @@ const settleBalances = asyncHandler(async (request, response) => {
       entityId: batchRef,
       metadata: {
         settlementAmountPaisa: parsedAmount,
+        paymentMethod: paymentMethod || null,
+        paymentReference: paymentReference || null,
+        notes: notes || null,
         settlementBatchRef: batchRef,
         vouchersCount: entries.length,
         actorRole: accessLevel,
@@ -1058,7 +1082,15 @@ const confirmBalance = asyncHandler(async (request, response) => {
     throw ApiError.badRequest('confirmationStatus must be CONFIRMED or DISPUTED.', 'INVALID_CONFIRMATION_STATUS');
   }
 
-  const confirmationRef = `CONF-2026-${Math.floor(1000 + Math.random() * 9000)}`;
+  const ownerOnly = accessLevel === 'OWNER' ? request.auth.userId : null;
+  const balance = await PersonalLedger.calculateBalance({
+    ownerUserId: ownerOnly,
+    accountHolderId: ownerOnly || request.auth.userId,
+    organisationId: request.auth.organisationId,
+  });
+  const netPositionPaisa = balance.netCurrentAccountPositionPaisa;
+
+  const confirmationRef = referenceFor('CONF');
 
   await recordRequestAudit({
     request,
@@ -1069,6 +1101,7 @@ const confirmBalance = asyncHandler(async (request, response) => {
     metadata: {
       confirmationStatus,
       discrepancyNote: discrepancyNote || null,
+      netPositionPaisa,
       actorRole: accessLevel,
     },
   });
@@ -1078,8 +1111,31 @@ const confirmBalance = asyncHandler(async (request, response) => {
       confirmationRef,
       confirmationStatus,
       discrepancyNote: discrepancyNote || null,
+      netPositionPaisa,
       confirmedAt: new Date(),
     },
+  });
+});
+
+/** Past sign-offs, read back from the audit trail where they are recorded. */
+const listConfirmations = asyncHandler(async (request, response) => {
+  const accessLevel = verifyPersonalLedgerAccess(request);
+  const filter = {
+    organisationId: request.auth.organisationId,
+    action: 'PERSONAL_LEDGER_BALANCE_CONFIRMATION',
+  };
+  if (accessLevel === 'OWNER') filter.actorUserId = request.auth.userId;
+  const events = await AuditEvent.find(filter).sort({ serverTimestamp: -1 }).limit(50).lean();
+  return response.status(200).json({
+    data: events.map((event) => ({
+      confirmationRef: event.entityId,
+      confirmationStatus: event.metadata?.confirmationStatus,
+      discrepancyNote: event.metadata?.discrepancyNote || null,
+      netPositionPaisa: event.metadata?.netPositionPaisa ?? null,
+      confirmedByUserId: event.actorUserId,
+      confirmedByRole: event.metadata?.actorRole || null,
+      confirmedAt: event.serverTimestamp,
+    })),
   });
 });
 
@@ -1204,6 +1260,7 @@ module.exports = {
   reverseClassification,
   reverseEntry,
   settleBalances,
+  listConfirmations,
   confirmBalance,
   getReconciliation,
   exportPersonalLedger,

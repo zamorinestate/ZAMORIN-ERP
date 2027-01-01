@@ -28,7 +28,13 @@ const SENSITIVE_FIELD_PATTERNS = [
   /account.?number/i,
   /government.?id/i,
   /aadhaar/i,
-  /pan/i,
+  // Tax PAN in any spelling (pan, panNumber, vendorPan, PAN_NO), without hiding
+  // ordinary words that contain the letters, such as company or discrepancy.
+  /(^|[_\s.-])pan($|[_\s.-])/i,
+  /^pan(?=[A-Z])/,
+  /Pan(?=[A-Z_\d]|$)/,
+  /PAN/,
+  /pan[_\s-]?(number|no|card)$/i,
 ];
 
 function normalizeIdentifier(value) {

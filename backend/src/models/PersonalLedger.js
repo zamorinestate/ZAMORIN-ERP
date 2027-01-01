@@ -514,9 +514,9 @@ personalLedgerSchema.index(
     idempotencyKey: 1,
   },
   {
-    name: 'org_idempotency_key',
+    name: 'org_idempotency_key_v2',
     unique: true,
-    sparse: true,
+    partialFilterExpression: { idempotencyKey: { $type: 'string', $gt: '' } },
   }
 );
 
@@ -526,9 +526,9 @@ personalLedgerSchema.index(
     externalReference: 1,
   },
   {
-    name: 'org_external_reference_unique',
+    name: 'org_external_reference_unique_v2',
     unique: true,
-    sparse: true,
+    partialFilterExpression: { externalReference: { $type: 'string', $gt: '' } },
   }
 );
 
@@ -715,8 +715,8 @@ personalLedgerSchema.statics.calculateBalance =
     let dueFromOwnerPaisa = 0;
 
     for (const row of directionResult) {
-      if (row._id === 'DUE_TO_OWNER') dueToOwnerPaisa = row.totalOutstandingPaisa || row.totalAmountPaisa;
-      if (row._id === 'DUE_FROM_OWNER') dueFromOwnerPaisa = row.totalOutstandingPaisa || row.totalAmountPaisa;
+      if (row._id === 'DUE_TO_OWNER') dueToOwnerPaisa = row.totalOutstandingPaisa ?? row.totalAmountPaisa;
+      if (row._id === 'DUE_FROM_OWNER') dueFromOwnerPaisa = row.totalOutstandingPaisa ?? row.totalAmountPaisa;
     }
 
     return {

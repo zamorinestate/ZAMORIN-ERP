@@ -12,12 +12,21 @@ let liveOverview = null;
 let liveEntries = null;
 let activeTab = "journal"; // 'journal' | 'review' | 'reimbursements' | 'funding' | 'reconciliation' | 'confirmations' | 'audit'
 let selectedAccount = "OWNER_CURRENT_ACCOUNT";
-let selectedPeriod = "2026-2027";
+const fyStart = (() => {
+  const [y, m] = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).split("-").map(Number);
+  return m >= 4 ? y : y - 1;
+})();
+const currentFy = `${fyStart}-${fyStart + 1}`;
+const previousFy = `${fyStart - 1}-${fyStart}`;
+let selectedPeriod = currentFy;
+let confirmations = null;
+let cafes = [];
+let loadFailed = false;
 let privacyModeActive = false;
 let searchQuery = "";
 let activeFilterTreatment = "ALL";
 
-const SAMPLE_OVERVIEW = {
+const EMPTY_OVERVIEW = {
   accountHolderId: "",
   financialYear: "",
   accessLevel: "",
@@ -47,8 +56,6 @@ const SAMPLE_OVERVIEW = {
   },
   availableAccounts: [],
 };
-
-const SAMPLE_ENTRIES = [];
 
 function escapeHtml(str) {
   if (typeof str !== "string") return "";
@@ -82,8 +89,8 @@ function formatCategoryName(cat) {
 
 function formatPaymentSource(src) {
   const map = {
-    PERSONAL_CARD: "Personal Card (HDFC)",
-    COMPANY_CARD: "Company Corp Card (ICICI)",
+    PERSONAL_CARD: "Personal Card",
+    COMPANY_CARD: "Company Corp Card",
     PERSONAL_BANK: "Personal NetBanking / UPI",
     COMPANY_BANK: "Company Current Account",
     PETTY_CASH: "Cash in Hand",
@@ -117,8 +124,8 @@ export function renderLedger() {
   const isPrimaryMaster = auth.role === "MASTER" && auth.isPrimaryMaster;
   const isOwner = auth.role === "OWNER";
 
-  const overview = liveOverview || SAMPLE_OVERVIEW;
-  const entries = liveEntries || SAMPLE_ENTRIES;
+  const overview = liveOverview || EMPTY_OVERVIEW;
+  const entries = liveEntries || [];
 
   const dueTo = overview.balances.dueToOwnerPaisa;
   const dueFrom = overview.balances.dueFromOwnerPaisa;
@@ -131,7 +138,6 @@ export function renderLedger() {
         <div>
           <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 4px; flex-wrap: wrap;">
             <h1 class="page-title" style="font-size: 26px; font-weight: 700; margin: 0; color: var(--ink);">Personal Ledger &amp; Owner Account</h1>
-            <span class="z-badge" style="background:rgba(180,83,9,0.12); color:#b45309; font-weight:600; font-size:12px; padding:4px 10px; border-radius:12px;">SCR-026 LEDGER</span>
             <span class="z-badge" style="background:rgba(201,154,92,0.2); color:#c99a5c; font-weight:800; font-size:11px; padding:4px 8px; border-radius:12px;">CONFIDENTIAL</span>
           </div>
           <p class="page-subtitle" style="font-size: 14px; color: var(--muted); margin: 4px 0 0;">
@@ -169,8 +175,8 @@ export function renderLedger() {
           <div style="display: flex; align-items: center; gap: 6px;">
             <label for="pl-period-select" style="font-size: 11.5px; font-weight: 700; color: var(--muted, #6b7280); text-transform: uppercase; letter-spacing: 0.5px;">Period:</label>
             <select id="pl-period-select" class="z-input" style="font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 6px; border: 1px solid var(--border, #d1d5db); background: var(--surface, #fff); cursor: pointer;">
-              <option value="2026-2027" ${selectedPeriod === "2026-2027" ? "selected" : ""}>FY 2026-2027 (Current)</option>
-              <option value="2025-2026" ${selectedPeriod === "2025-2026" ? "selected" : ""}>FY 2025-2026</option>
+              <option value="${currentFy}" ${selectedPeriod === currentFy ? "selected" : ""}>FY ${currentFy} (Current)</option>
+              <option value="${previousFy}" ${selectedPeriod === previousFy ? "selected" : ""}>FY ${previousFy}</option>
               <option value="ALL" ${selectedPeriod === "ALL" ? "selected" : ""}>All Fiscal Periods</option>
             </select>
           </div>
@@ -238,7 +244,6 @@ export function renderLedger() {
               <span style="font-size: 16px;">⚡</span>
               <h3 style="font-size: 14px; font-weight: 700; margin: 0; color: #92400e;">Requires Attention (${overview.actionCentre.unclassifiedTransactions + overview.actionCentre.missingEvidenceCount})</h3>
             </div>
-            <span style="font-size: 11.5px; color: #b45309; font-weight: 600;">Finance GL: ₹0 Difference</span>
           </div>
           <div style="display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: #78350f;">
             ${overview.actionCentre.unclassifiedTransactions > 0 ? `
@@ -272,7 +277,7 @@ export function renderLedger() {
           </div>
           <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; font-size: 12px;">
             <div style="color: var(--muted, #6b7280);">Classification: <strong style="color: var(--ink, #1f2937);">${overview.accountHealth.classificationState}</strong></div>
-            <div style="color: var(--muted, #6b7280);">GL Reconciliation: <strong style="color: #059669;">${overview.accountHealth.reconciliationState} (₹0 Diff)</strong></div>
+            <div style="color: var(--muted, #6b7280);">Waiting to classify: <strong>${overview.actionCentre?.unclassifiedTransactions ?? 0}</strong></div>
             <div style="color: var(--muted, #6b7280);">Evidence: <strong style="color: var(--ink, #1f2937);">${overview.accountHealth.evidenceCompleteness}</strong></div>
             <div style="color: var(--muted, #6b7280);">Audit Trail: <strong style="color: #059669;">${overview.accountHealth.auditTrailState}</strong></div>
           </div>
@@ -295,7 +300,7 @@ export function renderLedger() {
           <span>🤝</span> <span>Funding &amp; Director Loans</span>
         </button>
         <button class="tab-btn ${activeTab === 'reconciliation' ? 'active' : ''}" data-pl-tab="reconciliation" type="button" style="display:inline-flex; align-items:center; gap:6px;">
-          <span>🔄</span> <span>GL Reconciliation</span>
+          <span>🔄</span> <span>Checks</span>
         </button>
         <button class="tab-btn ${activeTab === 'confirmations' ? 'active' : ''}" data-pl-tab="confirmations" type="button" style="display:inline-flex; align-items:center; gap:6px;">
           <span>✍️</span> <span>Balance Confirmations</span>
@@ -507,7 +512,7 @@ function renderReviewQueue(entries, isPrimaryMaster, isOwner) {
                   </div>
                 </div>
 
-                <button class="z-btn z-btn-sm z-btn-primary" data-classify-txn="${e.ledgerEntryId}" type="button">Classify to GL →</button>
+                <button class="z-btn z-btn-sm z-btn-primary" data-classify-txn="${e.ledgerEntryId}" type="button">Classify</button>
               </div>
             </div>
           `).join("")}
@@ -603,7 +608,7 @@ function renderFundingTab(entries, isPrimaryMaster) {
           </p>
         </div>
         <span class="z-badge z-badge-warning" style="font-size: 11px; font-weight: 700; padding: 4px 8px;">
-          Section 185 / 186 Governed
+          Ask your accountant about Section 185 and 186
         </span>
       </div>
 
@@ -663,44 +668,25 @@ function renderFundingTab(entries, isPrimaryMaster) {
 
 // ── Tab 5: Reconciliation ────────────────────────────────────────────────────
 function renderReconciliationTab(overview, entries) {
-  const dueTo = overview.balances.dueToOwnerPaisa;
-  const dueFrom = overview.balances.dueFromOwnerPaisa;
-  const netSubledger = dueTo - dueFrom;
-
+  const active = entries.filter((e) => e.status === "ACTIVE");
+  const sum = (list) => list.reduce((total, e) => total + (e.amountPaisa || 0), 0);
+  const rows = [
+    ["Waiting for classification", active.filter((e) => e.workflowStatus === "SUBMITTED")],
+    ["Without a receipt", active.filter((e) => e.category === "BUSINESS_EXPENSE_PAID_PERSONALLY" && !(e.evidence || []).length)],
+    ["Not settled yet", active.filter((e) => e.settlementStatus !== "SETTLED")],
+    ["Settled", active.filter((e) => e.settlementStatus === "SETTLED")],
+  ];
   return `
-    <div class="z-card" style="padding: 24px; background: var(--surface, #ffffff); border-radius: 8px;">
-      <div style="margin-bottom: 20px;">
-        <h3 style="font-size: 16px; font-weight: 700; margin: 0 0 4px; color: var(--ink, #1f2937);">Finance Control-Account Reconciliation</h3>
-        <p style="font-size: 13px; color: var(--muted, #6b7280); margin: 0;">
-          3-Way reconciliation between Personal Sub-Ledger, General Ledger Control Account, and Bank/Payment Evidence.
-        </p>
-      </div>
-
-      <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-bottom: 24px;">
-        <div style="padding: 16px; border: 1px solid var(--border, #e5e7eb); border-radius: 8px; background: #fafafa;">
-          <div style="font-size: 12px; color: var(--muted, #6b7280); text-transform: uppercase;">Sub-Ledger Net Balance</div>
-          <div style="font-size: 22px; font-weight: 800; color: #b45309; font-family: var(--font-mono, monospace); margin: 4px 0;">
-            ${formatInrPaise(netSubledger)}
-          </div>
-          <div style="font-size: 11.5px; color: #059669;">From ${entries.length} verified transactions</div>
-        </div>
-
-        <div style="padding: 16px; border: 1px solid var(--border, #e5e7eb); border-radius: 8px; background: #fafafa;">
-          <div style="font-size: 12px; color: var(--muted, #6b7280); text-transform: uppercase;">Finance GL Control Balance</div>
-          <div style="font-size: 22px; font-weight: 800; color: #b45309; font-family: var(--font-mono, monospace); margin: 4px 0;">
-            ${formatInrPaise(netSubledger)}
-          </div>
-          <div style="font-size: 11.5px; color: #059669;">Account 2100 (Owner Current Account)</div>
-        </div>
-
-        <div style="padding: 16px; border: 1px solid #a7f3d0; border-radius: 8px; background: #ecfdf5;">
-          <div style="font-size: 12px; color: #065f46; text-transform: uppercase; font-weight: 600;">Reconciliation Variance</div>
-          <div style="font-size: 22px; font-weight: 800; color: #059669; font-family: var(--font-mono, monospace); margin: 4px 0;">
-            ₹0.00
-          </div>
-          <div style="font-size: 11.5px; color: #065f46; font-weight: 600;">✓ Sub-Ledger &amp; GL are in 100% mathematical balance</div>
-        </div>
-      </div>
+    <div class="z-card" style="padding: 24px; border-radius: 8px;">
+      <h3 style="font-size: 16px; font-weight: 700; margin: 0 0 4px; color: var(--ink);">What still needs attention</h3>
+      <p style="font-size: 13px; color: var(--muted); margin: 0 0 16px;">
+        Counted from the ${active.length} ${active.length === 1 ? "entry" : "entries"} in this period. Net position: <strong>${formatInrPaise(overview.balances.netCurrentAccountPositionPaisa)}</strong>.
+      </p>
+      <table class="z-data-table" style="width: 100%; font-size: 13px;">
+        <thead><tr><th style="text-align:left;">Check</th><th style="text-align:right;">Entries</th><th style="text-align:right;">Amount</th></tr></thead>
+        <tbody>${rows.map(([label, list]) => `<tr><td>${label}</td><td style="text-align:right;">${list.length}</td><td style="text-align:right;">${formatInrPaise(sum(list))}</td></tr>`).join("")}</tbody>
+      </table>
+      <p style="font-size: 12px; color: var(--muted); margin: 14px 0 0;">Compare the settled amount with the company bank statement. The app has no bank feed, so it cannot do that check for you.</p>
     </div>
   `;
 }
@@ -713,38 +699,23 @@ function renderConfirmationsTab(overview, isOwner) {
         <div>
           <h3 style="font-size: 16px; font-weight: 700; margin: 0 0 4px; color: var(--ink, #1f2937);">Owner Periodic Balance Confirmations</h3>
           <p style="font-size: 13px; color: var(--muted, #6b7280); margin: 0;">
-            Formal monthly and annual sign-offs acknowledging stated company-owner balances under Companies Act standard governance.
+            Each time the owner or master agrees (or disagrees) with the balance, it is recorded here.
           </p>
         </div>
         <button class="z-btn z-btn-primary" id="pl-sign-period-btn" type="button">+ Sign Period Confirmation</button>
       </div>
 
       <div style="display: grid; gap: 12px;">
-        <div style="display: flex; justify-content: space-between; align-items: center; padding: 16px; border: 1px solid #a7f3d0; border-radius: 8px; background: #f0fdf4;">
-          <div>
-            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
-              <strong style="color: #065f46; font-size: 14px;">July 2026 Monthly Balance Sign-Off</strong>
-              <span class="z-badge z-badge-success" style="font-size: 10px;">CONFIRMED</span>
-            </div>
-            <div style="font-size: 12px; color: #047857;">
-              Confirmed Net Position: <strong>₹62,500.00 (Due to Owner)</strong> · Signed by: Primary Master &amp; Owner on 31-Jul-2026
-            </div>
+        ${(confirmations || []).map((c) => `
+        <div style="padding: 16px; border: 1px solid var(--line); border-radius: 8px;">
+          <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
+            <strong style="font-size: 14px;">${new Date(c.confirmedAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Kolkata" })}</strong>
+            <span class="z-badge ${c.confirmationStatus === "CONFIRMED" ? "z-badge-success" : "z-badge-warning"}" style="font-size: 10px;">${c.confirmationStatus === "CONFIRMED" ? "CONFIRMED" : "DISPUTED"}</span>
           </div>
-          <button class="z-btn z-btn-xs z-btn-secondary" type="button" onclick="window.print()">Print Certificate</button>
-        </div>
-
-        <div style="display: flex; justify-content: space-between; align-items: center; padding: 16px; border: 1px solid var(--border, #e5e7eb); border-radius: 8px; background: #fafafa;">
-          <div>
-            <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 4px;">
-              <strong style="color: var(--ink, #1f2937); font-size: 14px;">June 2026 Monthly Balance Sign-Off</strong>
-              <span class="z-badge z-badge-success" style="font-size: 10px;">CONFIRMED</span>
-            </div>
-            <div style="font-size: 12px; color: var(--muted, #6b7280);">
-              Confirmed Net Position: <strong>₹50,000.00 (Due to Owner)</strong> · Signed on 30-Jun-2026
-            </div>
+          <div style="font-size: 12px; color: var(--muted);">
+            ${c.netPositionPaisa == null ? "" : `Net position: <strong>${formatInrPaise(Math.abs(c.netPositionPaisa))}</strong> ${c.netPositionPaisa >= 0 ? "due to owner" : "due from owner"}. `}Signed by ${escapeHtml(c.confirmedByUserId || "")}${c.discrepancyNote ? `. Note: ${escapeHtml(c.discrepancyNote)}` : ""}
           </div>
-          <button class="z-btn z-btn-xs z-btn-secondary" type="button" onclick="window.print()">Print Certificate</button>
-        </div>
+        </div>`).join("") || `<p style="font-size: 13px; color: var(--muted); margin: 0;">${confirmations === null ? "Loading sign-offs…" : "No balance has been signed off yet."}</p>`}
       </div>
     </div>
   `;
@@ -781,7 +752,7 @@ function renderAuditReportsTab(entries, overview, isPrimaryMaster, isOwner) {
           <p style="font-size: 12px; color: var(--muted, #6b7280); margin: 0 0 10px;">
             Director declaration affirming funds advanced are personal and not borrowed from others.
           </p>
-          <span class="z-badge z-badge-success" style="font-size: 10.5px;">✓ All Declarations Verified</span>
+          <span class="z-badge z-badge-success" style="font-size: 10.5px;">Recorded entries</span>
         </div>
       </div>
     </div>
@@ -813,7 +784,7 @@ function openRecordTransactionModal(root) {
             </div>
             <div>
               <label style="font-weight: 600; display: block; margin-bottom: 4px;">Business Date *</label>
-              <input type="date" id="pl-input-date" class="z-input" value="${new Date().toISOString().split('T')[0]}" style="width: 100%; padding: 8px;" required>
+              <input type="date" id="pl-input-date" class="z-input" value="${new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })}" style="width: 100%; padding: 8px;" required>
             </div>
           </div>
 
@@ -831,9 +802,9 @@ function openRecordTransactionModal(root) {
             <div>
               <label style="font-weight: 600; display: block; margin-bottom: 4px;">Payment Source *</label>
               <select id="pl-input-source" class="z-input" style="width: 100%; padding: 8px;">
-                <option value="PERSONAL_CARD">Personal Credit / Debit Card (HDFC)</option>
+                <option value="PERSONAL_CARD">Personal Credit / Debit Card</option>
                 <option value="PERSONAL_BANK">Personal UPI / NetBanking</option>
-                <option value="COMPANY_CARD">Company Corporate Card (ICICI)</option>
+                <option value="COMPANY_CARD">Company Corporate Card</option>
                 <option value="COMPANY_BANK">Company Current Account</option>
               </select>
             </div>
@@ -867,7 +838,7 @@ function openRecordTransactionModal(root) {
         category: cat,
         entryType: isDueToOwner ? "CREDIT" : "DEBIT",
         amountPaisa,
-        businessDate: dt || new Date().toISOString().split("T")[0],
+        businessDate: dt || new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }),
         description: desc.trim(),
         businessPurpose: purp ? purp.trim() : "General business allocation",
         paymentSource: src,
@@ -889,8 +860,9 @@ function openRecordTransactionModal(root) {
 }
 
 function openClassifyModal(txnId, root) {
-  const entries = liveEntries || SAMPLE_ENTRIES;
-  const entry = entries.find((e) => e.ledgerEntryId === txnId) || entries[0];
+  const entries = liveEntries || [];
+  const entry = entries.find((e) => e.ledgerEntryId === txnId);
+  if (!entry) return;
 
   openModal({
     title: `Classify to Business Books — ${entry.voucherNumber || entry.ledgerEntryId}`,
@@ -931,9 +903,7 @@ function openClassifyModal(txnId, root) {
             <label style="font-weight: 600; display: block; margin-bottom: 4px;">Attributed Café Location (Optional)</label>
             <select id="pl-classify-cafe" class="z-input" style="width: 100%; padding: 8px;">
               <option value="GLOBAL">Global Portfolio (Head Office)</option>
-              <option value="CAFE-001">Calicut Flagship Roastery</option>
-              <option value="CAFE-002">Kochi Seaport Branch</option>
-              <option value="CAFE-003">Bangalore Central</option>
+              ${cafes.map((c) => `<option value="${escapeHtml(c.cafeId)}">${escapeHtml(c.name || c.cafeId)}</option>`).join("")}
             </select>
           </div>
 
@@ -1005,7 +975,7 @@ function openReverseModal(txnId, root) {
 }
 
 function openInspectTransactionDrawer(txnId) {
-  const entries = liveEntries || SAMPLE_ENTRIES;
+  const entries = liveEntries || [];
   const e = entries.find((item) => item.ledgerEntryId === txnId) || entries[0];
 
   openModal({
@@ -1056,7 +1026,7 @@ function openInspectTransactionDrawer(txnId) {
 }
 
 function openNetDecompositionModal() {
-  const overview = liveOverview || SAMPLE_OVERVIEW;
+  const overview = liveOverview || EMPTY_OVERVIEW;
   const net = overview.balances.netCurrentAccountPositionPaisa;
 
   openModal({
@@ -1093,9 +1063,13 @@ function openNetDecompositionModal() {
 }
 
 function openSettleModal(root) {
-  const entries = liveEntries || SAMPLE_ENTRIES;
+  const entries = liveEntries || [];
   const unsettledReimbursements = entries.filter((e) => e.status === "ACTIVE" && e.direction === "DUE_TO_OWNER" && e.settlementStatus !== "SETTLED");
-  const defaultTotalPaisa = unsettledReimbursements.reduce((sum, e) => sum + e.amountPaisa, 0);
+  const defaultTotalPaisa = unsettledReimbursements.reduce((sum, e) => sum + (e.outstandingAmountPaisa || e.amountPaisa), 0);
+  if (unsettledReimbursements.length === 0) {
+    showToast("Nothing is waiting to be settled.", "info");
+    return;
+  }
 
   openModal({
     title: "Settle Balances — Owner Disbursements & Recoveries",
@@ -1108,13 +1082,13 @@ function openSettleModal(root) {
         <form id="settle-pl-form" style="display: grid; gap: 12px;">
           <div>
             <label style="font-weight: 600; display: block; margin-bottom: 4px;">Settlement Amount (₹ INR) *</label>
-            <input type="number" id="pl-settle-amount" class="z-input" min="1" step="any" value="${(defaultTotalPaisa / 100) || 12500}" style="width: 100%; padding: 8px;" required>
+            <input type="number" id="pl-settle-amount" class="z-input" min="1" step="any" value="${defaultTotalPaisa / 100}" readonly style="width: 100%; padding: 8px;" required>
           </div>
 
           <div>
             <label style="font-weight: 600; display: block; margin-bottom: 4px;">Disbursement Payment Source *</label>
             <select id="pl-settle-source" class="z-input" style="width: 100%; padding: 8px;">
-              <option value="COMPANY_BANK">Company Primary Bank Account (HDFC/ICICI)</option>
+              <option value="COMPANY_BANK">Company Primary Bank Account</option>
               <option value="COMPANY_UPI">Company Business UPI</option>
               <option value="PETTY_CASH">Central Office Petty Cash</option>
             </select>
@@ -1122,7 +1096,7 @@ function openSettleModal(root) {
 
           <div>
             <label style="font-weight: 600; display: block; margin-bottom: 4px;">Bank Reference / UTR *</label>
-            <input type="text" id="pl-settle-ref" class="z-input" placeholder="e.g. UTR-2026-SETTLE-0912" value="" style="width: 100%; padding: 8px;" required>
+            <input type="text" id="pl-settle-ref" class="z-input" placeholder="From the bank message" value="" style="width: 100%; padding: 8px;" required>
           </div>
 
           <div>
@@ -1155,7 +1129,7 @@ function openSettleModal(root) {
 
       try {
         await apiPost("/personal-ledger/settlements", {
-          voucherIds: voucherIds.length > 0 ? voucherIds : ["PL-20260814-0001"],
+          voucherIds,
           settlementAmountPaisa,
           paymentMethod: sourceVal,
           paymentReference: refVal,
@@ -1172,7 +1146,7 @@ function openSettleModal(root) {
 }
 
 function openConfirmBalanceModal(root) {
-  const overview = liveOverview || SAMPLE_OVERVIEW;
+  const overview = liveOverview || EMPTY_OVERVIEW;
   const net = overview.balances.netCurrentAccountPositionPaisa;
 
   openModal({
@@ -1310,7 +1284,7 @@ function downloadJournalCsv(entries) {
     sanitizeCsvCell(e.status || "ACTIVE"),
   ]);
 
-  exportGrid({ headers, rows, title: "Zamorin_Personal_SubLedger", filename: `Zamorin_Personal_SubLedger_${new Date().toISOString().split("T")[0]}` });
+  exportGrid({ headers, rows, title: "Zamorin_Personal_SubLedger", filename: `Zamorin_Personal_SubLedger_${new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })}` });
   showToast("Personal Sub-Ledger downloaded (XLSX) successfully.", "success");
 }
 
@@ -1329,7 +1303,7 @@ function downloadDpt3Pack(entries) {
     "Category",
     "Amount (INR)",
     "Declaration Received",
-    "Source of Funds Verified",
+    "Source of Funds",
     "Deposit Rules Treatment",
     "Finance Reference",
   ];
@@ -1339,31 +1313,31 @@ function downloadDpt3Pack(entries) {
     sanitizeCsvCell(l.accountHolderId),
     sanitizeCsvCell(formatCategoryName(l.category)),
     ((l.amountPaisa || 0) / 100).toFixed(2),
-    `"YES (Declaration Received)"`,
-    `"VERIFIED (Non-Borrowed Funds)"`,
-    `"EXEMPTED DEPOSIT (Rule 2(1)(c)(viii))"`,
+    "To be confirmed",
+    "To be confirmed",
+    "To be confirmed by your accountant",
     sanitizeCsvCell(l.financeJournalRef || "Pending"),
   ]);
-  exportGrid({ headers, rows, title: "Zamorin_DPT3_Statutory_Disclosure", filename: `Zamorin_DPT3_Statutory_Disclosure_${new Date().toISOString().split("T")[0]}` });
-  showToast("DPT-3 Statutory Disclosure Pack downloaded.", "success");
+  exportGrid({ headers, rows, title: "Zamorin_DPT3_Statutory_Disclosure", filename: `Zamorin_DPT3_Statutory_Disclosure_${new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })}` });
+  showToast("List of owner loans downloaded. Ask your accountant to confirm the blank points.", "success");
 }
 
 function openCertifiedBalanceCertificateModal(overview) {
-  const ov = overview || SAMPLE_OVERVIEW;
+  const ov = overview || EMPTY_OVERVIEW;
   const net = ov.balances.netCurrentAccountPositionPaisa;
   const today = new Date().toLocaleDateString("en-IN", { day: "2-digit", month: "short", year: "numeric" });
 
   openModal({
-    title: "📜 Certified Owner Balance Certificate",
+    title: "📜 Owner Balance Statement",
     content: `
       <div id="pl-certificate-print-area" style="font-size: 13px; padding: 10px; line-height: 1.6;">
         <div style="text-align: center; border-bottom: 2px solid var(--gold, #b45309); padding-bottom: 12px; margin-bottom: 16px;">
           <h2 style="font-size: 20px; font-weight: 800; color: var(--gold, #b45309); margin: 0;">ZAMORIN CAFÉ &amp; ROASTERY</h2>
           <div style="font-size: 11.5px; font-weight: 600; color: var(--muted, #6b7280); text-transform: uppercase; letter-spacing: 1px;">
-            Executive Sub-Ledger Certification &amp; Balance Verification
+            Owner account balance statement
           </div>
           <div style="font-size: 12px; color: var(--ink, #1f2937); margin-top: 4px;">
-            Legal Entity: <strong>LE-ZAMORIN-INDIA</strong> · Financial Year: <strong>${ov.financialYear || "2026-2027"}</strong>
+            Financial Year: <strong>${selectedPeriod === "ALL" ? "All years" : ov.financialYear || currentFy}</strong>
           </div>
         </div>
 
@@ -1372,12 +1346,12 @@ function openCertifiedBalanceCertificateModal(overview) {
             <div>Account Holder: <strong>${escapeHtml(ov.accountHolderId || "Authorized Owner")}</strong></div>
             <div>Verification Date: <strong>${today}</strong></div>
             <div>Access Governance: <strong>RESTRICTED / CONFIDENTIAL</strong></div>
-            <div>Sub-Ledger Integrity: <strong style="color: #059669;">100% RECONCILED (₹0 Variance)</strong></div>
+            <div>Entries waiting for classification: <strong>${ov.actionCentre?.unclassifiedTransactions ?? 0}</strong></div>
           </div>
         </div>
 
         <div style="border: 1px solid #a7f3d0; background: #ecfdf5; border-radius: 8px; padding: 16px; margin-bottom: 16px; text-align: center;">
-          <div style="font-size: 12px; color: #065f46; font-weight: 700; text-transform: uppercase;">Certified Net Current Account Position</div>
+          <div style="font-size: 12px; color: #065f46; font-weight: 700; text-transform: uppercase;">Net Current Account Position</div>
           <div style="font-size: 28px; font-weight: 800; font-family: var(--font-mono, monospace); color: #059669; margin: 6px 0;">
             ${net >= 0 ? "+" : ""}${formatInrPaise(net)}
           </div>
@@ -1402,7 +1376,7 @@ function openCertifiedBalanceCertificateModal(overview) {
         </div>
 
         <div style="border-top: 1px dashed var(--border, #e5e7eb); padding-top: 12px; font-size: 11.5px; color: var(--muted, #6b7280);">
-          This certificate is generated from authoritative ERP sub-ledger entries under Section 185/186 governance rules. Tampering or unauthorized alteration is strictly prohibited.
+          This statement is made from the entries recorded in this ledger. It is not an audited certificate.
         </div>
       </div>
     `,
@@ -1426,25 +1400,29 @@ async function fetchLedgerFromServer(root) {
   }
   const qs = queryParams.toString() ? `?${queryParams.toString()}` : "";
 
-  try {
-    const overviewRes = await apiGet(`/personal-ledger/overview${qs}`);
-    if (overviewRes && overviewRes.data) {
-      liveOverview = overviewRes.data;
-    }
-  } catch (err) {
-    console.warn("Failed to load personal ledger overview:", err);
-  }
+  const fresh = { bypassCache: true };
+  const [overviewRes, entriesRes, confirmRes, cafeRes] = await Promise.allSettled([
+    apiGet(`/personal-ledger/overview${qs}`, fresh),
+    apiGet(`/personal-ledger/entries${qs}`, fresh),
+    apiGet("/personal-ledger/confirmations", fresh),
+    apiGet("/cafes"),
+  ]);
+  if (overviewRes.status === "fulfilled" && overviewRes.value?.data) liveOverview = overviewRes.value.data;
+  if (entriesRes.status === "fulfilled" && entriesRes.value?.data) liveEntries = entriesRes.value.data;
+  if (confirmRes.status === "fulfilled") confirmations = confirmRes.value?.data || [];
+  if (cafeRes.status === "fulfilled") cafes = cafeRes.value?.data?.cafes || [];
+  const failed = [overviewRes, entriesRes, confirmRes].some((r) => r.status === "rejected");
+  if (failed && !loadFailed) showToast("Some ledger records could not be loaded. Press Refresh to try again.", "error");
+  loadFailed = failed;
 
-  try {
-    const entriesRes = await apiGet(`/personal-ledger/entries${qs}`);
-    if (entriesRes && entriesRes.data) {
-      liveEntries = entriesRes.data;
-    }
-  } catch (err) {
-    console.warn("Failed to load personal ledger entries:", err);
-  }
+  renderWholeLedger(root);
+}
 
-  refreshLedgerView(root);
+// Totals and counts sit outside the tab area, so new data redraws the whole page.
+function renderWholeLedger(root) {
+  if (!root.isConnected || !root.querySelector("#pl-tab-content-area")) return;
+  root.innerHTML = renderLedger();
+  wireLedger(root, { load: false });
 }
 
 function refreshLedgerView(root) {
@@ -1474,8 +1452,8 @@ function refreshLedgerView(root) {
 function renderActiveTabContent() {
   const isPM = getStoredRole().isPrimaryMaster;
   const isOwner = getStoredRole().role === "OWNER";
-  const overview = liveOverview || SAMPLE_OVERVIEW;
-  const entries = liveEntries || SAMPLE_ENTRIES;
+  const overview = liveOverview || EMPTY_OVERVIEW;
+  const entries = liveEntries || [];
   return renderTabContent(activeTab, entries, overview, isPM, isOwner);
 }
 
@@ -1508,7 +1486,7 @@ function wireJournalActions(root) {
 
   // Wire Export CSV
   root.querySelector("#pl-export-journal-btn")?.addEventListener("click", () => {
-    downloadJournalCsv(liveEntries || SAMPLE_ENTRIES);
+    downloadJournalCsv(liveEntries || []);
   });
 
   // Wire Table Actions
@@ -1563,7 +1541,7 @@ function wireJournalActions(root) {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const id = btn.getAttribute("data-view-doc");
-      const entries = liveEntries || SAMPLE_ENTRIES;
+      const entries = liveEntries || [];
       const entry = entries.find((x) => x.ledgerEntryId === id);
       openEvidenceViewerModal(entry);
     });
@@ -1590,21 +1568,18 @@ function wireJournalActions(root) {
     openConfirmBalanceModal(root);
   });
   root.querySelector("#pl-btn-export-dpt3")?.addEventListener("click", () => {
-    downloadDpt3Pack(liveEntries || SAMPLE_ENTRIES);
+    downloadDpt3Pack(liveEntries || []);
   });
   root.querySelector("#pl-btn-export-audit-cert")?.addEventListener("click", () => {
-    openCertifiedBalanceCertificateModal(liveOverview || SAMPLE_OVERVIEW);
+    openCertifiedBalanceCertificateModal(liveOverview || EMPTY_OVERVIEW);
   });
 }
 
 // ── Exported Wiring Function ─────────────────────────────────────────────────
-export function wireLedger(root) {
+export function wireLedger(root, { load = true } = {}) {
   if (!root) return;
 
-  // Immediately load live data from server on initial mount
-  if (!liveOverview && !liveEntries) {
-    fetchLedgerFromServer(root);
-  }
+  if (load) fetchLedgerFromServer(root);
 
   // 1. Wire all Navigation Tabs
   root.querySelectorAll("[data-pl-tab]").forEach((btn) => {
@@ -1632,9 +1607,7 @@ export function wireLedger(root) {
 
   root.querySelector("#pl-privacy-toggle-btn")?.addEventListener("click", () => {
     privacyModeActive = !privacyModeActive;
-    const btn = root.querySelector("#pl-privacy-toggle-btn");
-    if (btn) btn.innerHTML = privacyModeActive ? "👁️ Reveal Balances" : "🔒 Mask Values";
-    refreshLedgerView(root);
+    renderWholeLedger(root);
   });
 
   root.querySelector("#pl-refresh-btn")?.addEventListener("click", async () => {
