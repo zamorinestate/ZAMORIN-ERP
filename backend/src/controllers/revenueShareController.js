@@ -24,6 +24,7 @@ const {
 } = require('../services/revenueShareCalculationService');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { ApiError } = require('../utils/ApiError');
+const { CompanyIdentityService } = require('../services/companyIdentityService');
 
 function getOwnerAuthorizedCafes(request) {
   const { role, assignedCafeIds, cafeId } = request.auth;
@@ -1336,6 +1337,7 @@ const exportZurfPdf = asyncHandler(async (request, response) => {
     RevenueShareSettlement.find(filter).lean(),
   ]);
 
+  const companyBranding = await CompanyIdentityService.resolveExportBranding({ organisationId: request.auth.organisationId });
   const reportId = `ZURF-RS-${Date.now()}`;
   const totalEarnedPaisa = settlements.reduce((sum, s) => sum + (s.netPayablePaisa || 0), 0);
 
@@ -1348,8 +1350,8 @@ const exportZurfPdf = asyncHandler(async (request, response) => {
       generatedByUserId: userId,
       organisation: {
         legalName: 'Zamorin Specialty Coffee Private Limited',
-        gstin: '32AABCU9603R1ZM',
-        pan: 'AABCU9603R',
+        gstin: companyBranding.gstin,
+        pan: companyBranding.pan,
       },
       summary: {
         totalOutlets: outlets.length,

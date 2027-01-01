@@ -1,7 +1,7 @@
 'use strict';
 
 const express = require('express');
-const { authenticate } = require('../middleware/authenticate');
+const { authenticate, requireStepUpAuthentication } = require('../middleware/authenticate');
 const { authorize } = require('../middleware/authorize');
 const {
   getWorkforceOverview,
@@ -103,9 +103,11 @@ router.get(
 );
 
 // 6. Onboard New Employee
+// Creates a working sign-in, so it needs the same fresh check as creating a user.
 router.post(
   '/',
   authorize('EMPLOYEE:WRITE', { allowedRoles: ['MASTER', 'OWNER'] }),
+  requireStepUpAuthentication,
   onboardEmployee
 );
 

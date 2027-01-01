@@ -36,6 +36,7 @@ import {
   setSessionState,
   SessionState,
 } from "./apiClient.js";
+import { openMfaSetup } from "./components/mfaSetupModal.js";
 import { registerServiceWorker } from "./updateManager.js";
 import { initLanguage } from "./i18n.js";
 import {
@@ -489,18 +490,45 @@ export function mountAuthScreen(screen = "login", params = {}) {
         handleAuthenticatedUserSession(user);
       }
     });
+  } else if (screen === "mfa" && params.mfaSetupRequired) {
+    // First sign-in with two-factor turned on: show the QR code to scan.
+    appEl.innerHTML = renderLoginPage2(params);
+    const mfaSetupToken = params.mfaChallengeToken || params.tempToken || "";
+    openMfaSetup({
+      start: async () => (await apiPost("/auth/mfa/setup", { mfaSetupToken }, { timeoutMs: 60000 }))?.data,
+      confirm: (code) =>
+        apiPost("/auth/mfa/confirm", { mfaSetupToken, code, rememberDevice: Boolean(params.rememberDevice) }, { timeoutMs: 60000 }),
+    })
+      .then((res) => {
+        const accessToken = res?.data?.accessToken;
+        if (accessToken) setAccessToken(accessToken);
+        const user = res?.data?.user;
+        if (user?.mustChangePassword) {
+          mountAuthScreen("password_change", {
+            organisationId: params.organisationId,
+            email: params.email,
+            user,
+            notice: "You must change your password before you can access the system.",
+          });
+          return;
+        }
+        handleAuthenticatedUserSession(user);
+      })
+      .catch((err) => {
+        mountAuthScreen("login", {
+          notice: err?.code === "MFA_SETUP_CANCELLED"
+            ? "An authenticator app is needed to sign in. Please sign in again to set it up."
+            : err?.userMessage || err?.message || "Your setup session has expired. Please sign in again.",
+        });
+      });
   } else if (screen === "mfa") {
     const handleMfaSubmit = async ({ code }) => {
       try {
-        const isSetup = Boolean(params.mfaSetupRequired);
-        const endpoint = isSetup ? "/auth/mfa/confirm" : "/auth/mfa/verify";
         const challengeToken = params.mfaChallengeToken || params.tempToken || "";
         const rememberDevice = Boolean(params.rememberDevice);
-        const payload = isSetup
-          ? { mfaSetupToken: challengeToken, code, rememberDevice }
-          : { mfaChallengeToken: challengeToken, code, rememberDevice };
+        const payload = { mfaChallengeToken: challengeToken, code, rememberDevice };
 
-        const res = await apiPost(endpoint, payload, { timeoutMs: 60000 });
+        const res = await apiPost("/auth/mfa/verify", payload, { timeoutMs: 60000 });
 
         const accessToken = res?.data?.accessToken || res?.data?.token;
         if (accessToken) {
@@ -864,6 +892,14 @@ if (isDirectDashboardAllowed()) {
 } else {
   // Production: require real step-up (MFA code) before retrying the blocked request.
   setStepUpAuthenticationHandler(async () => {
+    const status = await apiGet("/auth/mfa/status", { bypassCache: true });
+    if (!status?.data?.mfaEnabled) {
+      // Finishing setup also counts as the fresh check, so no second code is asked for.
+      await openMfaSetup({
+        intro: "This action is protected by an authenticator app, which you have not set up yet. You only need to do this once.",
+      });
+      return;
+    }
     const { code } = await showStepUpModal();
     await apiPost("/auth/step-up", { code });
   });

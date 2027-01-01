@@ -43,6 +43,12 @@ services:
         value: 10
       - key: MFA_ENCRYPTION_KEY
         sync: false
+      # Public website address, used in café QR codes and links.
+      - key: PUBLIC_APP_ORIGIN
+        value: https://zamorin-cafe-erp.vercel.app
+      # Optional: CAFE_ACCESS_PIN_ENCRYPTION_KEY (64 hex characters) and
+      # CAFE_ACCESS_PIN_LOOKUP_PEPPER. When unset, both are derived from
+      # MFA_ENCRYPTION_KEY. Setting or changing them later invalidates café PINs.
       - key: INITIAL_ORGANISATION_ID
         value: ZAMORIN
       - key: INITIAL_MASTER_NAME

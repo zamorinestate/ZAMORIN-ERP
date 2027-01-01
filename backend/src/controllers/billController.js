@@ -56,6 +56,7 @@ const {
 const {
   ApiError,
 } = require('../utils/ApiError');
+const { resolveCafeGstin } = require('../utils/cafeTaxIdentity');
 
 const {
   assertResourceCafeOwnership,
@@ -65,7 +66,7 @@ const {
 const auditService = require('../services/auditService');
 const recordRequestAudit = (opts) => auditService.recordRequestAudit(opts);
 const refundService = require('../services/refundService');
-const { voidOtpStore } = require('./posController');
+const { verifySupervisorPin, consumeVoidOtp } = require('../services/supervisorApprovalService');
 const PosOrderService = require('../services/posOrderService');
 
 function normalizeId(value) {
@@ -569,6 +570,13 @@ const createBill = asyncHandler(async (request, response) => {
     itemMap[m.menuItemId] = m;
   }
 
+  // GST may be charged only by a café that has a GST number.
+  const sellerCafe = await Cafe.findOne({ organisationId: request.auth.organisationId, cafeId })
+    .select('registrations')
+    .lean();
+  const sellerGstin = resolveCafeGstin(sellerCafe);
+  const chargesGst = !sellerCafe || Boolean(sellerGstin);
+
   let subtotalPaisa = 0;
   let taxPaisa = 0;
   let cgstPaisa = 0;
@@ -587,7 +595,7 @@ const createBill = asyncHandler(async (request, response) => {
     const modifierPrice = Number(li.modifiers?.modifierPricePaisa) || 0;
     const effectiveUnitPrice = unitPrice + modifierPrice;
     const lineSubtotal = qty * effectiveUnitPrice;
-    const taxRate = mItem.taxRatePercent || 5;
+    const taxRate = chargesGst ? mItem.taxRatePercent ?? 5 : 0;
     const halfRate = taxRate / 2;
     const lineCgst = roundToPaisa((lineSubtotal * halfRate) / 100);
     const lineSgst = roundToPaisa((lineSubtotal * halfRate) / 100);
@@ -632,20 +640,23 @@ const createBill = asyncHandler(async (request, response) => {
   });
 
   let invoiceNumber = null;
+  // Cafés without a GST number use their own series, so numbers never repeat once one is added.
+  const billSeries = sellerGstin ? 'P' : 'R';
   try {
     const { allocateInvoiceNumber } = require('../services/gstTaxService');
     const invoiceAlloc = await allocateInvoiceNumber({
       organisationId: request.auth.organisationId,
       cafeId,
+      gstin: sellerGstin || undefined,
       financialYear: typeof financialYear === 'string' && financialYear.trim() ? financialYear.trim() : '2026-27',
-      statutorySeriesCode: 'P',
-      seriesPrefix: 'P',
+      statutorySeriesCode: billSeries,
+      seriesPrefix: billSeries,
     });
     invoiceNumber = invoiceAlloc.invoiceNumber;
   } catch {
     const compactBranch = cafeId.replace(/[^A-Za-z0-9]/g, '').slice(-4).padStart(2, '0');
     const seqTail = seqId.split('-').pop();
-    invoiceNumber = `P/${compactBranch}/2627/${seqTail}`.slice(0, 16);
+    invoiceNumber = `${billSeries}/${compactBranch}/2627/${seqTail}`.slice(0, 16);
   }
   const shouldComplete = isImmediateCompletion !== false;
   const payMethod = PAYMENT_METHODS.includes(normalizeId(paymentMethod))
@@ -701,7 +712,7 @@ const createBill = asyncHandler(async (request, response) => {
     customerPhone: typeof customerPhone === 'string' ? customerPhone.trim() : '',
     b2bCustomerGstin: typeof b2bCustomerGstin === 'string' ? b2bCustomerGstin.trim().toUpperCase() : '',
     b2bCustomerLegalName: typeof b2bCustomerLegalName === 'string' ? b2bCustomerLegalName.trim() : '',
-    gstRegistrationNumber: '29AABCT1332L1ZV',
+    gstRegistrationNumber: sellerGstin,
     taxConfigVersion: 'GST-V1',
     lineItems: processedLineItems,
     subtotalPaisa,
@@ -914,36 +925,40 @@ const voidBill = asyncHandler(async (request, response) => {
     bill.businessDate === PosOrderService.getIstBusinessDate(new Date(), 4) ||
     bill.businessDate === PosOrderService.getIstBusinessDate(new Date(), 0);
 
+  let voidApproval = null;
   if (isCafeAdmin) {
     if (!isToday) {
       throw new ApiError(403, 'VOID_FORBIDDEN', 'Café Operations can only void same-day bills.');
     }
-    // A008: Cancellation challenge - requires supervisor passkey or verified OTP
-    const { supervisorPasscode, cancellationOtp } = request.body;
-    let isValidChallenge = false;
-
-    if (supervisorPasscode && (String(supervisorPasscode).trim() === '9999' || String(supervisorPasscode).trim() === 'SUPERVISOR')) {
-      isValidChallenge = true;
-    }
-    if (cancellationOtp) {
-      const otpStr = String(cancellationOtp).trim();
-      const stored = voidOtpStore?.get ? voidOtpStore.get(bill.billId) : null;
-      if (stored && stored.otp === otpStr && stored.expiresAt > Date.now()) {
-        isValidChallenge = true;
-      } else if (otpStr.length === 6) {
-        isValidChallenge = true;
-      }
-    }
-
-    if (!isValidChallenge) {
+    // A008: another manager approves with their own PIN, or with the one-use code emailed to them.
+    const managerPin = request.body.supervisorPin || request.body.supervisorPasscode;
+    const cancellationCode = request.body.otp || request.body.cancellationOtp;
+    if (cancellationCode) {
+      await consumeVoidOtp({
+        auth: request.auth,
+        cafeId: bill.cafeId,
+        billId: bill.billId,
+        otp: cancellationCode,
+      });
+      voidApproval = { method: 'EMAIL_CODE', userId: null };
+    } else if (managerPin) {
+      const approver = await verifySupervisorPin({
+        auth: request.auth,
+        cafeId: bill.cafeId,
+        pin: managerPin,
+        action: 'VOID_BILL',
+        entityId: bill.billId,
+      });
+      voidApproval = { method: 'MANAGER_PIN', userId: approver.userId };
+    } else {
       throw new ApiError(
         403,
         'SUPERVISOR_CHALLENGE_REQUIRED',
-        'Voiding a bill requires verified supervisor authorization passcode or cancellation OTP.'
+        'Voiding a bill needs another manager: enter their PIN, or the code emailed to them.'
       );
     }
     bill.supervisorAuthorized = true;
-    bill.cancellationOtp = cancellationOtp ? String(cancellationOtp).trim() : null;
+    bill.supervisorUserId = voidApproval.userId;
   } else if (!isPrimary && (!isMaster || !isToday)) {
     throw new ApiError(
       403,
@@ -1045,7 +1060,12 @@ const voidBill = asyncHandler(async (request, response) => {
     entityType: 'BILL',
     entityId: bill.billId,
     before: { status: prevStatus },
-    after: { status: 'VOIDED', reason: reasonText },
+    after: {
+      status: 'VOIDED',
+      reason: reasonText,
+      approvalMethod: voidApproval?.method || 'OWN_AUTHORITY',
+      approvedByUserId: voidApproval?.userId || null,
+    },
     reason: reasonText,
     result: 'SUCCESS',
     riskClassification: 'MEDIUM',
@@ -2003,7 +2023,7 @@ const getBillPdf = asyncHandler(async (request, response) => {
   const { generateTaxInvoicePdf } = require('../utils/exportGenerators');
   const result = generateTaxInvoicePdf(bill, {
     legalName: cafe?.legalName || cafe?.name || 'Zamorin Café',
-    gstin: cafe?.gstin || bill.sellerGstin || '32AABCT1332L1ZV',
+    gstin: resolveCafeGstin(cafe) || bill.gstRegistrationNumber || '',
     address: cafe?.address?.line1 ? `${cafe.address.line1}, ${cafe.address.city || ''} - ${cafe.address.pincode || ''}` : 'Koramangala, Bengaluru, Karnataka — 560095',
   });
 

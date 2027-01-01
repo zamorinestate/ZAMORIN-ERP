@@ -600,7 +600,7 @@ describe('SCR-026: Revenue Share & Leased Outlet Master Contract Suite', () => {
     const resPdf = await simulateRequest('GET', '/api/v1/revenue-share/reports/zurf-pdf', authHeaders);
     assert.strictEqual(resPdf.status, 200);
     assert.strictEqual(resPdf.body.success, true);
-    assert.strictEqual(resPdf.body.data.organisation.gstin, '32AABCU9603R1ZM');
+    assert.strictEqual(resPdf.body.data.organisation.gstin, '');
     assert.match(resPdf.body.data.reportId, /^ZURF-RS-/);
   });
 });

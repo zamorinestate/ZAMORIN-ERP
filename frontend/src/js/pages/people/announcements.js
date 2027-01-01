@@ -542,7 +542,7 @@ function openAnnouncementDetailModal(a, onRefreshCallback) {
 
   const modal = document.createElement("div");
   modal.id = "announcement-detail-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.65); z-index:1000; padding:16px;";
 
   let priorityBadge = "";

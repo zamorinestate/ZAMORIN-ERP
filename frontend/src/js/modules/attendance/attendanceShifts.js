@@ -3500,7 +3500,7 @@ export function openAttendanceQrModal({ cafeId, cafeName } = {}) {
 
   const modal = document.createElement("div");
   modal.id = "attendance-qr-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.85); z-index:1060; padding:16px; backdrop-filter:blur(4px);";
 
   let rotationTimer = null;

@@ -24,6 +24,7 @@ const { MongoMemoryReplSet } = require('mongodb-memory-server');
 
 process.env.NODE_ENV = 'test';
 process.env.TEST_MODE = 'true';
+process.env.STORE_MANAGER_EMAIL = 'manager@zamorincafe.com';
 
 // Models
 const { Bill } = require('../src/models/Bill');
@@ -46,7 +47,7 @@ const menuController = require('../src/controllers/menuController');
 const channelOperationsController = require('../src/controllers/channelOperationsController');
 const inventoryController = require('../src/controllers/inventoryController');
 const procurementController = require('../src/controllers/procurementController');
-const { NotificationService } = require('../src/services/NotificationService');
+const { notificationService } = require('../src/services/NotificationService');
 
 let replSet;
 
@@ -203,7 +204,8 @@ test('Area 1: Bill Cancellation Email OTP is generated and dispatched (A008, F20
   assert.equal(getStatus(), 200);
   assert.ok(getData().data?.testOtp);
   assert.equal(String(getData().data?.testOtp).length, 6);
-  assert.equal(getData().data?.recipientEmail, 'manager@zamorincafe.com');
+  const sent = notificationService.getProvider().sentEmails.filter((mail) => mail.subject.includes('ZAM-2026-00801'));
+  assert.deepEqual(sent.map((mail) => mail.to), ['manager@zamorincafe.com']);
 });
 
 // ============================================================================

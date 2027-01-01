@@ -93,7 +93,7 @@ function renderMultiStepWizard(container, opts) {
 
   function render() {
     container.innerHTML = `
-      <div class="modal-backdrop" id="cafe-create-backdrop" style="position:fixed;inset:0;background:rgba(18,17,16,0.85);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);">
+      <div class="modal-backdrop open" id="cafe-create-backdrop" style="position:fixed;inset:0;background:rgba(18,17,16,0.85);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);">
         <div class="modal-card z-card" style="width:880px;max-width:96vw;max-height:92vh;overflow-y:auto;padding:26px;background:var(--surface-raised, #242220);border:1px solid var(--line-strong, #3d3935);box-shadow:var(--shadow-2xl);border-radius:12px;">
 
           <!-- Top Bar -->
@@ -724,7 +724,7 @@ function renderSuccessScreen(container, { cafe, access }, opts) {
   const linkUrl = access?.linkUrl || '';
 
   container.innerHTML = `
-    <div class="modal-backdrop" style="position:fixed;inset:0;background:rgba(18,17,16,0.85);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);">
+    <div class="modal-backdrop open" style="position:fixed;inset:0;background:rgba(18,17,16,0.85);z-index:9999;display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);">
       <div class="modal-card z-card" style="width:780px;max-width:96vw;max-height:92vh;overflow-y:auto;padding:28px;background:var(--surface-raised, #242220);border:1px solid var(--bronze-500, #b17d38);box-shadow:var(--shadow-2xl);border-radius:var(--radius-lg, 12px);">
 
         <!-- Header -->

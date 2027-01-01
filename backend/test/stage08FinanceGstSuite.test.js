@@ -279,6 +279,7 @@ test('STAGE 08 — Finance + GST + Statutory Invoicing Master Test Suite', async
         organisationId: 'ORG-ZAMORIN',
         cafeId: 'ZC-0001',
         invoiceDate: new Date('2026-09-13T10:00:00Z'),
+        supplierDetails: { gstin: '32AABCT1332L1ZV' },
         supplyType: 'INTRA_STATE',
         lineItems: [
           { description: `Test Coffee ${i}`, quantity: 1, ratePaisa: 15000, gstRatePercent: 5 },

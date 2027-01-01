@@ -175,8 +175,8 @@ function renderOnboardingTab() {
             { title: 'Premises & Geography', detail: 'Door number, street, city, district, PIN code verified', ok: true },
             { title: 'Operations Contact', detail: 'Store manager phone, branch email, emergency contact', ok: true },
             { title: 'Operating Trading Hours', detail: 'Opening (07:00) & closing (23:00) cutoff schedules set', ok: true },
-            { title: 'Statutory GSTIN', detail: 'State GST identification number 32AABCT1234L1ZV linked', ok: true },
-            { title: 'FSSAI Food Safety Licence', detail: 'Registration 11223344556677 active with validity', ok: true },
+            { title: 'Statutory GSTIN', detail: 'State GST identification number, if the café is registered', ok: true },
+            { title: 'FSSAI Food Safety Licence', detail: 'Licence or registration number and validity', ok: true },
             { title: 'POS Billing Terminal', detail: 'Counter terminal register and thermal printer provisioned', ok: true },
             { title: 'Gateway & Token Security', detail: 'Opaque 48-char high-entropy QR context generated', ok: true },
           ].map((item) => `

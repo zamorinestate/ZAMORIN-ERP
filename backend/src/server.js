@@ -42,19 +42,9 @@ const { setDistributedLimiter } = require('./cafe-operations/services/rateLimitS
 const SERVICE_NAME =
   'zamorin-cafe-erp-api';
 
-function isAllowedVercelOrigin(origin) {
-  if (!origin || typeof origin !== 'string') return false;
-  try {
-    const url = new URL(origin);
-    if (url.protocol !== 'https:') return false;
-    const hostname = url.hostname.toLowerCase();
-    if (hostname === 'zamorin-cafe-erp.vercel.app' || hostname === 'estate-erp.vercel.app') return true;
-    if (hostname.endsWith('.vercel.app') && (hostname.includes('zamorin') || hostname.includes('estate'))) return true;
-    return false;
-  } catch {
-    return false;
-  }
-}
+// The app's own website. Any other address (a custom domain, a Vercel preview) must be
+// listed in ALLOWED_ORIGINS: anyone can register a *.vercel.app name, so a name is not proof.
+const PRIMARY_WEB_ORIGIN = 'https://zamorin-cafe-erp.vercel.app';
 
 function createCorsOptions(environment) {
   const allowedOrigins =
@@ -68,7 +58,7 @@ function createCorsOptions(environment) {
         !origin ||
         allowedOrigins.has('*') ||
         allowedOrigins.has(origin) ||
-        isAllowedVercelOrigin(origin) ||
+        origin === PRIMARY_WEB_ORIGIN ||
         (!environment.production && !environment.staging && (
           origin === 'http://localhost:3000' ||
           origin === 'http://127.0.0.1:3000' ||
@@ -167,7 +157,7 @@ function createCsrfOriginProtection(environment) {
     if (
       !allowedOrigins.has('*') &&
       !allowedOrigins.has(normalizedOrigin) &&
-      !isAllowedVercelOrigin(normalizedOrigin) &&
+      normalizedOrigin !== PRIMARY_WEB_ORIGIN &&
       !(
         !environment.production && !environment.staging && (
           normalizedOrigin === 'http://localhost:3000' ||
@@ -856,6 +846,7 @@ if (require.main === module) {
 module.exports = {
   createApp,
   createCorsOptions,
+  createCsrfOriginProtection,
   closeHttpServer,
   registerShutdownHandlers,
   startServer,

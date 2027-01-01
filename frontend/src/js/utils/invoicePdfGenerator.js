@@ -46,13 +46,13 @@ export function generateInvoicePdf(bill, cafeBranding = {}) {
   const timeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   const cafeName = cafeBranding.tradeName || bill.cafeName || 'Zamorin Café';
   const legalName = cafeBranding.legalName || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.';
-  const gstin = cafeBranding.gstin || bill.sellerGstin || '32AABCT1332L1ZV';
+  const gstin = cafeBranding.gstin || bill.gstRegistrationNumber || bill.sellerGstin || '';
   const address = cafeBranding.address || 'Koramangala 5th Block, Bengaluru, KA - 560095';
   const customerName = bill.customerName || (bill.tableNumber ? `Guest (${bill.tableNumber})` : 'Johnson Doe');
   const paymentMethod = bill.paymentMethod || 'UPI';
 
   const subtotal = bill.subtotalPaisa ? bill.subtotalPaisa / 100 : (bill.totalPaisa ? bill.totalPaisa / 100 : 0);
-  const gst = bill.taxPaisa ? bill.taxPaisa / 100 : Math.round(subtotal * 0.05);
+  const gst = bill.taxPaisa != null ? bill.taxPaisa / 100 : (gstin ? Math.round(subtotal * 0.05) : 0);
   const discount = bill.discountPaisa ? bill.discountPaisa / 100 : 0;
   const grandTotal = bill.totalPaisa ? bill.totalPaisa / 100 : Math.max(0, subtotal + gst - discount);
 
@@ -76,7 +76,8 @@ export function generateInvoicePdf(bill, cafeBranding = {}) {
   // 2. Top-Right Signature Vibrant Blue Block
   // Blue Block: [X=330, Y=750, W=245, H=72]
   streamOps += `q\n0.118 0.533 0.898 rg\n330 750 245 72 re\nf\nQ\n`;
-  const docTitle = isVoid ? 'TAX INVOICE — [VOID / CANCELLED]' : (isReprint ? `TAX INVOICE — [REPRINT #${reprintCount}]` : 'TAX INVOICE / RETAIL BILL');
+  const docName = gstin ? 'TAX INVOICE' : 'RETAIL BILL';
+  const docTitle = isVoid ? `${docName} — [VOID / CANCELLED]` : (isReprint ? `${docName} — [REPRINT #${reprintCount}]` : (gstin ? 'TAX INVOICE / RETAIL BILL' : docName));
   streamOps += `BT\n/F2 22 Tf\n1 1 1 rg\n1 0 0 1 355 788 Tm\n(INVOICE) Tj\nET\n`;
   streamOps += `BT\n/F2 10 Tf\n1 1 1 rg\n1 0 0 1 355 768 Tm\n(No. ${escapePdfText(invoiceNum)}) Tj\nET\n`;
   // Preserves statutory docTitle in content stream for audit compliance
@@ -118,7 +119,7 @@ export function generateInvoicePdf(bill, cafeBranding = {}) {
   streamOps += `BT\n/F1 8 Tf\n0 0 0 rg\n1 0 0 1 38 712 Tm\n(${escapePdfText(address)}) Tj\nET\n`;
 
   streamOps += `BT\n/F2 8.5 Tf\n0.0 0.384 0.918 rg\n1 0 0 1 25 699 Tm\n(W) Tj\nET\n`;
-  streamOps += `BT\n/F1 8 Tf\n0 0 0 rg\n1 0 0 1 38 699 Tm\n(GSTIN: ${escapePdfText(gstin)} | contact@zamorincafe.com) Tj\nET\n`;
+  streamOps += `BT\n/F1 8 Tf\n0 0 0 rg\n1 0 0 1 38 699 Tm\n(${gstin ? `GSTIN: ${escapePdfText(gstin)} | ` : ''}contact@zamorincafe.com) Tj\nET\n`;
 
   streamOps += `BT\n/F2 8.5 Tf\n0.0 0.384 0.918 rg\n1 0 0 1 25 686 Tm\n(P) Tj\nET\n`;
   streamOps += `BT\n/F1 8 Tf\n0 0 0 rg\n1 0 0 1 38 686 Tm\n(+91 80 4123 4567, +91 98765 43210) Tj\nET\n`;

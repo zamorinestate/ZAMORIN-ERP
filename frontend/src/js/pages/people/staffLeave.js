@@ -929,7 +929,7 @@ function openLeaveReceiptModal(leave) {
 
   const modal = document.createElement("div");
   modal.id = "leave-receipt-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1060; padding:16px;";
 
   modal.innerHTML = `
@@ -980,7 +980,7 @@ function openLeaveDetailModal(leaveInput) {
 
   const modal = document.createElement("div");
   modal.id = "leave-detail-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
   modal.innerHTML = `
@@ -1034,7 +1034,7 @@ function openCancelLeaveModal(leaveId, onDone) {
 
   const modal = document.createElement("div");
   modal.id = "leave-cancel-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
   modal.innerHTML = `

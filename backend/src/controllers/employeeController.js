@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const mongoose = require('mongoose');
 const { User } = require('../models/User');
 const { Position } = require('../models/Position');
@@ -18,7 +19,9 @@ const { Cafe } = require('../models/Cafe');
 const { SequenceCounter } = require('../models/SequenceCounter');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { ApiError } = require('../utils/ApiError');
+const { CompanyIdentityService } = require('../services/companyIdentityService');
 const auditService = require('../services/auditService');
+const { hashPassword } = require('../services/authService');
 const { recordRequestAudit } = auditService;
 const { resolveEmployeeShiftForDate, getWeekStartDate } = require('../services/shiftResolverService');
 const employeeService = require('../services/employeeService');
@@ -378,6 +381,19 @@ const getEmployee360 = asyncHandler(async (req, res) => {
 });
 
 // ─── 4. ONBOARD NEW EMPLOYEE ──────────────────────────────────────────────────
+const ONBOARDING_ROLE_PREFIXES = { STAFF: 'ST', CAFE_ADMIN: 'AD' };
+
+// Letters and digits that are easy to read out and copy (no 0/o, 1/l/i).
+const TEMPORARY_PASSWORD_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+
+function generateTemporaryPassword() {
+  const group = () =>
+    Array.from({ length: 4 }, () =>
+      TEMPORARY_PASSWORD_ALPHABET[crypto.randomInt(TEMPORARY_PASSWORD_ALPHABET.length)]
+    ).join('');
+  return [group(), group(), group(), group()].join('-');
+}
+
 const onboardEmployee = asyncHandler(async (req, res) => {
   const { organisationId, userId: actorId } = req.auth;
   const {
@@ -402,6 +418,11 @@ const onboardEmployee = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'INVALID_PAYLOAD', 'Employee name and email are required for onboarding.');
   }
 
+  const rolePrefix = ONBOARDING_ROLE_PREFIXES[role];
+  if (!rolePrefix) {
+    throw new ApiError(400, 'ROLE_NOT_ALLOWED', 'Employees can be onboarded only as Staff or Café Admin.');
+  }
+
   // Café identity: payload café → requester's café context. Fail closed, never a hardcoded default.
   const resolvedPrimaryCafeId = primaryCafeId || req.auth.primaryCafeId || (req.auth.assignedCafeIds || [])[0];
   if (!resolvedPrimaryCafeId) {
@@ -411,23 +432,41 @@ const onboardEmployee = asyncHandler(async (req, res) => {
     ? assignedCafeIds
     : [resolvedPrimaryCafeId];
 
-  // Duplicate check
-  const existingUser = await User.findOne({
-    $or: [{ email: email.toLowerCase() }, { phone: phone ? phone : null }].filter(Boolean),
+  const knownCafes = await Cafe.countDocuments({
+    organisationId,
+    cafeId: { $in: [...new Set([resolvedPrimaryCafeId, ...resolvedAssignedCafeIds])] },
   });
-  if (existingUser) {
-    throw new ApiError(409, 'DUPLICATE_EMPLOYEE', `An employee with email ${email} or phone ${phone} already exists.`);
+  if (knownCafes !== new Set([resolvedPrimaryCafeId, ...resolvedAssignedCafeIds]).size) {
+    throw new ApiError(400, 'CAFE_NOT_FOUND', 'The selected café does not exist.');
   }
 
-  let newUserId;
-  try {
-    const seq = await SequenceCounter.generateId(organisationId, role === 'CAFE_ADMIN' ? 'AD' : 'ST', 4);
-    newUserId = seq;
-  } catch (err) {
-    const count = await User.countDocuments({ organisationId });
-    const prefix = role === 'CAFE_ADMIN' ? 'AD' : 'ST';
-    newUserId = `${prefix}-${String(count + 1).padStart(4, '0')}`;
+  // Duplicate check
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const normalizedPhone = String(phone || '').trim();
+  const duplicateKeys = [{ email: normalizedEmail }];
+  if (normalizedPhone) duplicateKeys.push({ phone: normalizedPhone });
+  const existingUser = await User.findOne({ organisationId, $or: duplicateKeys })
+    .select('email')
+    .lean();
+  if (existingUser) {
+    throw new ApiError(
+      409,
+      'DUPLICATE_EMPLOYEE',
+      existingUser.email === normalizedEmail
+        ? `An employee with email ${normalizedEmail} already exists.`
+        : `An employee with phone ${normalizedPhone} already exists.`
+    );
   }
+
+  // Same counters as Administration > Users, so the two screens never clash.
+  const newUserId = await SequenceCounter.generateId({
+    organisationId,
+    sequenceKey: `USER_${role}`,
+    prefix: rolePrefix,
+    minimumDigits: 4,
+  });
+
+  const temporaryPassword = generateTemporaryPassword();
 
   const employmentStatus = isPreboarding ? 'PREBOARDING' : 'PROBATION';
 
@@ -436,8 +475,8 @@ const onboardEmployee = asyncHandler(async (req, res) => {
     organisationId,
     name: name.trim(),
     preferredName: preferredName.trim(),
-    email: email.toLowerCase().trim(),
-    phone: phone.trim(),
+    email: normalizedEmail,
+    phone: normalizedPhone,
     role,
     department,
     designation,
@@ -451,8 +490,11 @@ const onboardEmployee = asyncHandler(async (req, res) => {
     managerUserId,
     joiningDate: new Date(joiningDate),
     accountStatus: 'ACTIVE',
-    passwordHash: 'TEMP_SEEDED_HASH_TO_BE_RESET_BY_USER',
+    passwordHash: await hashPassword(temporaryPassword, { minLength: 15 }),
+    passwordChangedAt: new Date(),
     mustChangePassword: true,
+    createdBy: actorId,
+    updatedBy: actorId,
   });
 
   // Seed default onboarding training & documents checklist
@@ -490,7 +532,8 @@ const onboardEmployee = asyncHandler(async (req, res) => {
   return res.status(201).json({
     success: true,
     message: `Employee ${name} (${newUserId}) successfully onboarded.`,
-    data: { employee: newUser },
+    // Shown once to the person who onboards; only the hash is stored.
+    data: { employee: newUser, temporaryPassword },
   });
 });
 
@@ -2145,6 +2188,7 @@ const exportProfileSummary = asyncHandler(async (req, res) => {
     { label: 'Documents', value: `${docs.length} Active` },
   ];
 
+  const companyBranding = await CompanyIdentityService.resolveExportBranding({ organisationId: req.auth.organisationId });
   const pdfResult = generatePdf({
     reportTitle: `Employee Profile Summary — ${user.name}`,
     reportCode: `EMP-PRF-${user.userId}`,
@@ -2155,7 +2199,7 @@ const exportProfileSummary = asyncHandler(async (req, res) => {
     kpiCards,
     branding: {
       legalName: 'Zamorin Estate Pvt. Ltd.',
-      gstin: '29AABCZ1234M1Z5',
+      gstin: companyBranding.gstin,
     },
   });
 

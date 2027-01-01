@@ -26,7 +26,7 @@ function escapeHtml(str) {
 export function renderPosThermalReceiptHtml(bill, options = {}) {
   const paperWidth = options.paperWidth === '58' ? '58' : '80';
   const cafeName = options.tradeName || bill.cafeName || 'Zamorin Café';
-  const gstin = options.gstin || bill.gstRegistrationNumber || bill.sellerGstin || '32AABCT1332L1ZV';
+  const gstin = options.gstin || bill.gstRegistrationNumber || bill.sellerGstin || '';
   const address = options.address || bill.cafeAddress || '123, Koramangala 5th Block, Bengaluru';
   
   const invoiceNum = bill.invoiceNumber || bill.billId || `INV-${Date.now()}`;
@@ -48,7 +48,7 @@ export function renderPosThermalReceiptHtml(bill, options = {}) {
 
   const gst = bill.taxPaisa !== undefined 
     ? bill.taxPaisa / 100 
-    : (bill.tax !== undefined ? Number(bill.tax) : Math.round(Math.max(0, subtotal - discount) * 0.05));
+    : (bill.tax !== undefined ? Number(bill.tax) : (gstin ? Math.round(Math.max(0, subtotal - discount) * 0.05) : 0));
 
   const grandTotal = bill.totalPaisa !== undefined 
     ? bill.totalPaisa / 100 
@@ -78,9 +78,10 @@ export function renderPosThermalReceiptHtml(bill, options = {}) {
     qrSvgMarkup = `<div style="width:${qrSize}px;height:${qrSize}px;background:#000;margin:0 auto;"></div>`;
   }
 
+  const docName = gstin ? 'TAX INVOICE' : 'RETAIL BILL';
   const docTitle = isVoid 
-    ? 'TAX INVOICE — [VOID / CANCELLED]' 
-    : (reprintCount > 0 ? `TAX INVOICE — [REPRINT #${reprintCount}]` : 'TAX INVOICE / RETAIL BILL');
+    ? `${docName} — [VOID / CANCELLED]`
+    : (reprintCount > 0 ? `${docName} — [REPRINT #${reprintCount}]` : (gstin ? 'TAX INVOICE / RETAIL BILL' : docName));
 
   return `
     <div class="pos-thermal-receipt ${paperWidth === '58' ? 'paper-58mm' : 'paper-80mm'}" id="pos-thermal-receipt" data-paper-width="${paperWidth}" style="background:#ffffff;color:#000000;padding:${paperWidth === '58' ? '12px 8px' : '16px 14px'};border-radius:6px;border:1px solid #cbd5e1;box-shadow:0 4px 14px rgba(0,0,0,0.06);font-family:var(--font-mono, 'Courier New', Courier, monospace);max-width:${paperWidth === '58' ? '250px' : '360px'};margin:0 auto;box-sizing:border-box;">
@@ -114,9 +115,9 @@ export function renderPosThermalReceiptHtml(bill, options = {}) {
         <div class="receipt-subtitle" style="font-size:${paperWidth === '58' ? '9px' : '10.5px'};color:#334155;margin-top:2px;line-height:1.3;">
           ${escapeHtml(address)}
         </div>
-        <div style="font-size:${paperWidth === '58' ? '9px' : '10px'};font-weight:800;color:#000000;margin-top:2px;">
+        ${gstin ? `<div style="font-size:${paperWidth === '58' ? '9px' : '10px'};font-weight:800;color:#000000;margin-top:2px;">
           GSTIN: ${escapeHtml(gstin)}
-        </div>
+        </div>` : ''}
         <div class="receipt-doc-type" style="font-size:${paperWidth === '58' ? '10px' : '11px'};font-weight:900;margin-top:5px;display:inline-block;border:1.5px solid #000000;padding:2px 8px;border-radius:3px;color:#000000;letter-spacing:0.04em;">
           ${escapeHtml(docTitle)}
         </div>
@@ -198,6 +199,7 @@ export function renderPosThermalReceiptHtml(bill, options = {}) {
           <span>Discount:</span>
           <span>- ₹${discount.toFixed(2)}</span>
         </div>` : ''}
+        ${gst > 0 ? `
         <div class="receipt-row" style="display:flex;justify-content:space-between;color:#334155;">
           <span>CGST (2.5%):</span>
           <span>₹${(gst / 2).toFixed(2)}</span>
@@ -205,7 +207,7 @@ export function renderPosThermalReceiptHtml(bill, options = {}) {
         <div class="receipt-row" style="display:flex;justify-content:space-between;color:#334155;">
           <span>SGST (2.5%):</span>
           <span>₹${(gst / 2).toFixed(2)}</span>
-        </div>
+        </div>` : ''}
         ${bill.roundOffPaisa && bill.roundOffPaisa !== 0 ? `
         <div class="receipt-row" style="display:flex;justify-content:space-between;color:#475569;font-size:9.5px;">
           <span>Round Off:</span>
@@ -229,7 +231,7 @@ export function renderPosThermalReceiptHtml(bill, options = {}) {
           ${qrSvgMarkup}
         </div>
         <div style="font-size:${paperWidth === '58' ? '8.5px' : '9.5px'};font-weight:900;letter-spacing:0.06em;text-transform:uppercase;color:#000000;margin-top:5px;">
-          SCAN FOR DIGITAL TAX INVOICE
+          SCAN FOR DIGITAL ${gstin ? 'TAX INVOICE' : 'BILL'}
         </div>
         <div style="font-size:${paperWidth === '58' ? '7.5px' : '8px'};font-weight:700;color:#334155;margin-top:1px;">
           Official E-Invoice Soft Copy

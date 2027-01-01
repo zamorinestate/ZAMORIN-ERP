@@ -703,7 +703,7 @@ function openReportProblemModal(emp) {
 
   const modal = document.createElement("div");
   modal.id = "staff-problem-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1000; padding:16px;";
 
   modal.innerHTML = `
@@ -800,7 +800,7 @@ function openScheduleRequestModal(emp) {
 
   const modal = document.createElement("div");
   modal.id = "staff-schedule-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1000; padding:16px;";
 
   modal.innerHTML = `
@@ -900,7 +900,7 @@ function openTimecardReviewModal(emp, attSummary) {
 
   const modal = document.createElement("div");
   modal.id = "staff-timecard-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1000; padding:16px;";
 
   const currentMonthName = new Date().toLocaleDateString("en-IN", { month: "long", year: "numeric" });
@@ -1011,7 +1011,7 @@ function openSalaryAdvanceModal(emp) {
 
   const modal = document.createElement("div");
   modal.id = "staff-advance-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1000; padding:16px;";
 
   modal.innerHTML = `
@@ -1120,7 +1120,7 @@ function openDocumentUploadModal(emp) {
 
   const modal = document.createElement("div");
   modal.id = "staff-doc-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1000; padding:16px;";
 
   modal.innerHTML = `

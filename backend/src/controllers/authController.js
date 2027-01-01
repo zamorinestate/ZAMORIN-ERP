@@ -22,7 +22,6 @@ const {
   encryptMfaSecret,
   decryptMfaSecret,
   generateTotpSecret,
-  generateTotpCode,
   verifyTotpCode,
   generateOtpauthUri,
   generateRecoveryCodes,
@@ -504,23 +503,6 @@ const login = asyncHandler(
       : null;
 
     if (requiresMfa) {
-      let autoCode = undefined;
-      if (!mfaSetupRequired) {
-        try {
-          const fullUser = await User.findOne({
-            organisationId: user.organisationId,
-            userId: user.userId,
-          }).select('+mfaSecretEncrypted');
-          if (fullUser?.mfaSecretEncrypted) {
-            const manualEntrySecret = decryptMfaSecret(fullUser.mfaSecretEncrypted);
-            const generated = generateTotpCode(manualEntrySecret);
-            autoCode = generated.code;
-          }
-        } catch {
-          // fallback
-        }
-      }
-
       return response.status(403).json({
         success: false,
 
@@ -541,7 +523,6 @@ const login = asyncHandler(
           mfaRequired: true,
           mfaSetupRequired,
           rememberDevice: loginInput.rememberDevice,
-          autoCode,
           mfaSetupToken: mfaSetupRequired ? mfaToken : undefined,
           mfaChallengeToken: !mfaSetupRequired ? mfaToken : undefined,
         },
@@ -1253,15 +1234,12 @@ const mfaSetup = asyncHandler(
       issuer: 'Zamorin Cafe ERP',
     });
 
-    const { code: autoCode } = generateTotpCode(manualEntrySecret);
-
     return response.status(200).json({
       success: true,
       message: 'MFA setup initiated.',
       data: {
         otpauthUri,
         manualEntrySecret,
-        autoCode,
         mfaSetupToken,
       },
       correlationId:
@@ -1858,6 +1836,177 @@ const getMfaStatus = asyncHandler(
   }
 );
 
+/**
+ * Starts authenticator-app setup for the signed-in user. The current password is
+ * checked again, and replacing an existing authenticator also needs a current
+ * code or a recovery code, so an unattended session cannot be used to do it.
+ */
+const startMfaEnrollment = asyncHandler(
+  async (request, response) => {
+    const password =
+      typeof request.body?.password === 'string'
+        ? request.body.password
+        : '';
+    const currentCode =
+      typeof request.body?.currentCode === 'string'
+        ? request.body.currentCode.trim()
+        : '';
+
+    if (!password) {
+      throw new ApiError(
+        400,
+        'PASSWORD_REQUIRED',
+        'Enter your current password.'
+      );
+    }
+
+    const user = await User.findOne({
+      organisationId: request.auth.organisationId,
+      userId: request.auth.userId,
+      accountStatus: 'ACTIVE',
+      archivedAt: null,
+    }).select('+passwordHash +mfaSecretEncrypted +pendingMfaSecretEncrypted +recoveryCodeHashes +lastMfaCounter');
+
+    if (!user) {
+      throw new ApiError(404, 'USER_UNAVAILABLE', 'The user account is unavailable.');
+    }
+
+    // 400, not 401: a 401 would make the client treat the session as expired.
+    if (!(await verifyPassword(password, user.passwordHash))) {
+      throw new ApiError(400, 'INVALID_PASSWORD', 'The current password is not correct.');
+    }
+
+    if (user.mfaEnabled && user.mfaSecretEncrypted) {
+      if (!currentCode) {
+        throw new ApiError(
+          400,
+          'CURRENT_MFA_CODE_REQUIRED',
+          'Enter a code from your current authenticator app, or a recovery code.'
+        );
+      }
+
+      if (/^\d{6}$/.test(currentCode)) {
+        const { valid, counter } = verifyTotpCode(
+          decryptMfaSecret(user.mfaSecretEncrypted),
+          currentCode,
+          Date.now(),
+          1
+        );
+        if (!valid || (user.lastMfaCounter && counter <= user.lastMfaCounter)) {
+          throw new ApiError(400, 'INVALID_MFA_CODE', 'The code is invalid, expired or already used.');
+        }
+        user.lastMfaCounter = counter;
+      } else {
+        const index = (user.recoveryCodeHashes || []).indexOf(hashRecoveryCode(currentCode));
+        if (index === -1) {
+          throw new ApiError(400, 'INVALID_RECOVERY_CODE', 'The recovery code is invalid or has already been used.');
+        }
+        user.recoveryCodeHashes.splice(index, 1);
+      }
+    }
+
+    const manualEntrySecret = generateTotpSecret();
+    user.pendingMfaSecretEncrypted = encryptMfaSecret(manualEntrySecret);
+    await user.save();
+
+    return response.status(200).json({
+      success: true,
+      message: 'Authenticator setup started.',
+      data: {
+        otpauthUri: generateOtpauthUri({
+          email: user.email,
+          secretBase32: manualEntrySecret,
+          issuer: 'Zamorin Cafe ERP',
+        }),
+        manualEntrySecret,
+      },
+      correlationId: request.correlationId || null,
+    });
+  }
+);
+
+/**
+ * Finishes authenticator-app setup and counts as a fresh step-up, because the
+ * user has just proved both the password and the new authenticator.
+ */
+const confirmMfaEnrollment = asyncHandler(
+  async (request, response) => {
+    const code =
+      typeof request.body?.code === 'string'
+        ? request.body.code.trim()
+        : '';
+
+    if (!/^\d{6}$/.test(code)) {
+      throw new ApiError(400, 'INVALID_MFA_CODE', 'Enter the 6-digit code from your authenticator app.');
+    }
+
+    const user = await User.findOne({
+      organisationId: request.auth.organisationId,
+      userId: request.auth.userId,
+      accountStatus: 'ACTIVE',
+      archivedAt: null,
+    }).select('+mfaSecretEncrypted +pendingMfaSecretEncrypted +recoveryCodeHashes +lastMfaCounter');
+
+    if (!user || !user.pendingMfaSecretEncrypted) {
+      throw new ApiError(400, 'MFA_SETUP_NOT_PENDING', 'Start the authenticator setup again.');
+    }
+
+    const { valid, counter } = verifyTotpCode(
+      decryptMfaSecret(user.pendingMfaSecretEncrypted),
+      code,
+      Date.now(),
+      1
+    );
+
+    if (!valid) {
+      throw new ApiError(
+        400,
+        'INVALID_MFA_CODE',
+        'That code is not correct. Wait for the next code in the app and try again.'
+      );
+    }
+
+    const replaced = Boolean(user.mfaEnabled);
+    const plainRecoveryCodes = generateRecoveryCodes(10);
+
+    user.mfaEnabled = true;
+    user.mfaMethod = 'TOTP';
+    user.mfaSecretEncrypted = user.pendingMfaSecretEncrypted;
+    user.pendingMfaSecretEncrypted = null;
+    user.lastMfaCounter = counter;
+    user.recoveryCodeHashes = plainRecoveryCodes.map(hashRecoveryCode);
+    await user.save();
+
+    const session = request.authenticatedSession;
+    if (session && typeof session.markStepUpVerified === 'function') {
+      await session.markStepUpVerified();
+    }
+
+    try {
+      await auditService.recordRequestAudit({
+        request,
+        module: 'AUTHENTICATION',
+        action: replaced ? 'MFA_AUTHENTICATOR_REPLACED' : 'MFA_ENABLED',
+        entityType: 'USER',
+        entityId: user.userId,
+        reason: 'The user set up an authenticator app.',
+        result: 'SUCCESS',
+        riskClassification: 'HIGH',
+        metadata: { method: 'TOTP' },
+      });
+    } catch (_error) {
+      // Audit failure must not hide the recovery codes, which are shown only once.
+    }
+
+    return response.status(200).json({
+      success: true,
+      message: 'Authenticator app is set up.',
+      data: { recoveryCodes: plainRecoveryCodes },
+      correlationId: request.correlationId || null,
+    });
+  }
+);
+
 const regenerateRecoveryCodes = asyncHandler(
   async (request, response) => {
     const password =
@@ -1896,7 +2045,7 @@ const regenerateRecoveryCodes = asyncHandler(
     const passwordMatches = await verifyPassword(password, user.passwordHash);
     if (!passwordMatches) {
       throw new ApiError(
-        401,
+        400,
         'INVALID_PASSWORD',
         'Invalid current password.'
       );
@@ -2369,6 +2518,8 @@ module.exports = {
   mfaVerify,
   getMfaStatus,
   regenerateRecoveryCodes,
+  startMfaEnrollment,
+  confirmMfaEnrollment,
   stepUpAuthentication,
   changePassword,
   refreshSession,

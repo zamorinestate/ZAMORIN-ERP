@@ -5,7 +5,7 @@
 
 import { exportGrid } from "../../utils/exportFile.js";
 import { apiGet, apiPost } from "../../apiClient.js";
-import { showToast, openModal, renderModuleErrorState } from "../../components.js";
+import { showToast, openModal, closeModal, renderModuleErrorState } from "../../components.js";
 import { state } from "../../state.js";
 import { ROLES } from "../../navigation.js";
 import { navigate } from "../../router.js";
@@ -1090,36 +1090,41 @@ function openOnboardingWizard() {
       role: "STAFF",
     };
 
-        let createdEmp = null;
+    let created;
     try {
-      const created = await apiPost("/employees", payload);
-      createdEmp = created?.data?.employee || created?.data || null;
+      created = await apiPost("/employees", payload);
     } catch (err) {
-      showToast(err?.message || "The server did not accept this request. Nothing was saved.", "error");
+      showToast(err?.userMessage || err?.message || "The server did not accept this request. Nothing was saved.", "error");
       return;
     }
 
-const newEmpId = createdEmp?.userId || createdEmp?.employeeId || "";
-    const newEmp = {
-      userId: newEmpId,
-      name: payload.name,
-      preferredName: payload.preferredName || payload.name,
-      email: payload.email,
-      role: "STAFF",
-      designation: payload.designation,
-      department: payload.department,
-      primaryCafeId: payload.primaryCafeId,
-      employmentType: "Full Time",
-      workerType: payload.workerType,
-      employmentStatus: "ACTIVE",
-      joiningDate: new Date().toISOString().split("T")[0],
-    };
-    liveEmployees.unshift(newEmp);
+    finishOnboarding(created, payload);
+  });
+}
 
+/** Adds the new employee to the list and shows the first password, once. */
+function finishOnboarding(response, payload) {
+  const employee = response?.data?.employee || {};
+  const temporaryPassword = response?.data?.temporaryPassword || "";
+  liveEmployees.unshift({ ...payload, ...employee });
+  closeModal();
+  rerenderCurrentSubpanel();
 
-    showToast(`Employee ${payload.name} onboarded.`, "success");
-    document.getElementById("modal-root").innerHTML = "";
-    rerenderCurrentSubpanel();
+  const row = (label, value, id) => `
+    <div style="display:flex; justify-content:space-between; gap:16px; padding:10px 0; border-bottom:1px solid var(--line);">
+      <span style="color:var(--mute);">${label}</span>
+      <strong id="${id}" style="overflow-wrap:anywhere; text-align:right;">${escapeHtml(value)}</strong>
+    </div>`;
+  openModal({
+    title: `${escapeHtml(payload.name)} is onboarded`,
+    saveLabel: "Done",
+    cancelLabel: "Close",
+    body: `
+      <p style="margin:0 0 8px;">Give these sign-in details to the employee. They must choose their own password when they first sign in.</p>
+      ${row("Employee ID", employee.userId, "onboarded-user-id")}
+      ${row("Sign-in email", employee.email || payload.email, "onboarded-email")}
+      ${row("First password", temporaryPassword, "onboarded-password")}
+      <p style="margin:12px 0 0; font-weight:600;">This password is shown only now. Write it down before you close this window.</p>`,
   });
 }
 
@@ -1892,7 +1897,7 @@ export function openOnboardEmployeeModal() {
             <div>
               <label style="font-size:11.5px; font-weight:600; display:block; margin-bottom:4px;">Primary Café</label>
               <select id="oe-cafe" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px;">
-                ${liveCafes.map(c => `<option value="${c.cafeId}">${c.name || c.cafeId}</option>`).join('') || '<option value="">No cafés available</option>'}
+                ${liveCafes.map(c => `<option value="${escapeHtml(c.cafeId)}">${escapeHtml(c.name || c.cafeId)}</option>`).join('') || '<option value="">No cafés available</option>'}
               </select>
             </div>
             <div>
@@ -1958,22 +1963,13 @@ export function openOnboardEmployeeModal() {
 
     try {
       const res = await apiPost("/employees", payload);
-      const newEmp = res?.data?.user || {
-        userId: res?.data?.userId || `ST-${String(liveEmployees.length + 1).padStart(4, "0")}`,
-        ...payload,
-        employmentStatus: "PROBATION"
-      };
-
-      liveEmployees.unshift(newEmp);
-      showToast(`Employee "${payload.name}" successfully onboarded (${newEmp.userId})!`, "success");
-      document.getElementById("modal-root").innerHTML = "";
-      rerenderCurrentSubpanel();
+      finishOnboarding(res, payload);
     } catch (err) {
       if (submitBtn) {
         submitBtn.disabled = false;
         submitBtn.textContent = "+ Onboard Employee";
       }
-      showToast(err?.message || "Failed to onboard employee", "coral");
+      showToast(err?.userMessage || err?.message || "Failed to onboard employee", "coral");
     }
   });
 }

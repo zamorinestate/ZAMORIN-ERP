@@ -253,6 +253,7 @@ test('P09 Comprehensive POS, Menu, Payments & Customer Receipts Test Suite', asy
     organisationId: ORG,
     status: 'ACTIVE',
     businessDayCutoffHour: 4,
+    registrations: { gstin: '32AAAAA0000A1Z5' },
     toObject() { return this; },
   }));
 

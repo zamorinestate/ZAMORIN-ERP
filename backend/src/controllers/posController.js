@@ -15,6 +15,13 @@ const { PosOrderService } = require('../services/posOrderService');
 const { PosReconciliationService } = require('../services/posReconciliationService');
 const { Bill } = require('../models/Bill');
 const { IdempotencyRecord } = require('../models/IdempotencyRecord');
+const {
+  approverEmails,
+  issueVoidOtp,
+  discardVoidOtp,
+  verifySupervisorPin,
+  VOID_OTP_TTL_MS,
+} = require('../services/supervisorApprovalService');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { ApiError } = require('../utils/ApiError');
 const { assertResourceCafeOwnership, resolveEffectiveCafeScope } = require('../utils/cafeScope');
@@ -548,45 +555,80 @@ const correctTender = asyncHandler(async (request, response) => {
   });
 });
 
-const voidOtpStore = new Map();
-
 const requestVoidOtpController = asyncHandler(async (request, response) => {
-  const { billId, managerEmail: customManagerEmail } = request.body;
+  const billId = normalizeId(request.body.billId);
   if (!billId) {
     throw new ApiError(400, 'BILL_ID_REQUIRED', 'billId is required.');
   }
-  const otp = String(Math.floor(100000 + Math.random() * 900000));
-  const expiresAt = Date.now() + 5 * 60 * 1000;
-  voidOtpStore.set(normalizeId(billId), { otp, expiresAt });
 
-  // Benchmark A008 / F207: Email-Delivered Manager Cancellation OTP
+  const bill = await Bill.findOne({
+    $or: [{ billId }, { invoiceNumber: billId }],
+    organisationId: request.auth.organisationId,
+  });
+  if (!bill) {
+    throw new ApiError(404, 'NOT_FOUND', 'Bill not found.');
+  }
+  assertCafeAccess(request, bill.cafeId);
+
+  // Benchmark A008 / F207: the code goes only to managers on record, never to an address in the request.
+  const recipients = await approverEmails({ auth: request.auth, cafeId: bill.cafeId });
+  const otp = issueVoidOtp({ auth: request.auth, billId: bill.billId });
+  const reference = bill.invoiceNumber || bill.billId;
+
+  const { notificationService } = require('../services/NotificationService');
   let emailDispatched = false;
-  const targetEmail = customManagerEmail || process.env.STORE_MANAGER_EMAIL || 'manager@zamorincafe.com';
-  try {
-    const { NotificationService } = require('../services/NotificationService');
-    if (NotificationService.activeProvider && typeof NotificationService.activeProvider.sendEmail === 'function') {
-      await NotificationService.activeProvider.sendEmail({
-        to: targetEmail,
-        subject: `[SECURITY ALERT] Emergency Bill Cancellation OTP: ${otp} (Bill ${billId})`,
-        text: `Emergency Void Request for Bill ${billId}.\nCashier: ${request.auth?.userId || 'OPERATOR'}\nOTP: ${otp}\nValid for 5 minutes.`,
-        html: `<h3>Zamorin Café ERP — Bill Cancellation Authorization</h3><p>An emergency bill cancellation was initiated for bill <strong>${billId}</strong> by <strong>${request.auth?.userId || 'OPERATOR'}</strong>.</p><p style="font-size:24px;font-weight:bold;color:#b17d38;">OTP: ${otp}</p><p>This OTP expires in 5 minutes.</p>`,
+  for (const to of recipients) {
+    try {
+      const sent = await notificationService.getProvider().sendEmail({
+        to,
+        subject: `Code to void bill ${reference}`,
+        text: `${request.auth.userId} asked to void bill ${reference}.\nCode: ${otp}\nIt works once and expires in 5 minutes. Share it only if you approve.`,
+        html: `<p>${request.auth.userId} asked to void bill <strong>${reference}</strong>.</p><p style="font-size:24px;font-weight:bold;">${otp}</p><p>It works once and expires in 5 minutes. Share it only if you approve.</p>`,
       });
-      emailDispatched = true;
+      if (sent && !sent.simulated) emailDispatched = true;
+    } catch (err) {
+      console.warn('[POS] Failed to email a void code:', err.message);
     }
-  } catch (err) {
-    console.warn('[POS] Failed to dispatch cancellation email OTP:', err.message);
+  }
+
+  const isTest = process.env.NODE_ENV === 'test';
+  if (!emailDispatched && !isTest) {
+    discardVoidOtp({ auth: request.auth, billId: bill.billId });
+    throw new ApiError(
+      503,
+      'VOID_CODE_NOT_SENT',
+      'The code could not be emailed to a manager. Ask a manager to enter their own PIN instead.'
+    );
   }
 
   return response.status(200).json({
     success: true,
     data: {
-      billId,
-      message: 'Cancellation authorization OTP dispatched to registered store manager email.',
+      billId: bill.billId,
+      message: 'A code was emailed to the managers of this café.',
       emailDispatched,
-      recipientEmail: targetEmail,
-      expiresInSeconds: 300,
-      testOtp: process.env.NODE_ENV !== 'production' ? otp : undefined,
+      expiresInSeconds: VOID_OTP_TTL_MS / 1000,
+      testOtp: isTest ? otp : undefined,
     },
+  });
+});
+
+/** POST /api/v1/pos/supervisor/verify: lets the till confirm a manager PIN before the sale is sent. */
+const verifySupervisorController = asyncHandler(async (request, response) => {
+  const { cafeId, pin } = request.body || {};
+  if (!normalizeId(cafeId)) {
+    throw new ApiError(400, 'CAFE_ID_REQUIRED', 'cafeId is required.');
+  }
+  assertCafeAccess(request, cafeId);
+  const approver = await verifySupervisorPin({
+    auth: request.auth,
+    cafeId,
+    pin,
+    action: 'TILL_APPROVAL',
+  });
+  return response.status(200).json({
+    success: true,
+    data: { approvedBy: approver.displayName },
   });
 });
 
@@ -695,7 +737,7 @@ module.exports = {
   lookupBarcodeOrderController,
   mergeTablesPosController,
   shiftTablePosController,
-  voidOtpStore,
+  verifySupervisorController,
 };
 
 const { SmartCardService } = require('../services/smartCardService');

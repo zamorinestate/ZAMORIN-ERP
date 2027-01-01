@@ -38,11 +38,9 @@ describe('Universal Export Engine & Company Identity Master Compliance', () => {
     assert.ok(branding.brandName, 'Brand name must be present');
     assert.strictEqual(branding.brandName, 'Zamorin Café');
 
-    assert.ok(branding.gstin, 'GSTIN must be resolved');
-    assert.ok(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/.test(branding.gstin), 'GSTIN must conform to statutory format');
-
-    assert.ok(branding.fssai, 'FSSAI number must be resolved');
-    assert.ok(/^\d{14}$/.test(branding.fssai), 'FSSAI must be a 14-digit statutory license number');
+    // Nothing is made up: statutory numbers stay blank until the company enters its own.
+    assert.strictEqual(branding.gstin, '');
+    assert.strictEqual(branding.fssai, '');
 
     assert.ok(branding.address, 'Registered address must be resolved');
     assert.ok(branding.contact, 'Contact details must be resolved');

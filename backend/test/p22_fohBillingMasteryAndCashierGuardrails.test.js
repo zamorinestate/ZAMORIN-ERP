@@ -44,6 +44,8 @@ const { CashTransaction } = require('../src/models/CashTransaction');
 const { RegisterSession } = require('../src/models/RegisterSession');
 const auditService = require('../src/services/auditService');
 
+const bcrypt = require('bcryptjs');
+const MANAGER_PIN = '482913';
 const { voidBill } = require('../src/controllers/billController');
 
 const ORG = 'ORG-ZAMORIN';
@@ -100,6 +102,15 @@ test('P22 Front-of-House Billing Mastery & Cashier Guardrails Suite', async (t) 
   }));
 
   const { User } = require('../src/models/User');
+  const managerPinHash = await bcrypt.hash(MANAGER_PIN, 4);
+  t.mock.method(User, 'find', () => {
+    const chain = {
+      select: () => chain,
+      limit: () => chain,
+      lean: async () => [{ userId: 'USR-MGR-01', role: 'CAFE_ADMIN', name: 'Manager', operatorPinHash: managerPinHash }],
+    };
+    return chain;
+  });
   t.mock.method(User, 'findOne', async (q = {}) => ({
     userId: q.userId,
     status: 'ACTIVE',
@@ -126,6 +137,7 @@ test('P22 Front-of-House Billing Mastery & Cashier Guardrails Suite', async (t) 
     cafeId: CAFE_A,
     status: 'ACTIVE',
     businessDayCutoffHour: 4,
+    registrations: { gstin: '32AAAAA0000A1Z5' },
   }));
 
   t.mock.method(MenuItem, 'find', () => ({
@@ -267,7 +279,7 @@ test('P22 Front-of-House Billing Mastery & Cashier Guardrails Suite', async (t) 
     // Allowed with supervisor
     highValPayload.supervisorApproval = {
       supervisorUserId: 'USR-MGR-01',
-      supervisorPasscode: '9999',
+      supervisorPasscode: MANAGER_PIN,
       reason: 'Approved wedding party open item',
     };
     highValPayload.idempotencyKey = 'IDEMP-P22-HIGHVAL-02';
@@ -317,7 +329,7 @@ test('P22 Front-of-House Billing Mastery & Cashier Guardrails Suite', async (t) 
     // With supervisor approval, succeeds
     payload.supervisorApproval = {
       supervisorUserId: 'USR-MGR-01',
-      supervisorPasscode: '9999',
+      supervisorPasscode: MANAGER_PIN,
       reason: 'VIP guest courtesy discount',
     };
     payload.idempotencyKey = 'IDEMP-P22-DISC-03';
@@ -496,9 +508,23 @@ test('P22 Front-of-House Billing Mastery & Cashier Guardrails Suite', async (t) 
       (err) => err.statusCode === 403 && err.code === 'SUPERVISOR_CHALLENGE_REQUIRED'
     );
 
-    // Void attempt with supervisor passcode '9999' succeeds
+    // The old built-in codes no longer work
+    for (const challenge of [
+      { supervisorPasscode: '9999' },
+      { supervisorPasscode: 'SUPERVISOR' },
+      { cancellationOtp: '123456' },
+    ]) {
+      const { req, res } = mockReqRes(
+        { reason: 'Customer changed order', ...challenge },
+        authCashier,
+        { billId: billToVoid.billId }
+      );
+      await assert.rejects(async () => voidBill(req, res), (err) => err.statusCode === 403);
+    }
+
+    // Void attempt with supervisor PIN of another manager succeeds
     const { req: reqWithAuth, res: resWithAuth } = mockReqRes(
-      { reason: 'Customer changed mind after ordering', supervisorPasscode: '9999' },
+      { reason: 'Customer changed mind after ordering', supervisorPasscode: MANAGER_PIN },
       authCashier,
       { billId: billToVoid.billId }
     );

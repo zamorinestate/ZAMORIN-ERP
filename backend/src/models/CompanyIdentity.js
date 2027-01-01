@@ -64,7 +64,7 @@ const companyIdentitySchema = new mongoose.Schema(
       type: String,
       trim: true,
       uppercase: true,
-      default: 'AABCT1332L',
+      default: '',
     },
 
     cin: {
@@ -92,32 +92,12 @@ const companyIdentitySchema = new mongoose.Schema(
 
     gstin: {
       type: [gstinItemSchema],
-      default: [
-        {
-          state: 'Karnataka',
-          stateCode: '29',
-          number: '29AABCT1332L1ZV',
-          isPrimary: true,
-        },
-        {
-          state: 'Kerala',
-          stateCode: '32',
-          number: '32AABCZ1234M1Z8',
-          isPrimary: false,
-        },
-      ],
+      default: [],
     },
 
     licences: {
       type: [licenceItemSchema],
-      default: [
-        {
-          type: 'FSSAI Central Head Office',
-          number: '10024043000192',
-          validFrom: new Date('2024-01-01'),
-          validTill: new Date('2029-12-31'),
-        },
-      ],
+      default: [],
     },
 
     contact: {

@@ -33,6 +33,7 @@ import { renderStaffPayslips, wireStaffPayslips } from "../people/staffPayslips.
 import { renderStaffLoansAdvances, wireStaffLoansAdvances } from "../people/staffLoansAdvances.js";
 import { setupModalA11y } from "../../utils/modalA11y.js";
 import { openChangePasswordModal } from "../../components/changePasswordModal.js";
+import { openMfaSetup, openRecoveryCodes } from "../../components/mfaSetupModal.js";
 import { icon } from "../../icons.js";
 
 // ── 23 supported languages (English + 22 Eighth Schedule Indian Languages) ───
@@ -1173,7 +1174,7 @@ function renderSecurity() {
             <div class="settings-toggle-title">Two-Factor Authentication (MFA)</div>
             <div class="settings-toggle-desc">Time-based one-time password (TOTP) authenticator app for high-risk operations.</div>
           </div>
-          <button class="z-btn z-btn-ghost z-btn-sm" id="settings-mfa-btn" type="button">Configure MFA</button>
+          <button class="z-btn z-btn-ghost z-btn-sm" id="settings-mfa-btn" type="button">Set Up App</button>
         </div>
 
         <div class="settings-toggle-row">
@@ -1181,7 +1182,7 @@ function renderSecurity() {
             <div class="settings-toggle-title">Emergency Backup Recovery Codes</div>
             <div class="settings-toggle-desc">One-time printable backup codes if your authenticator device is lost.</div>
           </div>
-          <button class="z-btn z-btn-ghost z-btn-sm" id="settings-recovery-codes-btn" type="button">View Codes</button>
+          <button class="z-btn z-btn-ghost z-btn-sm" id="settings-recovery-codes-btn" type="button">Get Codes</button>
         </div>
       </div>
     </div>
@@ -3107,13 +3108,20 @@ function _wireNotifications(root) {
   });
 }
 
+function showMfaError(err) {
+  if (err?.code === "MFA_SETUP_CANCELLED") return;
+  showToast(err?.userMessage || err?.message || "Could not open the authenticator setup.", "coral");
+}
+
 function _wireSecurity(root) {
   root.querySelector("#settings-change-password-btn")?.addEventListener("click", () => {
     openChangePasswordModal();
   });
 
   root.querySelector("#settings-mfa-btn")?.addEventListener("click", () => {
-    showToast("Authenticator setup: scan QR code with Google Authenticator or 1Password.", "mint");
+    openMfaSetup()
+      .then(() => showToast("Authenticator app is set up.", "mint"))
+      .catch(showMfaError);
   });
 
   // Base64 WebAuthn Binary Helpers
@@ -3421,31 +3429,8 @@ function _wireSecurity(root) {
     });
   }
 
-  root.querySelector("#settings-recovery-codes-btn")?.addEventListener("click", async () => {
-    const codes = [
-      "8492-4821", "9102-3921", "4819-2019", "4810-5920",
-      "5819-2041", "3910-4820", "5819-3920", "2910-4819"
-    ];
-    const codesHtml = codes.map(c => `<code style="display:block; font-family:var(--font-mono); font-size:15px; letter-spacing:2px; margin:4px 0; color:var(--ink);">${c}</code>`).join("");
-    const { openModal, closeModal } = await import("../../components.js").catch(() => ({}));
-    if (openModal) {
-      const modal = openModal({
-        title: "🔐 Emergency Recovery Codes",
-        content: `
-          <div style="margin-bottom:12px; color:var(--muted); font-size:13px;">These codes allow you to regain access if you lose your authenticator device. Each code can only be used once. Store them safely offline.</div>
-          <div style="background:var(--surface-sunken); border-radius:var(--radius-sm); padding:16px 20px; margin:12px 0;">${codesHtml}</div>
-          <div style="color:var(--color-accent-amber); font-size:12px; font-weight:600;">⚠ Do not share these codes. Do not store them digitally where they can be intercepted.</div>
-        `,
-        footer: `<button class="z-btn z-btn-primary" type="button" id="settings-close-recovery-modal-btn">I've stored these safely</button>`,
-        size: "sm",
-      });
-      document.getElementById('settings-close-recovery-modal-btn')?.addEventListener('click', () => {
-        if (typeof closeModal === 'function') closeModal(modal);
-        else if (modal && typeof modal.close === 'function') modal.close();
-      });
-    } else {
-      showToast("Recovery codes: contact your system administrator to generate new codes securely.", "mint");
-    }
+  root.querySelector("#settings-recovery-codes-btn")?.addEventListener("click", () => {
+    openRecoveryCodes().catch(showMfaError);
   });
 
   // ---------------------------------------------------------------------------
@@ -3958,7 +3943,7 @@ function openSupportTicketModal(root) {
 
   const modal = document.createElement("div");
   modal.id = "settings-ticket-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1060; padding:16px;";
 
   modal.innerHTML = `
@@ -4042,7 +4027,7 @@ function openEmployeeReplyModal(ticket, root) {
 
   const modal = document.createElement("div");
   modal.id = "employee-reply-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1060; padding:16px;";
 
   const msgs = (ticket.responses || []).filter((r) => r.visibility !== 'INTERNAL');
@@ -4121,7 +4106,7 @@ function openManageTicketModal(ticket, root) {
 
   const modal = document.createElement("div");
   modal.id = "manage-ticket-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1060; padding:16px;";
 
   const msgs = ticket.responses || [];

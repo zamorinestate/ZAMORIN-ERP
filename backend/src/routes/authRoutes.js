@@ -14,6 +14,8 @@ const {
   mfaVerify,
   getMfaStatus,
   regenerateRecoveryCodes,
+  startMfaEnrollment,
+  confirmMfaEnrollment,
   changePassword,
   stepUpAuthentication,
   refreshSession,
@@ -274,6 +276,8 @@ router.post('/mfa/verify', mfaIpRateLimiter, mfaAccountRateLimiter, mfaVerify);
 
 // Authenticated MFA status and recovery code regeneration routes
 router.get('/mfa/status', authenticate, getMfaStatus);
+router.post('/mfa/enroll/start', authenticate, mfaIpRateLimiter, startMfaEnrollment);
+router.post('/mfa/enroll/confirm', authenticate, mfaIpRateLimiter, confirmMfaEnrollment);
 router.post('/mfa/recovery-codes/regenerate', authenticate, mfaIpRateLimiter, regenerateRecoveryCodes);
 
 router.get('/me', authenticate, getCurrentUser);

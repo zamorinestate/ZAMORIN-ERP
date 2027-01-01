@@ -48,6 +48,7 @@ test.before(async () => {
     createdBy: 'ADMIN-01',
     status: 'ACTIVE',
     businessDayCutoffHour: 4,
+    registrations: { gstin: '32AAAAA0000A1Z5' },
   });
 });
 

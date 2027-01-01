@@ -42,6 +42,15 @@ function resolvePosCafeId() {
   return user.assignedCafeIds?.[0] || user.primaryCafeId || "";
 }
 
+/** GST in rupees. A café without a GST number may not charge GST. */
+function gstOn(amount) {
+  const cafeId = resolvePosCafeId();
+  const cafe = (state.cafes || []).find((c) => (c.cafeId || c.id) === cafeId);
+  const registrations = cafe?.registrations;
+  if (registrations && !registrations.gstin && !registrations.gstDetails?.gstin) return 0;
+  return Math.round(amount * 0.05);
+}
+
 function getOperatorSession() {
   const user = state.auth?.user || state.user || {};
   const resolvedCafe = resolvePosCafeId();
@@ -340,7 +349,7 @@ function renderTerminalView() {
   const isZeroCollectMode = (activeServiceMode === "STAFF_MEAL" || activeServiceMode === "COMPLIMENTARY" || activeTender === "COMPLIMENTARY" || activeTender === "STAFF_MEAL");
   const discount = isZeroCollectMode ? subtotal : Math.round(discountPaisa / 100);
   const taxableAmount = Math.max(0, subtotal - discount);
-  const gst = isZeroCollectMode ? 0 : Math.round(taxableAmount * 0.05);
+  const gst = isZeroCollectMode ? 0 : gstOn(taxableAmount);
   const baseGrandTotal = isZeroCollectMode ? 0 : (taxableAmount + gst);
   const cardSurchargePaisa = (activeTender === "CARD" && !isZeroCollectMode) ? getCardSurchargePaisa(baseGrandTotal * 100, activeCardType) : 0;
   const cardSurchargeRupees = Math.round(cardSurchargePaisa / 100);
@@ -761,10 +770,10 @@ function renderTerminalView() {
               </div>
             ` : ""}
 
-            <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:6px;">
+            ${gst > 0 ? `<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:6px;">
               <span>GST (CGST 2.5% + SGST 2.5%)</span>
               <span style="font-family:var(--font-mono);">₹${gst.toLocaleString("en-IN")}</span>
-            </div>
+            </div>` : ""}
 
             ${cardSurchargeRupees > 0 ? `
               <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:6px;">
@@ -1902,6 +1911,7 @@ function wirePOSEventListeners(root) {
         onConfirm: () => {
           cart = [];
           discountPaisa = 0;
+          currentSupervisorPin = "";
           discountReason = "";
           cashReceivedAmount = 0;
           clearCartDraft();
@@ -2018,8 +2028,8 @@ function wirePOSEventListeners(root) {
   if (removeDiscountBtn) {
     removeDiscountBtn.addEventListener("click", () => {
       discountPaisa = 0;
-      discountReason = "";
       currentSupervisorPin = "";
+      discountReason = "";
       refreshPOSView(root);
     });
   }
@@ -2047,7 +2057,7 @@ function wirePOSEventListeners(root) {
         }, 0);
         const discountVal = Math.round(discountPaisa / 100);
         const taxableVal = Math.max(0, subtotalVal - discountVal);
-        const gstVal = Math.round(taxableVal * 0.05);
+        const gstVal = gstOn(taxableVal);
         const grandTotalVal = taxableVal + gstVal;
 
         existingHeld.unshift({
@@ -2095,6 +2105,7 @@ function wirePOSEventListeners(root) {
         showToast("Order parked on hold successfully (saved to queue).", "mint");
         cart = [];
         discountPaisa = 0;
+        currentSupervisorPin = "";
         discountReason = "";
         clearCartDraft();
         const openRes = await apiGet("/bills/tickets/open");
@@ -2182,7 +2193,7 @@ function wirePOSEventListeners(root) {
       }, 0);
       const discount = Math.round(discountPaisa / 100);
       const taxable = Math.max(0, subtotal - discount);
-      const gst = Math.round(taxable * 0.05);
+      const gst = gstOn(taxable);
       const grandTotal = taxable + gst;
 
       const previewBill = {
@@ -2225,7 +2236,7 @@ function wirePOSEventListeners(root) {
       }, 0);
       const discount = Math.round(discountPaisa / 100);
       const taxable = Math.max(0, subtotal - discount);
-      const gst = Math.round(taxable * 0.05);
+      const gst = gstOn(taxable);
       const grandTotal = taxable + gst;
 
       if (activeTender === "UPI") {
@@ -2259,7 +2270,7 @@ function wirePOSEventListeners(root) {
       }, 0);
       const discount = Math.round(discountPaisa / 100);
       const taxable = Math.max(0, subtotal - discount);
-      const gst = Math.round(taxable * 0.05);
+      const gst = gstOn(taxable);
       const grandTotal = taxable + gst;
 
       if (activeTender === "UPI") {
@@ -2541,7 +2552,7 @@ function lockTerminalScreen(root) {
         <div style="font-size:13px;color:var(--muted);">Terminal locked due to cashier inactivity or lock command. Active cart ticket is preserved safely in memory.</div>
         <div>
           <label style="display:block;font-weight:700;margin-bottom:4px;font-size:12px;text-align:left;">Cashier PIN to Unlock *</label>
-          <input type="password" id="pos-unlock-pin" class="z-input" placeholder="Enter PIN (e.g. 1234 or 9999)" style="text-align:center;font-size:18px;letter-spacing:6px;font-weight:800;" />
+          <input type="password" id="pos-unlock-pin" class="z-input" placeholder="Enter PIN" style="text-align:center;font-size:18px;letter-spacing:6px;font-weight:800;" />
         </div>
       </div>
     `,
@@ -2785,7 +2796,7 @@ function openSplitPaymentModal(root, posAction = "SAVE_AND_PRINT") {
   }, 0);
   const discount = Math.round(discountPaisa / 100);
   const taxable = Math.max(0, subtotal - discount);
-  const gst = Math.round(taxable * 0.05);
+  const gst = gstOn(taxable);
   const grandTotal = taxable + gst;
 
   let cashPart = Math.floor(grandTotal / 2);
@@ -2938,18 +2949,26 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
         return;
       }
 
+      // A manager PIN can only be checked by the server, and must never be stored on the till.
+      if (currentSupervisorPin) {
+        isPaymentInProgress = false;
+        showToast("This sale needs a manager's approval, so it can only be completed online.", "error");
+        return;
+      }
+
       // Offline CASH capture into IndexedDB of record (REC-13)
       try {
         const queued = await offlineManager.enqueueSale({
           ...payload,
           totalPaisa: grandTotal * 100,
           subtotalPaisa: subtotal * 100,
-          taxPaisa: Math.round(subtotal * 0.05) * 100,
+          taxPaisa: gstOn(subtotal) * 100,
         });
 
         showToast("Saved Offline — sale queued in terminal IndexedDB.", "mint");
         cart = [];
         discountPaisa = 0;
+        currentSupervisorPin = "";
         discountReason = "";
         cashReceivedAmount = 0;
         isPaymentInProgress = false;
@@ -3005,11 +3024,12 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
                   ...payload,
                   totalPaisa: grandTotal * 100,
                   subtotalPaisa: subtotal * 100,
-                  taxPaisa: Math.round(subtotal * 0.05) * 100,
+                  taxPaisa: gstOn(subtotal) * 100,
                 });
                 showToast("Network unreachable. Saved Offline — queued in terminal IndexedDB.", "warning");
                 cart = [];
                 discountPaisa = 0;
+                currentSupervisorPin = "";
                 discountReason = "";
                 cashReceivedAmount = 0;
                 isPaymentInProgress = false;
@@ -3039,7 +3059,7 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
       invoiceNumber: `ZAM-BILL-${Math.floor(100000 + Math.random() * 900000)}`,
       totalPaisa: grandTotal * 100,
       subtotalPaisa: subtotal * 100,
-      taxPaisa: Math.round(subtotal * 0.05) * 100,
+      taxPaisa: gstOn(subtotal) * 100,
       lineItems: cartEntries.map((l) => ({
         itemNameSnapshot: l.item.name,
         quantity: l.qty,
@@ -3077,6 +3097,7 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
 
     cart = [];
     discountPaisa = 0;
+    currentSupervisorPin = "";
     discountReason = "";
     cashReceivedAmount = 0;
     activeCustomer = null;
@@ -3167,7 +3188,7 @@ function openOfflineReceiptModal(queued) {
 
 function openReceiptModal(bill, isReprint = false) {
   const subtotal = bill.subtotalPaisa ? bill.subtotalPaisa / 100 : bill.totalPaisa ? bill.totalPaisa / 100 : 0;
-  const gst = bill.taxPaisa ? bill.taxPaisa / 100 : Math.round(subtotal * 0.05);
+  const gst = bill.taxPaisa != null ? bill.taxPaisa / 100 : gstOn(subtotal);
   const grandTotal = bill.totalPaisa ? bill.totalPaisa / 100 : subtotal + gst;
   const cafeName = bill.cafeName || state.user?.primaryCafeName || (state.cafes?.find((c) => c.cafeId === bill.cafeId)?.name) || "Zamorin Outlet";
   const reprintCount = bill.reprints?.length || (isReprint ? 1 : 0);
@@ -3524,6 +3545,25 @@ function openRefundModal(order, root) {
   });
 }
 
+// Asks the server whether the PIN belongs to another manager of this café, and keeps it
+// for this sale only. Masters do not need anyone else's approval.
+async function confirmManagerApproval(pin, neededMessage) {
+  if (state.role === ROLES.MASTER) return true;
+  if (!pin) {
+    showToast(neededMessage, "error");
+    return false;
+  }
+  try {
+    const res = await apiPost("/pos/supervisor/verify", { cafeId: resolvePosCafeId(), pin });
+    currentSupervisorPin = pin;
+    showToast(`Approved by ${res?.data?.approvedBy || "manager"}.`, "mint");
+    return true;
+  } catch (err) {
+    showToast(err.message || "That PIN was not accepted.", "error");
+    return false;
+  }
+}
+
 function openVoidModal(order, root) {
   openModal({
     title: `Void Authorization · ${order.invoiceNumber || order.billId}`,
@@ -3552,13 +3592,13 @@ function openVoidModal(order, root) {
         <div style="background:var(--surface-sunken);border:1px solid var(--line);border-radius:8px;padding:10px;">
           <div style="font-weight:700;margin-bottom:6px;color:var(--ink);">Manager Security Challenge (A008)</div>
           <div style="display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center;">
-            <input type="password" id="void-supervisor-pin" class="z-input" placeholder="Manager PIN (e.g. 9999)" style="font-size:12px;" />
+            <input type="password" id="void-supervisor-pin" class="z-input" placeholder="Another manager's 6-digit PIN" inputmode="numeric" maxlength="6" autocomplete="off" style="font-size:12px;" />
             <button class="z-btn z-btn-sm z-btn-secondary" id="void-request-otp-btn" type="button" style="font-weight:700;font-size:11px;">
               📲 Request OTP
             </button>
           </div>
           <div id="void-otp-box" style="display:none;margin-top:8px;">
-            <label style="font-size:11px;color:var(--muted);display:block;margin-bottom:2px;">Cancellation OTP Dispatched:</label>
+            <label style="font-size:11px;color:var(--muted);display:block;margin-bottom:2px;">Code emailed to the managers:</label>
             <input type="text" id="void-otp-input" class="z-input" placeholder="Enter 6-digit OTP" style="font-size:12px;font-family:var(--font-mono);font-weight:800;" />
           </div>
         </div>
@@ -3583,6 +3623,7 @@ function openVoidModal(order, root) {
             otp,
           });
         } catch (apiErr) {
+          if (apiErr?.status !== 404 && apiErr?.status !== 405) throw apiErr;
           // Backward compatibility fallback to /void
           cancelRes = await apiPost(`/bills/${encodeURIComponent(order.billId)}/void`, {
             reason,
@@ -3597,6 +3638,7 @@ function openVoidModal(order, root) {
         refreshPOSView(root);
       } catch (err) {
         showToast(err.message || "Cancellation authorization denied", "error");
+        return false;
       }
     },
   });
@@ -3611,20 +3653,13 @@ function openVoidModal(order, root) {
         try {
           res = await apiPost(`/bills/${encodeURIComponent(order.billId)}/request-cancel-otp`, { billId: order.billId });
         } catch (errFallback) {
+          if (errFallback?.status !== 404 && errFallback?.status !== 405) throw errFallback;
           res = await apiPost("/pos/orders/request-void-otp", { billId: order.billId });
         }
-        showToast(res?.message || "Cancellation OTP dispatched to supervisor.", "mint");
+        showToast(res?.data?.message || "A code was emailed to the managers.", "mint");
         const otpBox = document.querySelector("#void-otp-box");
         if (otpBox) {
           otpBox.style.display = "block";
-          const label = otpBox.querySelector("label");
-          if (label && res?.message) {
-            label.textContent = `Supervisor OTP Dispatched (${res.message}):`;
-          }
-        }
-        const otpInput = document.querySelector("#void-otp-input");
-        if (otpInput && res?.otp) {
-          otpInput.value = res.otp; // Auto-fill in local preview/test environment
         }
       } catch (err) {
         showToast(err.message || "Failed to dispatch OTP", "error");
@@ -3790,13 +3825,13 @@ function openOpenItemModal(root) {
         <div id="open-item-supervisor-box" style="display:none;background:rgba(239,68,68,0.08);border:1px solid var(--danger);padding:10px;border-radius:8px;">
           <div style="font-size:11.5px;font-weight:800;color:var(--danger);margin-bottom:4px;">⚠️ Supervisor Authorization Required (> ₹5,000)</div>
           <label style="font-size:11px;color:var(--muted);display:block;margin-bottom:3px;">Manager PIN / Passcode</label>
-          <input type="password" id="open-item-supervisor-pin" class="z-input" placeholder="Enter PIN (e.g. 9999)" style="font-size:12px;" />
+          <input type="password" id="open-item-supervisor-pin" class="z-input" placeholder="Another manager's 6-digit PIN" inputmode="numeric" maxlength="6" autocomplete="off" style="font-size:12px;" />
         </div>
       </div>
     `,
     saveLabel: "Add to Ticket",
     cancelLabel: "Cancel",
-    onSave: () => {
+    onSave: async () => {
       const name = document.querySelector("#open-item-name")?.value?.trim();
       const priceVal = Number(document.querySelector("#open-item-price")?.value) || 0;
       const taxRate = Number(document.querySelector("#open-item-tax")?.value) || 5;
@@ -3806,22 +3841,20 @@ function openOpenItemModal(root) {
 
       if (!name) {
         showToast("Item name is required for open items.", "error");
-        return;
+        return false;
       }
       if (priceVal <= 0) {
         showToast("Please enter a valid price greater than ₹0.", "error");
-        return;
+        return false;
       }
 
       const isHighValue = priceVal > 5000;
       if (isHighValue) {
-        const isSupervisor = state.role === ROLES.MASTER || state.role === ROLES.OWNER || pinVal === "9999";
-        if (!isSupervisor) {
-          showToast("Supervisor authorization (PIN 9999) required for open items exceeding ₹5,000.", "error");
+        if (!(await confirmManagerApproval(pinVal, "Open items above ₹5,000 need another manager's PIN."))) {
           const sBox = document.querySelector("#open-item-supervisor-box");
           if (sBox) sBox.style.display = "block";
           document.querySelector("#open-item-supervisor-pin")?.focus();
-          return;
+          return false;
         }
       }
 
@@ -3929,13 +3962,13 @@ function openDiscountModal(root) {
         <div id="disc-supervisor-box" style="display:none;background:rgba(239,68,68,0.08);border:1px solid var(--danger);padding:10px;border-radius:8px;">
           <div style="font-size:11.5px;font-weight:800;color:var(--danger);margin-bottom:4px;">⚠️ Supervisor Authorization Required (> 10% ceiling)</div>
           <p style="font-size:11px;color:var(--muted);margin:0 0 4px;">Cashier discounts above 10% strictly require supervisor PIN override (A013).</p>
-          <input type="password" id="disc-supervisor-pin" class="z-input" placeholder="Enter Supervisor PIN (e.g. 9999)" style="font-size:12px;" />
+          <input type="password" id="disc-supervisor-pin" class="z-input" placeholder="Another manager's 6-digit PIN" inputmode="numeric" maxlength="6" autocomplete="off" style="font-size:12px;" />
         </div>
       </div>
     `,
     saveLabel: "Apply Discount",
     cancelLabel: "Cancel",
-    onSave: () => {
+    onSave: async () => {
       const val = Number(document.querySelector("#disc-value-input")?.value) || 0;
       const reasonSelect = document.querySelector("#disc-reason-select")?.value || "Manager Discretion";
       const customNotes = document.querySelector("#disc-reason-custom")?.value?.trim() || "";
@@ -3953,15 +3986,12 @@ function openDiscountModal(root) {
       }
 
       if (effectivePct > 10) {
-        const isSupervisor = state.role === ROLES.MASTER || state.role === ROLES.OWNER || pinVal === "9999";
-        if (!isSupervisor) {
-          showToast("Supervisor authorization (PIN 9999) required for discounts exceeding 10% (A013).", "error");
+        if (!(await confirmManagerApproval(pinVal, "Discounts above 10% need another manager's PIN."))) {
           const sBox = document.querySelector("#disc-supervisor-box");
           if (sBox) sBox.style.display = "block";
           document.querySelector("#disc-supervisor-pin")?.focus();
-          return;
+          return false;
         }
-        currentSupervisorPin = pinVal || "9999";
       }
 
       discountPaisa = calculatedDiscount * 100;
@@ -4150,6 +4180,7 @@ function openSplitBillModal(bill, root) {
               taxRate: 5,
             }];
             discountPaisa = 0;
+            currentSupervisorPin = "";
             closeModal();
             showToast(`Active order split into ${evenCount} equal shares. Share 1 on ticket; remaining parked in Held Carts.`, "mint");
             refreshPOSView(root);
@@ -4361,7 +4392,7 @@ function openSplitActiveCartModal(root) {
   const isZeroMode = (activeServiceMode === "STAFF_MEAL" || activeServiceMode === "COMPLIMENTARY" || activeTender === "COMPLIMENTARY" || activeTender === "STAFF_MEAL");
   const discount = isZeroMode ? subtotal : Math.round(discountPaisa / 100);
   const taxable = Math.max(0, subtotal - discount);
-  const gst = isZeroMode ? 0 : Math.round(taxable * 0.05);
+  const gst = isZeroMode ? 0 : gstOn(taxable);
   const grandTotal = isZeroMode ? 0 : (taxable + gst);
 
   const mockCartBill = {

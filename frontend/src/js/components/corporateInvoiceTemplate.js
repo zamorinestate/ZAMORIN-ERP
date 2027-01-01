@@ -32,7 +32,7 @@ export function renderCorporateInvoiceHtml(bill, cafeBranding = {}) {
   const dueDateStr = bill.dueDate || dateStr;
   const cafeName = cafeBranding.tradeName || bill.cafeName || 'Zamorin Café';
   const legalName = cafeBranding.legalName || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.';
-  const gstin = cafeBranding.gstin || bill.sellerGstin || '32AABCT1332L1ZV';
+  const gstin = cafeBranding.gstin || bill.gstRegistrationNumber || bill.sellerGstin || '';
   const address = cafeBranding.address || '6128 West Media Spencer, BLR-560095';
   const customerName = bill.customerName || (bill.tableNumber ? `Guest (${bill.tableNumber})` : 'Johnson Doe');
   const customerSub = bill.customerTagline || legalName;
@@ -50,7 +50,7 @@ export function renderCorporateInvoiceHtml(bill, cafeBranding = {}) {
 
   const gst = bill.taxPaisa !== undefined
     ? bill.taxPaisa / 100
-    : (bill.tax !== undefined ? Number(bill.tax) : Math.round(Math.max(0, subtotal - discount) * 0.05));
+    : (bill.tax !== undefined ? Number(bill.tax) : (gstin ? Math.round(Math.max(0, subtotal - discount) * 0.05) : 0));
 
   const grandTotal = bill.totalPaisa !== undefined
     ? bill.totalPaisa / 100
@@ -300,7 +300,7 @@ export function renderCorporateInvoiceHtml(bill, cafeBranding = {}) {
             <span style="font-weight:900;color:#000000;">₹${subtotal.toFixed(2)}</span>
           </div>
           <div style="display:flex;justify-content:space-between;font-size:12.5px;color:#334155;padding-bottom:2px;">
-            <span style="font-weight:700;">Country Tax 10% / GST 5%</span>
+            <span style="font-weight:700;">GST</span>
             <span style="font-weight:900;color:#000000;">₹${gst.toFixed(2)}</span>
           </div>
           ${discount > 0 ? `

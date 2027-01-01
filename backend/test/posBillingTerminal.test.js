@@ -115,6 +115,10 @@ test('SCR-019: POS & Billing Terminal Master Control Test Suite', async (t) => {
   }));
 
   // Mock Cafe find
+  t.mock.method(Cafe, 'findOne', () => {
+    const chain = { select: () => chain, lean: async () => ({ cafeId: 'ZC-0001', registrations: { gstin: '32AAAAA0000A1Z5' } }) };
+    return chain;
+  });
   t.mock.method(Cafe, 'find', () => ({
     lean: async () => [
       {
