@@ -44,6 +44,8 @@ services:
       PORT: 4000
       TZ: Asia/Kolkata
       MONGODB_URI: mongodb://mongodb:27017/zamorin_cafe_erp?replicaSet=rs0
+      # Single-node replica set advertises 127.0.0.1, so stay on the seed host.
+      MONGODB_DIRECT_CONNECTION: "true"
       # NODE_ENV=production enables cluster mode, which hard-requires a real
       # Redis (redisClientFactory.validateClusterRequirements throws
       # CLUSTER_REDIS_CONFIG_MISSING otherwise). In-memory fallback is forbidden.

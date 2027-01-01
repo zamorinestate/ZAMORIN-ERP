@@ -52,19 +52,26 @@ async function connectDatabase({
     );
   }
 
-  // In the demo's single-box Docker deployment the Mongo replica set is
-  // initiated with a member host of 127.0.0.1 (the only address valid inside
-  // the Mongo container). Clients in other containers that connect via the
-  // 'mongodb' service name would otherwise be redirected to 127.0.0.1 (their
-  // own loopback) and lose connectivity. directConnection keeps the driver on
-  // the seed host so a single-node replica set stays reachable.
-  await mongoose.connect(uri, {
+  // directConnection is needed only for the single-box Docker replica set, whose
+  // member host (127.0.0.1) is unreachable from other containers. It must stay
+  // off for Atlas: it is rejected for mongodb+srv:// URIs, and it stops the
+  // driver following the primary after a failover.
+  const options = {
     serverSelectionTimeoutMS:
       serverSelectionTimeoutMs,
     maxPoolSize,
     minPoolSize,
-    directConnection: true,
-  });
+  };
+  if (process.env.MONGODB_DIRECT_CONNECTION === 'true') {
+    options.directConnection = true;
+  }
+  // Re-checking every index on each boot is slow on small clusters. Set
+  // MONGODB_AUTO_INDEX=false once the indexes exist.
+  if (process.env.MONGODB_AUTO_INDEX === 'false') {
+    options.autoIndex = false;
+    options.autoCreate = false;
+  }
+  await mongoose.connect(uri, options);
 
   return mongoose.connection;
 }
