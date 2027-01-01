@@ -66,6 +66,11 @@ import { mountGuestQrOrdering } from "./pages/frontdesk/guestQrOrdering.js";
 import { mountPublicCafeGateway } from "./pages/terminal/cafeGatewayPage.js";
 import "./responsiveAuditor.js";
 
+// The sign-in screen escapes the café's name with this helper but does not bring it along,
+// so opening sign-in from a café link stopped with an error.
+globalThis.escHtml ??= (value) =>
+  String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
 // =============================================================================
 // DEVELOPMENT PREVIEW USERS
 // =============================================================================

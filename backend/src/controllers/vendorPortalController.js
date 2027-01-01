@@ -509,7 +509,7 @@ async function getVendorDeliveries(req, res, next) {
           cafeId: order.cafeId,
           receivedAt: grn.receivedAt,
           status: 'VERIFIED_PHYSICAL_RECEIPT',
-          itemCount: Array.isArray(grn.receivedLines) ? grn.receivedLines.length : 0,
+          itemCount: Array.isArray(grn.items) ? grn.items.length : 0,
         });
       }
     }
