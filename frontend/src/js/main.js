@@ -632,15 +632,9 @@ export function mountAuthScreen(screen = "login", params = {}) {
           currentPassword,
           newPassword,
         });
-        // After successful password change, reload /auth/me to refresh the session
-        // with mustChangePassword cleared, then proceed to dashboard.
-        const payload = await apiGet("/auth/me");
-        if (payload?.data?.user) {
-          applyAuthenticatedUser(payload.data.user);
-          mountAuthScreen("login", { notice: "Password changed successfully. Please sign in again with your new password." });
-        } else {
-          throw new Error("Failed to refresh session after password change.");
-        }
+        // Changing the password ends every session, so the person signs in again with the new one
+        clearAllAuthTokens();
+        mountAuthScreen("login", { notice: "Password changed. Sign in with your new password." });
       },
       onCancel: () => {
         clearAllAuthTokens();

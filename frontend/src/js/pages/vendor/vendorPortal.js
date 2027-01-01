@@ -969,11 +969,83 @@ async function _openOrderModal(container, purchaseOrderId) {
   try {
     const res = await apiGet(`/vendor-portal/orders/${encodeURIComponent(purchaseOrderId)}`);
     if (res?.data) o = res.data;
+  } catch {
+    o = null;
+  }
+
+  if (o) {
+    const li = o.lineItems || [];
+    modal.querySelector(".vp-modal-inner").innerHTML = `
+<div class="vp-modal-header">
+  <div>
+    <div class="vp-modal-title">PO: ${o.purchaseOrderId}</div>
+    <div style="font-size:12px; color:var(--muted); margin-top:3px; display:flex; align-items:center; gap:6px;">
+      ${statusBadge(o.status)}
+      ${readOnlyBadge()}
+    </div>
+  </div>
+  <button class="vp-modal-close" aria-label="Close order details" id="vp-close-modal2">×</button>
+</div>
+<div class="vp-modal-body">
+  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:12px; margin-bottom:18px; font-size:12.5px; background:var(--surface-sunken); padding:12px 16px; border-radius:8px;">
+    <div><span style="color:var(--muted);">Outlet:</span> <strong style="display:block; color:var(--ink);">${o.cafeId}</strong></div>
+    <div><span style="color:var(--muted);">Order Date:</span> <strong style="display:block; color:var(--ink);">${formatDate(o.orderDate)}</strong></div>
+    <div><span style="color:var(--muted);">Expected Delivery:</span> <strong style="display:block; color:var(--ink);">${formatDate(o.expectedDeliveryDate)}</strong></div>
+    <div><span style="color:var(--muted);">Payment Terms:</span> <strong style="display:block; color:var(--ink);">${o.paymentTerms || "NET_30"}</strong></div>
+  </div>
+
+  <table class="vp-table" aria-label="Line items">
+    <thead><tr><th>#</th><th>Item & Code</th><th>Pack Size</th><th class="vp-amount">Qty</th><th class="vp-amount">Rate</th><th class="vp-amount">GST</th><th class="vp-amount">Total</th></tr></thead>
+    <tbody>
+      ${li.map((item, idx) => `<tr>
+        <td>${idx + 1}</td>
+        <td><strong>${item.itemName}</strong>${item.supplierItemCode ? `<br><span style="font-size:11px; color:var(--muted); font-family:var(--font-mono, monospace);">${item.supplierItemCode}</span>` : ""}</td>
+        <td>${item.packSize || "1 UNIT"}</td>
+        <td class="vp-amount">${item.quantityOrdered}</td>
+        <td class="vp-amount">${formatRupees(item.unitPricePaisa)}</td>
+        <td class="vp-amount">${item.gstPercent || 0}%</td>
+        <td class="vp-amount">${formatRupees(item.lineTotalPaisa)}</td>
+      </tr>`).join("")}
+    </tbody>
+    <tfoot>
+      <tr><td colspan="6" style="text-align:right; font-weight:700; color:var(--muted);">Subtotal</td><td class="vp-amount" style="font-weight:700;">${formatRupees(o.subtotalPaisa)}</td></tr>
+      <tr><td colspan="6" style="text-align:right; font-weight:700; color:var(--muted);">Tax</td><td class="vp-amount" style="font-weight:700;">${formatRupees(o.taxPaisa)}</td></tr>
+      <tr><td colspan="6" style="text-align:right; font-weight:800; color:var(--bronze-600, #9a6a2c); font-size:15px;">Grand Total</td><td class="vp-amount" style="font-weight:800; color:var(--bronze-600, #9a6a2c); font-size:15px;">${formatRupees(o.totalPaisa)}</td></tr>
+    </tfoot>
+  </table>
+  <div style="margin-top:14px; font-size:11.5px; color:var(--muted); line-height:1.4;">${o.clarificationNotice || ""}</div>
+</div>`;
+    modal.querySelector("#vp-close-modal2")?.addEventListener("click", () => { modal.hidden = true; modal.innerHTML = ""; });
+  } else {
+    modal.querySelector(".vp-modal-inner").innerHTML = `
+      <div class="vp-modal-header"><span class="vp-modal-title">Error</span><button class="vp-modal-close" id="vp-close-modal3">×</button></div>
+      <div class="vp-modal-body"><div class="vp-error">Could not load details for order ${purchaseOrderId}.</div></div>`;
+    modal.querySelector("#vp-close-modal3")?.addEventListener("click", () => { modal.hidden = true; modal.innerHTML = ""; });
+  }
+}
+
+function _printOrder(purchaseOrderId) {
+  apiBlob(`/vendor-portal/orders/${encodeURIComponent(purchaseOrderId)}/pdf`)
+    .then((blob) => {
+      const url = URL.createObjectURL(blob);
+      window.open(url, "_blank");
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    })
+    .catch((err) => showToast(err?.message || "The order PDF could not be downloaded.", "error"));
+}
+
+async function _loadDeliveries(container) {
+  const loadEl = container.querySelector("#vp-deliveries-loading");
+  const dataEl = container.querySelector("#vp-deliveries-data");
+
+  let deliveries = null;
+  try {
+    const res = await apiGet("/vendor-portal/deliveries");
+    if (Array.isArray(res?.data)) deliveries = res.data;
   } catch (err) {
     if (loadEl) loadEl.outerHTML = `<div class="vp-error">Failed to load deliveries: ${err?.message || "Authenticated session required"}</div>`;
     return;
   }
-
 
   if (loadEl) loadEl.hidden = true;
   if (dataEl && deliveries) {

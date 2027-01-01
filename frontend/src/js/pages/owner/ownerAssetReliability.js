@@ -187,7 +187,7 @@ function renderOverview(container) {
         ${icon('info')} Stage 07 Reliability & Maintenance Governance Invariants
       </div>
       <div style="font-size:12px;color:var(--text-muted,#94a3b8);margin-top:6px;line-height:1.5;">
-        • Authoritative MTBF and MTTR metrics are zero-denominator safe; never displaying NaN or Infinity.<br>
+        • Time between failures and time to repair appear once an asset has enough history.<br>
         • Equipment failure does not automatically declare a food-safety violation; it establishes a governed review candidate.<br>
         • Replacement indicators are decision support tools; they never execute automatic disposal and link directly to Stage 03 CAPEX approval workflows.
       </div>

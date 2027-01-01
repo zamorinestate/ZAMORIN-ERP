@@ -54,7 +54,7 @@ const ROLE_PREFIXES = {
   OWNER: 'OW',
   CAFE_ADMIN: 'AD',
   STAFF: 'ST',
-  VENDOR: 'VN',
+  VENDOR: 'VU',
 };
 
 function normalizeIdentifier(value) {
