@@ -18,6 +18,7 @@
  * userId+businessDate). A second run is a no-op unless SEED_EXCEL_REFRESH=true.
  */
 
+const crypto = require('crypto');
 const path = require('path');
 const bcrypt = require('bcrypt');
 
@@ -1454,7 +1455,7 @@ async function seedExcelDataset(options = {}) {
   const masterUserId = options.masterUserId || 'MASTER-SYSTEM';
   const passwordHash =
     options.passwordHash ||
-    (await bcrypt.hash(process.env.INITIAL_DEMO_PASSWORD || 'Zamorin@2026Master!', 10));
+    (await bcrypt.hash(process.env.INITIAL_DEMO_PASSWORD || crypto.randomBytes(24).toString('base64url'), 10));
 
   const dataset = loadExcelDataset(options.datasetOptions || {});
   dataset.organisationId = organisationId;

@@ -19,6 +19,7 @@
 // =============================================================================
 
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -29,7 +30,8 @@ const API_BASE = `${BASE_URL}/api/v1`;
 
 const PERF_ORG_ID = process.env.PERF_ORG_ID || 'ZAMORIN';
 const PERF_EMAIL = process.env.PERF_EMAIL || 'pradeeshk331@gmail.com';
-const PERF_PASSWORD = process.env.PERF_PASSWORD || 'Zamorin@2026Master!';
+// Generated when the script boots its own backend. Set it to test a running one.
+const PERF_PASSWORD = process.env.PERF_PASSWORD || `Perf-${randomBytes(12).toString('base64url')}-1a!`;
 
 const P95_TARGET_MS = 500;
 
@@ -91,6 +93,8 @@ async function ensureBackend() {
     cwd: BACKEND_DIR,
     env: {
       ...process.env,
+      INITIAL_MASTER_EMAIL: PERF_EMAIL,
+      INITIAL_MASTER_PASSWORD: PERF_PASSWORD,
       PORT: new URL(API_BASE).port || '4000',
       NODE_ENV: 'development',
       FORCE_IN_MEMORY_DB: 'true',
