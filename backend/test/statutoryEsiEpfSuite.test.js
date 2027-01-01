@@ -560,8 +560,8 @@ test('STATUTORY AUDIT — GST-SERIAL-01 to GST-SERIAL-09 Invoice Number Rule 46(
   // GST-SERIAL-03: Multiple invoice series operate independently and remain unique for financial year
   await t.test('GST-SERIAL-03: Multiple invoice series operate independently and remain unique for financial year', async () => {
     const seriesCounters = {
-      'GST_INV:32AAACZ1234K1Z5:2627:C01:P': 10,
-      'GST_INV:32AAACZ1234K1Z5:2627:C01:POS': 5,
+      'GST_INV:UNREGISTERED:2627:C01:P': 10,
+      'GST_INV:UNREGISTERED:2627:C01:POS': 5,
     };
 
     t.mock.method(SequenceCounter, 'generateId', async (opts) => {
@@ -594,8 +594,8 @@ test('STATUTORY AUDIT — GST-SERIAL-01 to GST-SERIAL-09 Invoice Number Rule 46(
   // GST-SERIAL-04: Financial-year rollover starts configured new sequence safely
   await t.test('GST-SERIAL-04: Financial-year rollover starts new sequence safely and isolates FY counters', async () => {
     const counters = {
-      'GST_INV:32AAACZ1234K1Z5:2627:C01:DEFAULT': 999,
-      'GST_INV:32AAACZ1234K1Z5:2728:C01:DEFAULT': 0,
+      'GST_INV:UNREGISTERED:2627:C01:DEFAULT': 999,
+      'GST_INV:UNREGISTERED:2728:C01:DEFAULT': 0,
     };
 
     t.mock.method(SequenceCounter, 'generateId', async (opts) => {

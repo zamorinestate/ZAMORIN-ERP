@@ -1334,20 +1334,22 @@ class PosOrderService {
       billId = `BILL-${datePart}-${randSuffix}`;
     }
 
+    // Cafés without a GST number use their own series, so numbers never repeat once one is added.
+    const billSeries = sellerGstin ? 'P' : 'R';
     try {
       const invoiceAlloc = await allocateInvoiceNumber({
         organisationId: orgId,
         cafeId,
         gstin: sellerGstin || undefined,
         financialYear: orderPayload.financialYear || '2026-27',
-        statutorySeriesCode: 'P',
-        seriesPrefix: 'P',
+        statutorySeriesCode: billSeries,
+        seriesPrefix: billSeries,
       });
       invoiceNumber = invoiceAlloc.invoiceNumber;
     } catch {
       const compactBranch = cafeId.replace(/[^A-Za-z0-9]/g, '').slice(-4).padStart(2, '0');
       const seqTail = billId.split('-').pop();
-      invoiceNumber = `P/${compactBranch}/2627/${seqTail}`.slice(0, 16);
+      invoiceNumber = `${billSeries}/${compactBranch}/2627/${seqTail}`.slice(0, 16);
     }
 
     // 5. Build Tenders & Payment Status with Split Support & Card Data Security

@@ -640,6 +640,8 @@ const createBill = asyncHandler(async (request, response) => {
   });
 
   let invoiceNumber = null;
+  // Cafés without a GST number use their own series, so numbers never repeat once one is added.
+  const billSeries = sellerGstin ? 'P' : 'R';
   try {
     const { allocateInvoiceNumber } = require('../services/gstTaxService');
     const invoiceAlloc = await allocateInvoiceNumber({
@@ -647,14 +649,14 @@ const createBill = asyncHandler(async (request, response) => {
       cafeId,
       gstin: sellerGstin || undefined,
       financialYear: typeof financialYear === 'string' && financialYear.trim() ? financialYear.trim() : '2026-27',
-      statutorySeriesCode: 'P',
-      seriesPrefix: 'P',
+      statutorySeriesCode: billSeries,
+      seriesPrefix: billSeries,
     });
     invoiceNumber = invoiceAlloc.invoiceNumber;
   } catch {
     const compactBranch = cafeId.replace(/[^A-Za-z0-9]/g, '').slice(-4).padStart(2, '0');
     const seqTail = seqId.split('-').pop();
-    invoiceNumber = `P/${compactBranch}/2627/${seqTail}`.slice(0, 16);
+    invoiceNumber = `${billSeries}/${compactBranch}/2627/${seqTail}`.slice(0, 16);
   }
   const shouldComplete = isImmediateCompletion !== false;
   const payMethod = PAYMENT_METHODS.includes(normalizeId(paymentMethod))

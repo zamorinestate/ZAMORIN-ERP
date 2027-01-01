@@ -515,6 +515,10 @@ test('PM-P1-004 / Checkpoint B: POS café context resolution and role-specific v
     ],
   });
 
+  t.mock.method(Cafe, 'findOne', () => {
+    const chain = { select: () => chain, lean: async () => ({ cafeId: 'ZC-0001', registrations: { gstin: '32AAAAA0000A1Z5' } }) };
+    return chain;
+  });
   Bill.findOne = () => ({ lean: async () => null });
   Bill.prototype.save = async function () { return this; };
   SequenceCounter.generateId = async ({ prefix }) => `${prefix}-1001`;
