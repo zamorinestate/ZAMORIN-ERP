@@ -41,6 +41,13 @@ const { DashboardTarget } = require('../src/models/DashboardTarget');
 const { Cafe } = require('../src/models/Cafe');
 const { BankAccount } = require('../src/models/BankAccount');
 const { Journal } = require('../src/models/Journal');
+// Read for ingredient costs; these summaries have none
+const COST_MODELS = [
+  require('../src/models/MenuItem').MenuItem,
+  require('../src/models/Recipe').Recipe,
+  require('../src/models/PurchaseOrder').PurchaseOrder,
+  require('../src/models/GlobalInventoryItem').GlobalInventoryItem,
+];
 const { StoreDayAudit } = require('../src/models/StoreDayAudit');
 const { MarketplaceSettlement } = require('../src/models/MarketplaceSettlement');
 
@@ -165,9 +172,11 @@ test('OWN-SCR-004: Owner Finance Summary Intelligence & RBAC Suite', async (t) =
     Journal.find = () => makeQuery(d.journals);
     StoreDayAudit.find = () => makeQuery(d.storeDays);
     MarketplaceSettlement.find = () => makeQuery(d.settlements);
+    for (const model of COST_MODELS) model.find = () => makeQuery([]);
   }
 
   function restoreMocks() {
+    for (const model of COST_MODELS) delete model.find; // back to the inherited one
     for (const [modelName, origFind] of Object.entries(originalFinds)) {
       if (modelName === 'Cafe') Cafe.find = origFind;
       if (modelName === 'Bill') Bill.find = origFind;
@@ -459,15 +468,15 @@ test('OWN-SCR-004: Owner Finance Summary Intelligence & RBAC Suite', async (t) =
     setupMocks({
       sessions: [
         { cafeId: cafeA, closingCountPaisa: 12000, cashVariancePaisa: 0, status: 'RECONCILED' },
-        { cafeId: cafeB, closingCountPaisa: 8000, cashVariancePaisa: -500, status: 'OPEN' },
+        { cafeId: cafeB, openingFloatPaisa: 5000, expectedCashPaisa: 8000, cashVariancePaisa: -500, status: 'OPEN' },
       ],
     });
     try {
       const res = createMockResponse();
       await getFinanceOverview({ auth: { ...ownerAuth }, query: {} }, res, (err) => { if (err) throw err; });
 
-      // Physical till cash: 12,000 + 8,000 = 20,000 paise = ₹200.00
-      assert.equal(res.body.kpis.physicalCashInTill, 200, 'Physical till cash is ₹200.00');
+      // The closed drawer was emptied, so only the open one holds cash: 8,000 paise = ₹80.00
+      assert.equal(res.body.kpis.physicalCashInTill, 80, 'Physical till cash is ₹80.00');
       // Variance: -500 paise = -₹5.00
       assert.equal(res.body.kpis.reconciliationVariance, -5, 'Variance is -₹5.00');
       // Exceptions: 1 open session
