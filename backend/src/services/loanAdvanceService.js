@@ -438,6 +438,109 @@ class LoanAdvanceService {
   }
 
   /**
+   * What each employee's loans and advances should take from this month's pay.
+   * A loan that was already collected for the month is left out.
+   */
+  static async listDueRecoveries({ organisationId, employeeUserIds, periodKey }) {
+    const loans = await StaffLoanAdvance.find({
+      organisationId,
+      employeeUserId: { $in: employeeUserIds },
+      status: { $in: ['ACTIVE', 'DISBURSED', 'IN_ARREARS'] },
+      outstandingPrincipalPaise: { $gt: 0 },
+    }).sort({ createdAt: 1 }).lean();
+    const collected = new Set(await LoanTransaction.distinct('loanAdvanceId', {
+      organisationId,
+      loanAdvanceId: { $in: loans.map((loan) => loan.loanAdvanceId) },
+      transactionType: 'PAYROLL_REPAYMENT',
+      payrollPeriod: periodKey,
+      status: 'POSTED',
+    }));
+    return loans
+      .filter((loan) => !collected.has(loan.loanAdvanceId))
+      .map((loan) => ({
+        loanAdvanceId: loan.loanAdvanceId,
+        employeeUserId: loan.employeeUserId,
+        requestType: loan.requestType,
+        outstandingPaise: loan.outstandingPrincipalPaise,
+        duePaise: Math.min(loan.monthlyInstalmentPaise || loan.outstandingPrincipalPaise, loan.outstandingPrincipalPaise),
+      }));
+  }
+
+  /**
+   * Takes what the paid payslips deducted off the employees' loans, oldest loan
+   * first. Safe to run again: a loan is collected once per payroll run.
+   */
+  static async collectFromPaidPayslips({ organisationId, payrollRunId, periodKey, payslips, performerUserId }) {
+    const collected = [];
+    for (const payslip of payslips) {
+      const loans = await StaffLoanAdvance.find({
+        organisationId,
+        employeeUserId: payslip.employeeUserId,
+        status: { $in: ['ACTIVE', 'DISBURSED', 'IN_ARREARS', 'PAUSED', 'SETTLEMENT_PENDING', 'REPAID'] },
+      }).sort({ createdAt: 1 }).lean();
+      const posted = await LoanTransaction.find({
+        organisationId, payrollRunId, employeeUserId: payslip.employeeUserId, transactionType: 'PAYROLL_REPAYMENT', status: 'POSTED',
+      }).lean();
+      const alreadyPaise = posted.reduce((sum, row) => sum + row.amountPaise, 0);
+      const done = new Set(posted.map((row) => row.loanAdvanceId));
+      let left = (payslip.deductions?.loanAdvanceDeductionPaise || 0) - alreadyPaise;
+      const open = loans.filter((loan) => !done.has(loan.loanAdvanceId) && loan.outstandingPrincipalPaise > 0);
+      const shares = new Map();
+      // Every loan gets its instalment first. Anything above that goes to the oldest loan.
+      for (const capped of [true, false]) {
+        for (const loan of open) {
+          const taken = shares.get(loan.loanAdvanceId) || 0;
+          const limit = capped ? Math.min(loan.monthlyInstalmentPaise || loan.outstandingPrincipalPaise, loan.outstandingPrincipalPaise) : loan.outstandingPrincipalPaise;
+          const add = Math.min(left, Math.max(0, limit - taken));
+          if (add > 0) { shares.set(loan.loanAdvanceId, taken + add); left -= add; }
+        }
+      }
+      for (const [loanAdvanceId, amountPaise] of shares) {
+        await this.processPayrollLoanRecovery({
+          organisationId,
+          payrollRunId,
+          payrollPeriod: periodKey,
+          employeeUserId: payslip.employeeUserId,
+          loanAdvanceId,
+          // What was not deducted simply stays in the balance.
+          scheduledAmountPaise: amountPaise,
+          availableCapacityPaise: amountPaise,
+          performerUserId,
+        });
+        await this.refreshScheduleStatuses({ organisationId, loanAdvanceId });
+        collected.push({ loanAdvanceId, employeeUserId: payslip.employeeUserId, amountPaise });
+      }
+    }
+    return collected;
+  }
+
+  /** Gives the money back to the loans when a paid payroll is cancelled. */
+  static async returnFromVoidedPayroll({ organisationId, payrollRunId, performerUserId }) {
+    const rows = await LoanTransaction.find({ organisationId, payrollRunId, transactionType: 'PAYROLL_REPAYMENT', status: 'POSTED' }).lean();
+    for (const row of rows) {
+      await this.reversePayrollLoanRecovery({ organisationId, payrollRunId, loanAdvanceId: row.loanAdvanceId, performerUserId });
+      await this.refreshScheduleStatuses({ organisationId, loanAdvanceId: row.loanAdvanceId });
+    }
+    return rows.length;
+  }
+
+  /** Marks instalments paid, in order, up to what has been repaid so far. */
+  static async refreshScheduleStatuses({ organisationId, loanAdvanceId }) {
+    const loan = await StaffLoanAdvance.findOne({ organisationId, loanAdvanceId }).select('totalRepaidPaise').lean();
+    const rows = await LoanRepaymentSchedule.find({ organisationId, loanAdvanceId }).sort({ instalmentNumber: 1 }).lean();
+    let left = loan?.totalRepaidPaise || 0;
+    for (const row of rows) {
+      const paid = Math.min(left, row.expectedTotalPaise);
+      left -= paid;
+      const settled = paid >= row.expectedTotalPaise;
+      const status = settled ? 'PAID' : paid > 0 ? 'PARTIALLY_PAID' : ['PAID', 'PARTIALLY_PAID'].includes(row.status) ? 'UPCOMING' : row.status;
+      if (status !== row.status || paid !== row.actualPaidPaise) {
+        await LoanRepaymentSchedule.updateOne({ _id: row._id }, { $set: { status, actualPaidPaise: paid } });
+      }
+    }
+  }
+
+  /**
    * Generates a controlled indicative settlement quote.
    */
   static async generateSettlementQuote({ organisationId, loanAdvanceId }) {

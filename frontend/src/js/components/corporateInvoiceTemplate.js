@@ -37,8 +37,10 @@ export function renderCorporateInvoiceHtml(bill, cafeBranding = {}) {
   const address = cafeBranding.address || bill.cafeAddress || '';
   const phone = cafeBranding.phone || bill.cafePhone || '';
   const email = cafeBranding.email || bill.cafeEmail || '';
-  const customerName = bill.customerName || (bill.tableNumber ? `Guest (${bill.tableNumber})` : 'Guest');
-  const customerSub = bill.customerTagline || legalName;
+  const customerName = bill.b2bCustomerLegalName || bill.customerName || (bill.tableNumber ? `Guest (${bill.tableNumber})` : 'Guest');
+  const customerSub = bill.b2bCustomerGstin
+    ? [`GSTIN ${bill.b2bCustomerGstin}`, bill.b2bCustomerAddress, bill.b2bCustomerCity, bill.b2bCustomerPin].filter(Boolean).join(', ')
+    : bill.customerTagline || legalName;
   const paymentMethod = bill.paymentMethod || 'UPI / Online';
 
   const subtotal = bill.subtotalPaisa !== undefined 
@@ -142,6 +144,8 @@ export function renderCorporateInvoiceHtml(bill, cafeBranding = {}) {
               ${escapeHtml(customerSub)}
             </div>
           </div>
+
+          ${bill.eInvoice?.irn ? `<div style="font-size:10px;color:#334155;margin-bottom:12px;word-break:break-all;">IRN ${escapeHtml(bill.eInvoice.irn)}<br>Ack. ${escapeHtml(bill.eInvoice.ackNumber)} ${escapeHtml(bill.eInvoice.ackDate || '')}</div>` : ''}
 
           <!-- High-Contrast Badged Contact List: Standalone A, W, P -->
           <div style="display:flex;flex-direction:column;gap:7px;font-size:11.5px;color:#090d16;">

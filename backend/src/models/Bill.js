@@ -679,6 +679,19 @@ const billSchema = new mongoose.Schema(
       default: '',
     },
 
+    b2bCustomerAddress: { type: String, trim: true, maxlength: 100, default: '' },
+    b2bCustomerCity: { type: String, trim: true, maxlength: 50, default: '' },
+    b2bCustomerPin: { type: String, trim: true, default: '' },
+
+    // What the government portal gave back when this bill was registered as an e-invoice
+    eInvoice: {
+      irn: { type: String, trim: true, default: null },
+      ackNumber: { type: String, trim: true, default: null },
+      ackDate: { type: String, trim: true, default: null },
+      recordedBy: { type: String, default: null },
+      recordedAt: { type: Date, default: null },
+    },
+
     gstRegistrationNumber: {
       type: String,
       trim: true,
@@ -1126,14 +1139,16 @@ billSchema.index(
   { name: 'org_cafe_date_status' }
 );
 
+// Partial, not sparse: a compound sparse index still counts empty values, so
+// only one record without a value could ever be saved.
 billSchema.index(
   { organisationId: 1, invoiceNumber: 1 },
-  { unique: true, sparse: true, name: 'org_invoice_number_unique' }
+  { unique: true, partialFilterExpression: { invoiceNumber: { $type: 'string', $gt: '' } }, name: 'org_invoice_number_unique_v2' }
 );
 
 billSchema.index(
   { organisationId: 1, cafeId: 1, saleAttemptId: 1 },
-  { unique: true, sparse: true, name: 'org_cafe_sale_attempt_unique' }
+  { unique: true, partialFilterExpression: { saleAttemptId: { $type: 'string', $gt: '' } }, name: 'org_cafe_sale_attempt_unique_v2' }
 );
 
 billSchema.index(

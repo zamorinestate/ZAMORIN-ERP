@@ -23,6 +23,19 @@ const { QualityHold, QUALITY_HOLD_STATUSES, QUALITY_HOLD_REASONS } = require('..
 const { NcrRecord, NCR_SOURCES, NCR_SEVERITIES, NCR_STATUSES } = require('../models/NcrRecord');
 const { CapaRecord, CAPA_SOURCES, CAPA_STATUSES } = require('../models/CapaRecord');
 
+const { QualityAudit, QUALITY_AUDIT_TYPES } = require('../models/QualityAudit');
+const { TemperatureLog } = require('../models/TemperatureLog');
+const { CleaningTask } = require('../models/CleaningTask');
+const { PestControlRecord } = require('../models/PestControlRecord');
+const { CalibrationRecord } = require('../models/CalibrationRecord');
+const { BusinessLicence } = require('../models/BusinessLicence');
+const { InventoryLot } = require('../models/InventoryLot');
+const { GlobalInventoryItem } = require('../models/GlobalInventoryItem');
+const { Vendor } = require('../models/Vendor');
+const { Cafe } = require('../models/Cafe');
+const { InventoryLotService } = require('../services/inventoryLotService');
+const RecallTraceService = require('../services/recallTraceService');
+
 const {
   asyncHandler,
 } = require('../utils/asyncHandler');
@@ -84,78 +97,142 @@ function assertCafeAccess(request, cafeId) {
   }
 }
 
-// In-memory stores removed — Quality Holds, NCRs, CAPAs and Audits now
-// use MongoDB models (QualityHold, NcrRecord, CapaRecord) for durability.
-// Temperature fallbacks still use a small static array for resilience.
-const inMemoryTemperatures = [];
+/** The standard checks every café works with. */
+const QUALITY_TEMPLATES = [
+    {
+      templateId: 'QC-TMPL-OPEN-01',
+      version: 'v2.4',
+      title: 'Opening Hygiene & Food Safety Readiness',
+      category: 'DAILY_OPERATIONS',
+      frequency: 'DAILY',
+      area: 'Entire Café & Kitchen',
+      targetTime: '06:30',
+      questions: [
+        { id: 'q1', text: 'All staff in clean uniform, aprons, and hair restraints?', type: 'YES_NO', critical: true },
+        { id: 'q2', text: 'Handwash stations fully stocked with soap, warm water & paper towels?', type: 'YES_NO', critical: true },
+        { id: 'q3', text: 'All chillers operating within 1.0°C – 4.0°C range?', type: 'TEMPERATURE', critical: true },
+        { id: 'q4', text: 'Food contact surfaces sanitised with approved quat sanitizer (200 ppm)?', type: 'YES_NO', critical: false },
+        { id: 'q5', text: 'No evidence of pest intrusion or damaged seals overnight?', type: 'YES_NO', critical: true },
+      ],
+    },
+    {
+      templateId: 'QC-TMPL-CLOSE-01',
+      version: 'v2.1',
+      title: 'Closing Sanitation & Waste Lockdown',
+      category: 'DAILY_OPERATIONS',
+      frequency: 'DAILY',
+      area: 'Back of House & Bar',
+      targetTime: '23:00',
+      questions: [
+        { id: 'q1', text: 'All open dairy and perishables sealed, labelled, and dated?', type: 'YES_NO', critical: true },
+        { id: 'q2', text: 'Espresso machine groupheads, portafilters, and steam wands backflushed & soaked?', type: 'YES_NO', critical: false },
+        { id: 'q3', text: 'Bins emptied, sanitized, and lined with fresh heavy-duty bags?', type: 'YES_NO', critical: false },
+        { id: 'q4', text: 'All refrigeration doors verified closed with magnetic gaskets sealed tight?', type: 'YES_NO', critical: true },
+      ],
+    },
+    {
+      templateId: 'QC-TMPL-TEMP-01',
+      version: 'v1.8',
+      title: 'Mid-Day Cold Chain & Holding Temperature Audit',
+      category: 'TEMPERATURE_MONITORING',
+      frequency: 'PER_SHIFT',
+      area: 'Refrigeration Units',
+      targetTime: '14:00',
+      questions: [
+        { id: 'q1', text: 'Display Chiller Temperature (°C)', type: 'TEMPERATURE', expectedRange: '1.0 - 4.0' },
+        { id: 'q2', text: 'Main Walk-In Chiller Temperature (°C)', type: 'TEMPERATURE', expectedRange: '1.0 - 4.0' },
+        { id: 'q3', text: 'Deep Freeze Storage Temperature (°C)', type: 'TEMPERATURE', expectedRange: '-22.0 - -18.0' },
+      ],
+    },
+    {
+      templateId: 'QC-TMPL-RECV-01',
+      version: 'v1.5',
+      title: 'Goods Receiving Quality & GRN Inspection',
+      category: 'SUPPLIER_QUALITY',
+      frequency: 'AD_HOC',
+      area: 'Receiving Dock',
+      questions: [
+        { id: 'q1', text: 'Delivery vehicle clean, free from odors and pests?', type: 'YES_NO', critical: true },
+        { id: 'q2', text: 'Refrigerated goods core temp <= 4.0°C at arrival?', type: 'TEMPERATURE', critical: true },
+        { id: 'q3', text: 'Packaging intact with FSSAI licence and batch details legible?', type: 'YES_NO', critical: true },
+      ],
+    },
+];
 
-// Seed default initial state into MongoDB collections if empty
-async function ensureQualitySeeded(organisationId, cafeId) {
-  const normCafeId = (cafeId || 'CAFE-001').trim().toUpperCase();
-
-  // Seed Quality Hold
-  const holdCount = await QualityHold.countDocuments({ organisationId, cafeId: normCafeId });
-  if (holdCount === 0) {
-    await QualityHold.create({
-      holdId: 'QHOLD-2026-001',
-      organisationId,
-      cafeId: normCafeId,
-      lotNumber: 'LOT-20260815-MILK',
-      itemSku: 'SKU-MILK-WHOLE',
-      itemName: 'Farm Fresh Whole Milk (50L)',
-      quantityHeld: 50,
-      unit: 'L',
-      reason: 'TEMPERATURE_DEVIATION',
-      description: 'Transit arrival temp logged at 7.8°C (above 4.0°C critical limit). Quarantined pending lab acidity check.',
-      status: 'ON_HOLD',
-      placedBy: 'EMP-MGR-01',
-      placedAt: new Date(Date.now() - 86400000),
-    });
+/** The cafés this person may see, narrowed to ?cafeId= when it is given. */
+function cafeFilter(request) {
+  const requested = normalizeId(request.query?.cafeId);
+  if (requested && requested !== 'ALL') {
+    assertCafeAccess(request, requested);
+    return { cafeId: requested };
   }
+  if (request.auth.role === 'MASTER') return {};
+  return { cafeId: { $in: (request.auth.assignedCafeIds || []).map(normalizeId) } };
+}
 
-  // Seed NCR
-  const ncrCount = await NcrRecord.countDocuments({ organisationId, cafeId: normCafeId });
-  if (ncrCount === 0) {
-    await NcrRecord.create({
-      ncrId: 'NCR-2026-001',
-      organisationId,
-      cafeId: normCafeId,
-      source: 'TEMPERATURE_MONITORING',
-      severity: 'MAJOR',
-      title: 'Inbound Milk Delivery Thermal Excursion',
-      description: 'Vehicle chilling unit malfunctioned during transit. Milk core temperature measured 7.8°C upon GRN inspection.',
-      immediateAction: 'Placed 50L batch on Quality Hold (QHOLD-2026-001). Rejected GRN receipt and notified supplier.',
-      status: 'CONTAINED',
-      reportedBy: 'EMP-MGR-01',
-      reportedAt: new Date(Date.now() - 86400000),
-      capaId: 'CAPA-2026-001',
-    });
-  }
+function requireCafe(request) {
+  const cafeId = normalizeId(request.body?.cafeId);
+  if (!cafeId || cafeId === 'ALL') throw new ApiError(400, 'CAFE_ID_REQUIRED', 'Choose a café.');
+  assertCafeAccess(request, cafeId);
+  return cafeId;
+}
 
-  // Seed CAPA
-  const capaCount = await CapaRecord.countDocuments({ organisationId, cafeId: normCafeId });
-  if (capaCount === 0) {
-    await CapaRecord.create({
-      capaId: 'CAPA-2026-001',
-      organisationId,
-      cafeId: normCafeId,
-      ncrId: 'NCR-2026-001',
-      title: 'Supplier Cold-Chain Transport Protocol Revision',
-      source: 'TEMPERATURE_EXCURSION',
-      sourceReferenceId: 'NCR-2026-001',
-      findingDescription: 'Vehicle chilling unit malfunctioned during transit. Milk core temperature measured 7.8°C upon GRN inspection.',
-      rootCauseCategory: 'EQUIPMENT_FAILURE',
-      rootCauseAnalysis: '1. Why was temp high? Chiller failed. 2. Why did it fail? Power lead disconnected in transit. 3. Why disconnected? No locking bracket on auxiliary battery. 4. Why no bracket? Supplier vehicle not retrofitted. 5. Root Cause: Supplier fleet maintenance SOP lacked pre-dispatch thermal check checklist.',
-      correctiveActionPlan: 'Require Nilgiri Dairy Co-operative to submit digital data logger graph for all refrigerated deliveries and install cable clamps on fleet.',
-      preventiveActionPlan: 'Add pre-dispatch thermal check checklist to supplier fleet maintenance SOP.',
-      assignedOwnerUserId: 'EMP-MGR-01',
-      dueDate: new Date('2026-08-30'),
-      status: 'VERIFICATION',
-      actionTakenNotes: '',
-      verifiedBy: null,
-      verifiedAt: null,
-    });
-  }
+const nextId = (organisationId, key, prefix) =>
+  SequenceCounter.generateId({ organisationId, sequenceKey: key, prefix, minimumDigits: 4 });
+
+const DAY = 86400000;
+const daysUntil = (date) => Math.ceil((new Date(date).getTime() - Date.now()) / DAY);
+
+/** Latest record per key, from rows sorted newest first. */
+function latestBy(rows, keyOf) {
+  const seen = new Map();
+  for (const row of rows) if (!seen.has(keyOf(row))) seen.set(keyOf(row), row);
+  return [...seen.values()];
+}
+
+/** Licences, pest visits and calibrations with the date each one is next due. */
+async function complianceItems(organisationId, scope) {
+  const licenceScope = scope.cafeId ? { $or: [{ cafeId: scope.cafeId }, { cafeId: null }] } : {};
+  const [licences, pest, calibrations, cafes] = await Promise.all([
+    BusinessLicence.find({ organisationId, isDeleted: false, ...licenceScope }).limit(500).lean(),
+    PestControlRecord.find({ organisationId, ...scope }).sort({ serviceDate: -1 }).limit(500).lean(),
+    CalibrationRecord.find({ organisationId, ...scope }).sort({ calibrationDate: -1 }).limit(500).lean(),
+    Cafe.find({ organisationId, ...scope, 'registrations.fssai.number': { $nin: [null, ''] } })
+      .select('cafeId registrations.fssai').limit(200).lean(),
+  ]);
+  const item = (row) => {
+    const daysRemaining = row.validUntil ? daysUntil(row.validUntil) : null;
+    let status = 'CURRENT';
+    if (row.stopped) status = row.stopped;
+    else if (daysRemaining !== null && daysRemaining < 0) status = 'EXPIRED';
+    else if (daysRemaining !== null && daysRemaining <= 30) status = 'DUE_SOON';
+    return { ...row, stopped: undefined, daysRemaining, status };
+  };
+  const known = new Set(licences.map((row) => row.referenceNumber));
+  return [
+    ...licences.map((row) => item({
+      id: row.licenceId, cafeId: row.cafeId, requirement: row.licenceType.replace(/_/g, ' '), authority: row.authority,
+      category: 'STATUTORY_LICENCE', licenceNumber: row.referenceNumber, validUntil: row.isPerpetual ? null : row.expiryDate,
+      responsibleOfficer: row.responsiblePerson, stopped: row.status === 'ACTIVE' ? null : row.status,
+    })),
+    ...cafes.filter((cafe) => !known.has(cafe.registrations.fssai.number)).map((cafe) => {
+      const fssai = cafe.registrations.fssai;
+      return item({
+        id: `FSSAI-${cafe.cafeId}`, cafeId: cafe.cafeId, requirement: 'FSSAI licence', authority: fssai.issuingAuthority,
+        category: 'STATUTORY_LICENCE', licenceNumber: fssai.number, validUntil: fssai.isPerpetual ? null : fssai.validTill,
+        responsibleOfficer: '', stopped: fssai.status && fssai.status !== 'ACTIVE' ? fssai.status : null,
+      });
+    }),
+    ...latestBy(pest, (row) => row.cafeId).map((row) => item({
+      id: row.recordId, cafeId: row.cafeId, requirement: 'Pest control visit', authority: row.serviceProvider,
+      category: 'PEST_CONTROL', licenceNumber: row.certificateNumber || '', validUntil: row.nextDueDate, responsibleOfficer: '',
+    })),
+    ...latestBy(calibrations, (row) => `${row.cafeId}:${row.assetId}`).map((row) => item({
+      id: row.calibrationId, cafeId: row.cafeId, requirement: `Calibration: ${row.assetName}`, authority: row.performedBy,
+      category: 'EQUIPMENT_CALIBRATION', licenceNumber: row.certificateNumber || '', validUntil: row.nextDueDate,
+      responsibleOfficer: '', stopped: row.status === 'FAILED' ? 'FAILED' : null,
+    })),
+  ].sort((a, b) => (a.daysRemaining ?? 99999) - (b.daysRemaining ?? 99999));
 }
 
 /**
@@ -163,99 +240,69 @@ async function ensureQualitySeeded(organisationId, cafeId) {
  */
 const getQualityOverview = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
-  const effectiveCafe = resolveEffectiveCafeScope(request);
-  const primaryCafeId = effectiveCafe || request.auth.assignedCafeIds?.[0] || 'CAFE-001';
-  await ensureQualitySeeded(organisationId, primaryCafeId);
+  const scope = cafeFilter(request);
+  const filter = { organisationId, ...scope };
+  const today = getIstBusinessDate();
+  const dailyTitles = QUALITY_TEMPLATES.filter((row) => row.frequency !== 'AD_HOC').map((row) => row.title);
 
-  const filter = { organisationId };
-  if (effectiveCafe) {
-    filter.cafeId = effectiveCafe;
-  } else if (request.query.cafeId && request.query.cafeId !== 'ALL') {
-    filter.cafeId = request.query.cafeId.trim().toUpperCase();
-  }
-
-  const [dbChecklists, totalChecklists] = await Promise.all([
-    QualityChecklist.find(filter)
-      .sort({ createdAt: -1 })
-      .limit(10)
-      .lean(),
+  const [
+    recentChecklists, totalChecklists, cafes, doneToday, holds, ncrs, capas,
+    lateCleaning, openCleaning, badReadings, temperatures, compliance,
+  ] = await Promise.all([
+    QualityChecklist.find(filter).sort({ createdAt: -1 }).limit(10).lean(),
     QualityChecklist.countDocuments(filter),
+    Cafe.find({ organisationId, status: 'ACTIVE', ...scope }).select('cafeId').limit(500).lean(),
+    QualityChecklist.find({ ...filter, inspectionDate: today, title: { $in: dailyTitles } })
+      .select('cafeId title').limit(1000).lean(),
+    QualityHold.find({ ...filter, status: 'ON_HOLD' }).sort({ placedAt: -1 }).limit(200).lean(),
+    NcrRecord.find({ ...filter, status: { $nin: ['CLOSED', 'REJECTED'] } }).sort({ reportedAt: -1 }).limit(200).lean(),
+    CapaRecord.find({ ...filter, status: { $ne: 'CLOSED' } }).sort({ dueDate: 1 }).limit(200).lean(),
+    CleaningTask.countDocuments({
+      ...filter,
+      $or: [{ status: 'MISSED' }, { status: { $in: ['DUE', 'IN_PROGRESS'] }, dueDateTime: { $lt: new Date() } }],
+    }),
+    CleaningTask.countDocuments({ ...filter, status: { $in: ['DUE', 'IN_PROGRESS', 'MISSED', 'VERIFICATION_REQUIRED'] } }),
+    TemperatureLog.find({ ...filter, status: 'OUT_OF_RANGE' }).sort({ recordedAt: -1 }).limit(100).lean(),
+    TemperatureLog.find(filter).sort({ recordedAt: -1 }).limit(5).lean(),
+    complianceItems(organisationId, scope),
   ]);
 
-  const activeHolds = await QualityHold.find({
-    organisationId,
-    cafeId: effectiveCafe || { $in: request.auth.assignedCafeIds || [] },
-    status: 'ON_HOLD',
-  }).lean();
-  const openNcrs = await NcrRecord.find({
-    organisationId,
-    cafeId: effectiveCafe || { $in: request.auth.assignedCafeIds || [] },
-    status: { $ne: 'CLOSED' },
-  }).lean();
-  const openCapas = await CapaRecord.find({
-    organisationId,
-    cafeId: effectiveCafe || { $in: request.auth.assignedCafeIds || [] },
-    status: { $ne: 'CLOSED' },
-  }).lean();
+  const done = new Set(doneToday.map((row) => `${row.cafeId}:${row.title}`)).size;
+  const lateCapas = capas.filter((row) => row.status !== 'VERIFICATION' && new Date(row.dueDate) < new Date());
+  const toVerify = capas.filter((row) => row.status === 'VERIFICATION');
+  const dueItems = compliance.filter((row) => row.status !== 'CURRENT');
 
   const actionCentreItems = [];
-  if (activeHolds.length > 0) {
-    actionCentreItems.push({
-      id: 'act-hold-1',
-      type: 'QUALITY_HOLD',
-      title: `${activeHolds.length} Inventory Lot(s) on Quality Quarantine`,
-      description: `${activeHolds[0].itemName} (${activeHolds[0].lotNumber}) isolated due to ${activeHolds[0].reason.toLowerCase().replace(/_/g, ' ')}.`,
-      deepTab: 'holds',
-      severity: 'CRITICAL',
-    });
-  }
-  if (openNcrs.length > 0) {
-    actionCentreItems.push({
-      id: 'act-ncr-1',
-      type: 'OPEN_NCR',
-      title: `${openNcrs.length} Non-Conformance Report(s) under Investigation`,
-      description: `${openNcrs[0].title} — immediate containment applied.`,
-      deepTab: 'ncrs',
-      severity: 'ATTENTION',
-    });
-  }
-  if (openCapas.some((c) => c.effectivenessStatus === 'PENDING_VERIFICATION')) {
-    actionCentreItems.push({
-      id: 'act-capa-1',
-      type: 'CAPA_VERIFICATION',
-      title: 'CAPA Effectiveness Verification Awaiting Review',
-      description: 'CAPA-2026-001 actions implemented; manager verification required for closure.',
-      deepTab: 'capas',
-      severity: 'ATTENTION',
-    });
-  }
+  const act = (list, type, deepTab, severity, title, description) => {
+    if (list.length) actionCentreItems.push({ id: `act-${deepTab}-${type}`, type, title, description, deepTab, severity });
+  };
+  act(badReadings, 'TEMPERATURE', 'temperatures', 'CRITICAL', `${badReadings.length} temperature reading(s) out of range`,
+    badReadings[0] && `${badReadings[0].equipmentName || badReadings[0].monitoringPointName}: ${badReadings[0].readingCelsius}°C. Record what was done.`);
+  act(holds, 'QUALITY_HOLD', 'holds', 'CRITICAL', `${holds.length} batch(es) on hold`,
+    holds[0] && `${holds[0].itemName} (${holds[0].lotNumber}) is waiting for a decision.`);
+  act(ncrs, 'OPEN_NCR', 'ncrs', 'ATTENTION', `${ncrs.length} open problem report(s)`, ncrs[0]?.title);
+  act(toVerify, 'CAPA_VERIFICATION', 'capas', 'ATTENTION', `${toVerify.length} corrective action(s) to check`, toVerify[0]?.title);
+  act(lateCapas, 'CAPA_LATE', 'capas', 'ATTENTION', `${lateCapas.length} corrective action(s) overdue`, lateCapas[0]?.title);
+  act(dueItems, 'COMPLIANCE', 'compliance', 'ATTENTION', `${dueItems.length} licence or service date(s) need attention`,
+    dueItems[0] && `${dueItems[0].requirement}: ${dueItems[0].status.replace(/_/g, ' ').toLowerCase()}`);
 
   return response.status(200).json({
     success: true,
     data: {
       kpis: {
-        checksDueToday: 18,
-        overdueActions: 0,
-        openNcrs: openNcrs.length,
-        complianceDueSoon: 2,
-        activeHoldsCount: activeHolds.length,
-        openCapasCount: openCapas.length,
+        checksDueToday: Math.max(0, cafes.length * dailyTitles.length - done),
+        overdueActions: lateCleaning + lateCapas.length,
+        openNcrs: ncrs.length,
+        complianceDueSoon: dueItems.length,
+        activeHoldsCount: holds.length,
+        openCapasCount: capas.length,
+        openExcursions: badReadings.length,
+        openCleaningTasks: openCleaning,
         totalCompletedChecks: totalChecklists,
       },
       actionCentreItems,
-      recentChecklists: dbChecklists,
-      temperatures: (await FoodSafetyService.listTemperatures({
-        organisationId,
-        cafeId: effectiveCafe || (request.auth.assignedCafeIds || [])[0] || 'CAFE-001',
-        limit: 5,
-      })) || [],
-      prpStatus: {
-        cleaningSanitation: '100% VERIFIED',
-        pestControl: 'CURRENT (Next: 2026-09-01)',
-        waterSafety: 'POTABLE (Lab Report: 2026-08-10)',
-        personalHygiene: 'COMPLIANT',
-        allergenControls: 'ACTIVE',
-      },
+      recentChecklists,
+      temperatures,
     },
     correlationId: request.correlationId || null,
   });
@@ -269,16 +316,8 @@ const listChecklists = asyncHandler(async (request, response) => {
   const limit = parsePositiveInteger(request.query.limit, 25, 100);
   const skip = (page - 1) * limit;
 
-  const filter = { organisationId: request.auth.organisationId };
-  const { cafeId, date } = request.query;
-
-  if (cafeId) {
-    const normCafeId = normalizeId(cafeId);
-    assertCafeAccess(request, normCafeId);
-    filter.cafeId = normCafeId;
-  } else if (!['MASTER', 'OWNER'].includes(request.auth.role)) {
-    filter.cafeId = { $in: request.auth.assignedCafeIds };
-  }
+  const filter = { organisationId: request.auth.organisationId, ...cafeFilter(request) };
+  const { date } = request.query;
 
   if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
     filter.inspectionDate = date;
@@ -342,7 +381,7 @@ const submitChecklist = asyncHandler(async (request, response) => {
     organisationId: request.auth.organisationId,
     cafeId,
     title: titleText,
-    frequency: frequency ? normalizeId(frequency) : 'DAILY',
+    frequency: CHECKLIST_FREQUENCIES.includes(normalizeId(frequency)) ? normalizeId(frequency) : 'DAILY',
     items,
     overallResult: normResult,
     inspectionDate: getIstBusinessDate(),
@@ -354,7 +393,7 @@ const submitChecklist = asyncHandler(async (request, response) => {
 
   // If Critical Fail, auto-trigger NCR
   if (normResult === 'CRITICAL_FAIL') {
-    const ncrSeqId = `NCR-2026-${String(Math.floor(Math.random() * 9000) + 1000)}`;
+    const ncrSeqId = await nextId(request.auth.organisationId, 'QUALITY_NCR', 'NCR');
     await NcrRecord.create({
       ncrId: ncrSeqId,
       organisationId: request.auth.organisationId,
@@ -362,8 +401,8 @@ const submitChecklist = asyncHandler(async (request, response) => {
       source: 'CHECKLIST_CRITICAL_FAIL',
       severity: 'CRITICAL',
       title: `Critical Failure in ${titleText}`,
-      description: actionRequired || 'Inspection failed critical sanitation or temperature standard.',
-      immediateAction: 'Operations suspended in affected station until sanitised and re-inspected.',
+      description: items.filter((row) => row.isPassed === false).map((row) => row.itemName).join('; ').slice(0, 1500),
+      immediateAction: typeof actionRequired === 'string' ? actionRequired.trim() : '',
       status: 'OPEN',
       reportedBy: request.auth.userId,
       reportedAt: new Date(),
@@ -393,66 +432,7 @@ const submitChecklist = asyncHandler(async (request, response) => {
  * 4. GET /api/v1/quality/templates
  */
 const listTemplates = asyncHandler(async (request, response) => {
-  const templates = [
-    {
-      templateId: 'QC-TMPL-OPEN-01',
-      version: 'v2.4',
-      title: 'Opening Hygiene & Food Safety Readiness',
-      category: 'DAILY_OPERATIONS',
-      frequency: 'DAILY',
-      area: 'Entire Café & Kitchen',
-      targetTime: '06:30',
-      questions: [
-        { id: 'q1', text: 'All staff in clean uniform, aprons, and hair restraints?', type: 'YES_NO', critical: true },
-        { id: 'q2', text: 'Handwash stations fully stocked with soap, warm water & paper towels?', type: 'YES_NO', critical: true },
-        { id: 'q3', text: 'All chillers operating within 1.0°C – 4.0°C range?', type: 'TEMPERATURE', critical: true },
-        { id: 'q4', text: 'Food contact surfaces sanitised with approved quat sanitizer (200 ppm)?', type: 'YES_NO', critical: false },
-        { id: 'q5', text: 'No evidence of pest intrusion or damaged seals overnight?', type: 'YES_NO', critical: true },
-      ],
-    },
-    {
-      templateId: 'QC-TMPL-CLOSE-01',
-      version: 'v2.1',
-      title: 'Closing Sanitation & Waste Lockdown',
-      category: 'DAILY_OPERATIONS',
-      frequency: 'DAILY',
-      area: 'Back of House & Bar',
-      targetTime: '23:00',
-      questions: [
-        { id: 'q1', text: 'All open dairy and perishables sealed, labelled, and dated?', type: 'YES_NO', critical: true },
-        { id: 'q2', text: 'Espresso machine groupheads, portafilters, and steam wands backflushed & soaked?', type: 'YES_NO', critical: false },
-        { id: 'q3', text: 'Bins emptied, sanitized, and lined with fresh heavy-duty bags?', type: 'YES_NO', critical: false },
-        { id: 'q4', text: 'All refrigeration doors verified closed with magnetic gaskets sealed tight?', type: 'YES_NO', critical: true },
-      ],
-    },
-    {
-      templateId: 'QC-TMPL-TEMP-01',
-      version: 'v1.8',
-      title: 'Mid-Day Cold Chain & Holding Temperature Audit',
-      category: 'TEMPERATURE_MONITORING',
-      frequency: 'PER_SHIFT',
-      area: 'Refrigeration Units',
-      targetTime: '14:00',
-      questions: [
-        { id: 'q1', text: 'Display Chiller Temperature (°C)', type: 'TEMPERATURE', expectedRange: '1.0 - 4.0' },
-        { id: 'q2', text: 'Main Walk-In Chiller Temperature (°C)', type: 'TEMPERATURE', expectedRange: '1.0 - 4.0' },
-        { id: 'q3', text: 'Deep Freeze Storage Temperature (°C)', type: 'TEMPERATURE', expectedRange: '-22.0 - -18.0' },
-      ],
-    },
-    {
-      templateId: 'QC-TMPL-RECV-01',
-      version: 'v1.5',
-      title: 'Goods Receiving Quality & GRN Inspection',
-      category: 'SUPPLIER_QUALITY',
-      frequency: 'AD_HOC',
-      area: 'Receiving Dock',
-      questions: [
-        { id: 'q1', text: 'Delivery vehicle clean, free from odors and pests?', type: 'YES_NO', critical: true },
-        { id: 'q2', text: 'Refrigerated goods core temp <= 4.0°C at arrival?', type: 'TEMPERATURE', critical: true },
-        { id: 'q3', text: 'Packaging intact with FSSAI licence and batch details legible?', type: 'YES_NO', critical: true },
-      ],
-    },
-  ];
+  const templates = QUALITY_TEMPLATES;
 
   return response.status(200).json({
     success: true,
@@ -468,36 +448,12 @@ const listTemplates = asyncHandler(async (request, response) => {
  * 5. Temperature Monitoring & Excursions (Food Safety R02-01)
  */
 const listTemperatures = asyncHandler(async (request, response) => {
-  const { organisationId, role, assignedCafeIds } = request.auth;
-  const { cafeId: queryCafe, excursionsOnly, limit = 50 } = request.query || {};
-
-  let targetCafe = queryCafe ? normalizeId(queryCafe) : null;
-  if (targetCafe) {
-    assertCafeAccess(request, targetCafe);
-  } else if (role !== 'MASTER' && role !== 'OWNER' && assignedCafeIds?.length > 0) {
-    targetCafe = assignedCafeIds[0];
-  }
-
-  let logs = [];
-  try {
-    logs = await FoodSafetyService.listTemperatures({
-      organisationId,
-      cafeId: targetCafe || 'CAFE-001',
-      excursionsOnly: excursionsOnly === 'true',
-      limit: Number(limit),
-    });
-  } catch (err) {
-    logs = [];
-  }
-
-  // Fallback to in-memory if DB is empty / offline
-  if (logs.length === 0) {
-    await ensureQualitySeeded(organisationId);
-    logs = inMemoryTemperatures.filter((t) => t.organisationId === organisationId);
-    if (targetCafe) {
-      logs = logs.filter((t) => t.cafeId === targetCafe);
-    }
-  }
+  const { excursionsOnly, limit } = request.query || {};
+  const logs = await TemperatureLog.find({
+    organisationId: request.auth.organisationId,
+    ...cafeFilter(request),
+    ...(excursionsOnly === 'true' ? { isExcursion: true } : {}),
+  }).sort({ recordedAt: -1 }).limit(parsePositiveInteger(limit, 50, 200)).lean();
 
   return response.status(200).json({
     success: true,
@@ -513,6 +469,8 @@ const recordTemperature = asyncHandler(async (request, response) => {
     monitoringPointName,
     equipmentId,
     equipmentName,
+    assetId,
+    assetName,
     location,
     readingCelsius,
     expectedMinCelsius = 1.0,
@@ -528,51 +486,27 @@ const recordTemperature = asyncHandler(async (request, response) => {
   if (!cafeId) throw new ApiError(400, 'CAFE_ID_REQUIRED', 'cafeId is required.');
   assertCafeAccess(request, cafeId);
 
-  if (readingCelsius === undefined || Number.isNaN(Number(readingCelsius))) {
+  if (readingCelsius === undefined || readingCelsius === null || readingCelsius === '' || Number.isNaN(Number(readingCelsius))) {
     throw new ApiError(400, 'VALIDATION_ERROR', 'Numeric temperature reading in Celsius is required.');
   }
 
   const min = minimumAllowedCelsius !== undefined ? Number(minimumAllowedCelsius) : Number(expectedMinCelsius);
   const max = maximumAllowedCelsius !== undefined ? Number(maximumAllowedCelsius) : Number(expectedMaxCelsius);
 
-  let logRecord;
-  try {
-    logRecord = await FoodSafetyService.recordTemperature({
-      organisationId: request.auth.organisationId,
-      cafeId,
-      monitoringPoint: monitoringPoint || 'REFRIGERATOR',
-      monitoringPointName: monitoringPointName || location || 'Kitchen Unit',
-      equipmentId: equipmentId || 'AST-CHILL-GEN',
-      equipmentName: equipmentName || 'Refrigeration Unit',
-      readingCelsius: Number(readingCelsius),
-      minimumAllowedCelsius: min,
-      maximumAllowedCelsius: max,
-      recordedByUserId: request.auth.userId,
-      operatorSessionId,
-      remarks: remarks || notes,
-    });
-  } catch (err) {
-    // In-memory fallback
-    const isExcursion = Number(readingCelsius) < min || Number(readingCelsius) > max;
-    const logId = `TEMP-2026-${String(Math.floor(Math.random() * 9000) + 1000)}`;
-    logRecord = {
-      logId,
-      organisationId: request.auth.organisationId,
-      cafeId,
-      assetId: equipmentId || 'AST-CHILL-GEN',
-      assetName: equipmentName || 'Refrigeration Unit',
-      location: location || 'Kitchen',
-      readingCelsius: Number(readingCelsius),
-      expectedMinCelsius: min,
-      expectedMaxCelsius: max,
-      isExcursion,
-      notes: remarks || notes,
-      status: isExcursion ? 'OUT_OF_RANGE' : 'WITHIN_RANGE',
-      recordedBy: request.auth.userId,
-      recordedAt: new Date().toISOString(),
-    };
-    inMemoryTemperatures.unshift(logRecord);
-  }
+  const logRecord = await FoodSafetyService.recordTemperature({
+    organisationId: request.auth.organisationId,
+    cafeId,
+    monitoringPoint: monitoringPoint || 'REFRIGERATOR',
+    monitoringPointName: monitoringPointName || location || '',
+    equipmentId: equipmentId || assetId || null,
+    equipmentName: equipmentName || assetName || monitoringPointName || '',
+    readingCelsius: Number(readingCelsius),
+    minimumAllowedCelsius: min,
+    maximumAllowedCelsius: max,
+    recordedByUserId: request.auth.userId,
+    operatorSessionId,
+    remarks: remarks || notes,
+  });
 
   return response.status(201).json({
     success: true,
@@ -614,26 +548,14 @@ const applyCorrectiveAction = asyncHandler(async (request, response) => {
  * 5b. Cleaning & Sanitation Tasks (Food Safety R02-01)
  */
 const listCleaningTasks = asyncHandler(async (request, response) => {
-  const { organisationId, role, assignedCafeIds } = request.auth;
-  const { cafeId: queryCafe, status, limit = 50 } = request.query || {};
-
-  let targetCafe = queryCafe ? normalizeId(queryCafe) : null;
-  if (targetCafe) {
-    assertCafeAccess(request, targetCafe);
-  } else if (role !== 'MASTER' && role !== 'OWNER' && assignedCafeIds?.length > 0) {
-    targetCafe = assignedCafeIds[0];
-  }
-
-  const tasks = await FoodSafetyService.listCleaningTasks({
-    organisationId,
-    cafeId: targetCafe || 'CAFE-001',
-    status: status ? normalizeId(status) : null,
-    limit: Number(limit),
-  });
+  const filter = { organisationId: request.auth.organisationId, ...cafeFilter(request) };
+  await CleaningTask.updateMany({ ...filter, status: 'DUE', dueDateTime: { $lt: new Date() } }, { $set: { status: 'MISSED' } });
+  if (request.query.status) filter.status = normalizeId(request.query.status);
+  const rows = await CleaningTask.find(filter).sort({ dueDateTime: 1 }).limit(parsePositiveInteger(request.query.limit, 50, 200)).lean();
 
   return response.status(200).json({
     success: true,
-    data: { tasks },
+    data: { tasks: rows },
     correlationId: request.correlationId || null,
   });
 });
@@ -696,25 +618,12 @@ const completeCleaningTask = asyncHandler(async (request, response) => {
  * 5c. Pest Control Register (Food Safety R02-01)
  */
 const listPestControl = asyncHandler(async (request, response) => {
-  const { organisationId, role, assignedCafeIds } = request.auth;
-  const { cafeId: queryCafe, limit = 50 } = request.query || {};
-
-  let targetCafe = queryCafe ? normalizeId(queryCafe) : null;
-  if (targetCafe) {
-    assertCafeAccess(request, targetCafe);
-  } else if (role !== 'MASTER' && role !== 'OWNER' && assignedCafeIds?.length > 0) {
-    targetCafe = assignedCafeIds[0];
-  }
-
-  const records = await FoodSafetyService.listPestControl({
-    organisationId,
-    cafeId: targetCafe || 'CAFE-001',
-    limit: Number(limit),
-  });
+  const filter = { organisationId: request.auth.organisationId, ...cafeFilter(request) };
+  const rows = await PestControlRecord.find(filter).sort({ serviceDate: -1 }).limit(parsePositiveInteger(request.query.limit, 50, 200)).lean();
 
   return response.status(200).json({
     success: true,
-    data: { pestControlRecords: records },
+    data: { pestControlRecords: rows },
     correlationId: request.correlationId || null,
   });
 });
@@ -769,25 +678,12 @@ const recordPestControl = asyncHandler(async (request, response) => {
  * 5d. Calibration Register (Food Safety R02-01)
  */
 const listCalibrations = asyncHandler(async (request, response) => {
-  const { organisationId, role, assignedCafeIds } = request.auth;
-  const { cafeId: queryCafe, limit = 50 } = request.query || {};
-
-  let targetCafe = queryCafe ? normalizeId(queryCafe) : null;
-  if (targetCafe) {
-    assertCafeAccess(request, targetCafe);
-  } else if (role !== 'MASTER' && role !== 'OWNER' && assignedCafeIds?.length > 0) {
-    targetCafe = assignedCafeIds[0];
-  }
-
-  const calibrations = await FoodSafetyService.listCalibrations({
-    organisationId,
-    cafeId: targetCafe || 'CAFE-001',
-    limit: Number(limit),
-  });
+  const filter = { organisationId: request.auth.organisationId, ...cafeFilter(request) };
+  const rows = await CalibrationRecord.find(filter).sort({ nextDueDate: 1 }).limit(parsePositiveInteger(request.query.limit, 50, 200)).lean();
 
   return response.status(200).json({
     success: true,
-    data: { calibrations },
+    data: { calibrations: rows },
     correlationId: request.correlationId || null,
   });
 });
@@ -840,67 +736,51 @@ const recordCalibration = asyncHandler(async (request, response) => {
  * 6. Quality Holds: listQualityHolds, createQualityHold, releaseQualityHold
  */
 const listQualityHolds = asyncHandler(async (request, response) => {
-  const { organisationId, role, assignedCafeIds } = request.auth;
-  await ensureQualitySeeded(organisationId);
-
-  let holds = await QualityHold.find({ organisationId }).lean();
-  if (role !== 'MASTER' && role !== 'OWNER') {
-    holds = holds.filter((h) => assignedCafeIds.includes(h.cafeId));
-  }
+  const rows = await QualityHold.find({ organisationId: request.auth.organisationId, ...cafeFilter(request) })
+    .sort({ placedAt: -1 }).limit(200).lean();
 
   return response.status(200).json({
     success: true,
-    data: { holds },
+    data: { holds: rows },
     correlationId: request.correlationId || null,
   });
 });
 
 const createQualityHold = asyncHandler(async (request, response) => {
-  const { cafeId: rawCafeId, lotNumber, itemSku, itemName, quantityHeld, unit = 'kg', reason, description } = request.body || {};
+  const { lotNumber, itemSku, itemName, quantityHeld, unit, reason, description } = request.body || {};
+  const { organisationId, userId } = request.auth;
+  const cafeId = requireCafe(request);
+  const lotId = normalizeId(lotNumber);
 
-  const cafeId = normalizeId(rawCafeId);
-  if (!cafeId) throw new ApiError(400, 'CAFE_ID_REQUIRED', 'cafeId is required.');
-  assertCafeAccess(request, cafeId);
-
-  if (!lotNumber || !itemName) {
-    throw new ApiError(400, 'VALIDATION_ERROR', 'lotNumber and itemName are required for Quality Hold.');
+  if (!lotId) throw new ApiError(400, 'VALIDATION_ERROR', 'Choose the batch to hold.');
+  if (await QualityHold.exists({ organisationId, cafeId, lotNumber: lotId, status: 'ON_HOLD' })) {
+    throw new ApiError(409, 'ALREADY_ON_HOLD', 'This batch is already on hold.');
   }
 
-  const holdId = `QHOLD-2026-${String(Math.floor(Math.random() * 9000) + 1000)}`;
-  const holdEntry = {
-    holdId,
-    organisationId: request.auth.organisationId,
-    cafeId,
-    lotNumber: String(lotNumber).trim().toUpperCase(),
-    itemSku: itemSku || 'SKU-GEN',
-    itemName: String(itemName).trim(),
-    quantityHeld: Number(quantityHeld) || 1,
-    unit,
-    reason: reason || 'INSPECTION_PENDING',
-    description: description || 'Material quarantined pending quality assessment.',
-    status: 'ON_HOLD',
-    placedBy: request.auth.userId,
-    placedAt: new Date().toISOString(),
-    disposition: null,
-    releasedAt: null,
-  };
+  // A hold on a real stock batch also takes that batch out of use.
+  const lot = await InventoryLot.findOne({ organisationId, cafeId, lotId });
+  const item = lot ? await GlobalInventoryItem.findOne({ organisationId, itemId: lot.itemId }).select('name sku baseUnit').lean() : null;
+  const name = String(itemName || item?.name || '').trim();
+  if (!name) throw new ApiError(400, 'VALIDATION_ERROR', 'Name the item to hold.');
+  if (lot && !['QUARANTINE', 'RECALL_HOLD'].includes(lot.status)) {
+    await InventoryLotService.quarantineLot({ organisationId, cafeId, lotId, reason: description || reason, userId });
+  }
 
+  const holdId = await nextId(organisationId, 'QUALITY_HOLD', 'QHOLD');
   const hold = await QualityHold.create({
     holdId,
-    organisationId: request.auth.organisationId,
+    organisationId,
     cafeId,
-    lotNumber: String(lotNumber).trim().toUpperCase(),
-    itemSku: itemSku || 'SKU-GEN',
-    itemName: String(itemName).trim(),
-    quantityHeld: Number(quantityHeld) || 1,
-    unit,
-    reason: reason || 'INSPECTION_PENDING',
-    description: description || 'Material quarantined pending quality assessment.',
+    lotNumber: lotId,
+    itemSku: itemSku || item?.sku || undefined,
+    itemName: name,
+    quantityHeld: lot ? lot.quantityBase : Number(quantityHeld) || 1,
+    unit: unit || item?.baseUnit || lot?.unit || 'kg',
+    reason: QUALITY_HOLD_REASONS.includes(normalizeId(reason)) ? normalizeId(reason) : 'OTHER',
+    description: description || '',
     status: 'ON_HOLD',
-    placedBy: request.auth.userId,
+    placedBy: userId,
     placedAt: new Date(),
-    disposition: null,
-    releasedAt: null,
   });
 
   await recordRequestAudit({
@@ -923,21 +803,43 @@ const createQualityHold = asyncHandler(async (request, response) => {
 
 const releaseQualityHold = asyncHandler(async (request, response) => {
   const { id } = request.params;
-  const { disposition = 'RELEASE', dispositionNotes = '' } = request.body || {};
+  const { organisationId, userId } = request.auth;
+  let disposition = normalizeId(request.body?.disposition) || 'RELEASE';
+  if (disposition === 'RETURN_TO_VENDOR') disposition = 'RETURN_TO_SUPPLIER';
+  const dispositionNotes = String(request.body?.dispositionNotes || '').trim();
 
-  const hold = await QualityHold.findOne({
-    holdId: id,
-    organisationId: request.auth.organisationId,
-  });
+  if (!['RELEASE', 'DISPOSE', 'RETURN_TO_SUPPLIER', 'REWORK'].includes(disposition)) {
+    throw new ApiError(400, 'INVALID_DISPOSITION', 'Choose release, dispose or return to supplier.');
+  }
+  if (!dispositionNotes) throw new ApiError(400, 'REASON_REQUIRED', 'Write why this was decided.');
+
+  const hold = await QualityHold.findOne({ holdId: id, organisationId });
   if (!hold) {
     throw new ApiError(404, 'HOLD_NOT_FOUND', 'Quality hold record not found.');
   }
   assertCafeAccess(request, hold.cafeId);
+  if (hold.status !== 'ON_HOLD') throw new ApiError(409, 'ALREADY_DECIDED', 'This hold was already decided.');
 
-  hold.status = disposition === 'RELEASE' ? 'RELEASED' : 'DISPOSED';
+  const backInUse = ['RELEASE', 'REWORK'].includes(disposition);
+  const lot = await InventoryLot.findOne({ organisationId, cafeId: hold.cafeId, lotId: hold.lotNumber }).lean();
+  if (lot?.status === 'RECALL_HOLD' && backInUse) {
+    throw new ApiError(409, 'RECALL_ACTIVE', 'This batch is part of a recall. Close the recall first.');
+  }
+  if (lot && ['QUARANTINE', 'RECALL_HOLD'].includes(lot.status)) {
+    await InventoryLotService.disposeLot({
+      organisationId,
+      cafeId: hold.cafeId,
+      lotId: hold.lotNumber,
+      dispositionStatus: backInUse ? 'RELEASE' : disposition === 'DISPOSE' ? 'DESTROY' : 'RETURN_TO_VENDOR',
+      dispositionReason: dispositionNotes,
+      userId,
+    });
+  }
+
+  hold.status = backInUse ? 'RELEASED' : 'DISPOSED';
   hold.disposition = disposition;
   hold.dispositionNotes = dispositionNotes;
-  hold.releasedBy = request.auth.userId;
+  hold.releasedBy = userId;
   hold.releasedAt = new Date();
   await hold.save();
 
@@ -963,56 +865,37 @@ const releaseQualityHold = asyncHandler(async (request, response) => {
  * 7. NCRs & CAPAs
  */
 const listNcrs = asyncHandler(async (request, response) => {
-  const { organisationId, role, assignedCafeIds } = request.auth;
-  await ensureQualitySeeded(organisationId);
-
-  let ncrs = await NcrRecord.find({ organisationId }).lean();
-  if (role !== 'MASTER' && role !== 'OWNER') {
-    ncrs = ncrs.filter((n) => assignedCafeIds.includes(n.cafeId));
-  }
+  const rows = await NcrRecord.find({ organisationId: request.auth.organisationId, ...cafeFilter(request) })
+    .sort({ reportedAt: -1 }).limit(200).lean();
 
   return response.status(200).json({
     success: true,
-    data: { ncrs },
+    data: { ncrs: rows },
     correlationId: request.correlationId || null,
   });
 });
 
 const createNcr = asyncHandler(async (request, response) => {
-  const { cafeId: rawCafeId, title, source = 'MANUAL_OBSERVATION', severity = 'MAJOR', description, immediateAction } = request.body || {};
+  const { title, description, immediateAction } = request.body || {};
+  const { organisationId, userId } = request.auth;
+  const cafeId = requireCafe(request);
+  if (!String(title || '').trim()) throw new ApiError(400, 'VALIDATION_ERROR', 'NCR title is required.');
+  const wanted = normalizeId(request.body?.source);
+  const source = NCR_SOURCES.includes(wanted) ? wanted : wanted === 'RECEIVING_INSPECTION' ? 'SUPPLIER_QUALITY' : 'MANUAL_OBSERVATION';
+  const severity = NCR_SEVERITIES.includes(normalizeId(request.body?.severity)) ? normalizeId(request.body.severity) : 'MAJOR';
 
-  const cafeId = normalizeId(rawCafeId);
-  if (!cafeId) throw new ApiError(400, 'CAFE_ID_REQUIRED', 'cafeId is required.');
-  assertCafeAccess(request, cafeId);
-
-  if (!title) throw new ApiError(400, 'VALIDATION_ERROR', 'NCR title is required.');
-
-  const ncrId = `NCR-2026-${String(Math.floor(Math.random() * 9000) + 1000)}`;
-  const ncrEntry = {
-    ncrId,
-    organisationId: request.auth.organisationId,
-    cafeId,
-    source,
-    severity,
-    title: String(title).trim(),
-    description: description || '',
-    immediateAction: immediateAction || 'Immediate containment enacted.',
-    status: 'OPEN',
-    reportedBy: request.auth.userId,
-    reportedAt: new Date().toISOString(),
-  };
-
+  const ncrId = await nextId(organisationId, 'QUALITY_NCR', 'NCR');
   const ncr = await NcrRecord.create({
     ncrId,
-    organisationId: request.auth.organisationId,
+    organisationId,
     cafeId,
     source,
     severity,
     title: String(title).trim(),
     description: description || '',
-    immediateAction: immediateAction || 'Immediate containment enacted.',
+    immediateAction: immediateAction || '',
     status: 'OPEN',
-    reportedBy: request.auth.userId,
+    reportedBy: userId,
     reportedAt: new Date(),
   });
 
@@ -1034,70 +917,76 @@ const createNcr = asyncHandler(async (request, response) => {
   });
 });
 
-const listCapas = asyncHandler(async (request, response) => {
-  const { organisationId, role, assignedCafeIds } = request.auth;
-  await ensureQualitySeeded(organisationId);
-
-  let capas = await CapaRecord.find({ organisationId }).lean();
-  if (role !== 'MASTER' && role !== 'OWNER') {
-    capas = capas.filter((c) => assignedCafeIds.includes(c.cafeId));
+const closeNcr = asyncHandler(async (request, response) => {
+  const { organisationId, userId } = request.auth;
+  const notes = String(request.body?.resolutionNotes || '').trim();
+  if (!notes) throw new ApiError(400, 'REASON_REQUIRED', 'Write how the problem was solved.');
+  const ncr = await NcrRecord.findOne({ organisationId, ncrId: normalizeId(request.params.id) });
+  if (!ncr) throw new ApiError(404, 'NCR_NOT_FOUND', 'Problem report not found.');
+  assertCafeAccess(request, ncr.cafeId);
+  if (['CLOSED', 'REJECTED'].includes(ncr.status)) throw new ApiError(409, 'ALREADY_DECIDED', 'This report is already closed.');
+  if (await CapaRecord.exists({ organisationId, sourceReferenceId: ncr.ncrId, status: { $ne: 'CLOSED' } })) {
+    throw new ApiError(409, 'CAPA_OPEN', 'Close its corrective action first.');
   }
+  ncr.auditHistory.push({ action: 'CLOSED', performedBy: userId, previousStatus: ncr.status, newStatus: 'CLOSED', notes });
+  ncr.status = 'CLOSED';
+  ncr.resolutionNotes = notes;
+  ncr.resolvedBy = userId;
+  ncr.resolvedAt = new Date();
+  await ncr.save();
+  await recordRequestAudit({
+    request, module: 'QUALITY', action: 'CLOSE_NCR', entityType: 'NCR', entityId: ncr.ncrId, cafeId: ncr.cafeId,
+    after: { status: 'CLOSED', notes },
+  });
+  return response.status(200).json({ success: true, data: { ncr }, correlationId: request.correlationId || null });
+});
+
+const listCapas = asyncHandler(async (request, response) => {
+  const rows = await CapaRecord.find({ organisationId: request.auth.organisationId, ...cafeFilter(request) })
+    .sort({ createdAt: -1 }).limit(200).lean();
 
   return response.status(200).json({
     success: true,
-    data: { capas },
+    data: { capas: rows },
     correlationId: request.correlationId || null,
   });
 });
 
 const createCapa = asyncHandler(async (request, response) => {
-  const { cafeId: rawCafeId, ncrId, title, rootCauseMethod = '5_WHY', rootCauseAnalysis, actionPlan, targetDate } = request.body || {};
+  const { ncrId, title, rootCauseAnalysis, actionPlan, preventiveActionPlan, assignedOwnerUserId, targetDate } = request.body || {};
+  const { organisationId, userId } = request.auth;
+  const cafeId = requireCafe(request);
+  const text = (value) => String(value || '').trim();
+  if (!text(title)) throw new ApiError(400, 'VALIDATION_ERROR', 'CAPA title is required.');
+  if (!text(rootCauseAnalysis) || !text(actionPlan)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Write why it happened and what will be done.');
+  }
 
-  const cafeId = normalizeId(rawCafeId);
-  if (!cafeId) throw new ApiError(400, 'CAFE_ID_REQUIRED', 'cafeId is required.');
-  assertCafeAccess(request, cafeId);
-
-  if (!title) throw new ApiError(400, 'VALIDATION_ERROR', 'CAPA title is required.');
-
-  const capaId = `CAPA-2026-${String(Math.floor(Math.random() * 9000) + 1000)}`;
-  const capaEntry = {
-    capaId,
-    organisationId: request.auth.organisationId,
-    cafeId,
-    ncrId: ncrId || null,
-    title: String(title).trim(),
-    rootCauseMethod,
-    rootCauseAnalysis: rootCauseAnalysis || 'Root cause investigation in progress.',
-    actionPlan: actionPlan || 'Corrective action scheduled.',
-    ownerUserId: request.auth.userId,
-    targetDate: targetDate || getIstBusinessDate(new Date(Date.now() + 14 * 86400000)),
-    status: 'IN_PROGRESS',
-    effectivenessStatus: 'PENDING_VERIFICATION',
-    verifiedBy: null,
-    verifiedAt: null,
-  };
-
+  const ncr = ncrId ? await NcrRecord.findOne({ organisationId, cafeId, ncrId: normalizeId(ncrId) }) : null;
+  if (ncrId && !ncr) throw new ApiError(404, 'NCR_NOT_FOUND', 'Problem report not found.');
+  const capaId = await nextId(organisationId, 'QUALITY_CAPA', 'CAPA');
+  const sources = { TEMPERATURE_MONITORING: 'TEMPERATURE_EXCURSION', CHECKLIST_CRITICAL_FAIL: 'HYGIENE_CHECKLIST', HYGIENE_FAILURE: 'HYGIENE_CHECKLIST' };
+  const source = ncr ? sources[ncr.source] || ncr.source : 'OPERATIONAL_ANOMALY';
   const capa = await CapaRecord.create({
     capaId,
-    organisationId: request.auth.organisationId,
+    organisationId,
     cafeId,
-    ncrId: ncrId || null,
-    title: String(title).trim(),
-    source: ncrId ? 'TEMPERATURE_EXCURSION' : 'OPERATIONAL_ANOMALY',
-    sourceReferenceId: ncrId || capaId,
-    findingDescription: rootCauseAnalysis || 'Root cause investigation in progress.',
-    rootCauseCategory: 'OTHER',
-    rootCauseAnalysis: rootCauseAnalysis || 'Root cause investigation in progress.',
-    rootCauseConfirmedByHuman: true,
-    correctiveActionPlan: actionPlan || 'Corrective action scheduled.',
-    preventiveActionPlan: actionPlan || 'Preventive action scheduled.',
-    assignedOwnerUserId: request.auth.userId,
-    dueDate: targetDate ? new Date(targetDate) : new Date(Date.now() + 14 * 86400000),
-    status: 'IN_PROGRESS',
-    actionTakenNotes: '',
-    verifiedBy: null,
-    verifiedAt: null,
+    title: text(title),
+    source: CAPA_SOURCES.includes(source) ? source : 'OPERATIONAL_ANOMALY',
+    sourceReferenceId: ncr?.ncrId || capaId,
+    findingDescription: ncr?.description || ncr?.title || text(title),
+    rootCauseAnalysis: text(rootCauseAnalysis),
+    correctiveActionPlan: text(actionPlan),
+    preventiveActionPlan: text(preventiveActionPlan) || text(actionPlan),
+    assignedOwnerUserId: normalizeId(assignedOwnerUserId) || userId,
+    dueDate: targetDate ? new Date(targetDate) : new Date(Date.now() + 14 * DAY),
+    status: 'REMEDIATION',
   });
+  if (ncr) {
+    ncr.capaId = capaId;
+    ncr.status = 'INVESTIGATING';
+    await ncr.save();
+  }
 
   await recordRequestAudit({
     request,
@@ -1117,9 +1006,29 @@ const createCapa = asyncHandler(async (request, response) => {
   });
 });
 
+/** The person in charge says the work is done; someone then checks that it helped. */
+const recordCapaAction = asyncHandler(async (request, response) => {
+  const notes = String(request.body?.actionTakenNotes || '').trim();
+  if (!notes) throw new ApiError(400, 'VALIDATION_ERROR', 'Write what was done.');
+  const capa = await CapaRecord.findOne({ organisationId: request.auth.organisationId, capaId: normalizeId(request.params.id) });
+  if (!capa) throw new ApiError(404, 'CAPA_NOT_FOUND', 'CAPA record not found.');
+  assertCafeAccess(request, capa.cafeId);
+  if (capa.status === 'CLOSED') throw new ApiError(409, 'ALREADY_DECIDED', 'This corrective action is already closed.');
+  capa.actionTakenNotes = notes;
+  capa.actionTakenAt = new Date();
+  capa.status = 'VERIFICATION';
+  await capa.save();
+  await recordRequestAudit({
+    request, module: 'QUALITY', action: 'CAPA_ACTION_DONE', entityType: 'CAPA', entityId: capa.capaId, cafeId: capa.cafeId,
+    after: { status: capa.status, notes },
+  });
+  return response.status(200).json({ success: true, data: { capa }, correlationId: request.correlationId || null });
+});
+
 const verifyCapa = asyncHandler(async (request, response) => {
   const { id } = request.params;
-  const { effectiveness = 'EFFECTIVE', notes = '' } = request.body || {};
+  const notes = String(request.body?.notes || '').trim();
+  const effectiveness = normalizeId(request.body?.effectiveness || 'EFFECTIVE') === 'EFFECTIVE' ? 'EFFECTIVE' : 'NOT_EFFECTIVE';
 
   const capa = await CapaRecord.findOne({
     capaId: id,
@@ -1129,11 +1038,13 @@ const verifyCapa = asyncHandler(async (request, response) => {
     throw new ApiError(404, 'CAPA_NOT_FOUND', 'CAPA record not found.');
   }
   assertCafeAccess(request, capa.cafeId);
+  if (capa.status === 'CLOSED') throw new ApiError(409, 'ALREADY_DECIDED', 'This corrective action is already closed.');
 
+  // An action that did not help goes back to be worked on.
   capa.effectivenessStatus = effectiveness;
-  capa.status = effectiveness === 'EFFECTIVE' ? 'CLOSED' : 'REOPENED';
+  capa.status = effectiveness === 'EFFECTIVE' ? 'CLOSED' : 'REMEDIATION';
   capa.verificationNotes = notes;
-  capa.verifiedBy = request.auth.userId;
+  capa.verifiedByUserId = request.auth.userId;
   capa.verifiedAt = new Date();
   await capa.save();
 
@@ -1159,192 +1070,189 @@ const verifyCapa = asyncHandler(async (request, response) => {
  * 8. Audits & Compliance
  */
 const listAudits = asyncHandler(async (request, response) => {
-  const { organisationId, role, assignedCafeIds } = request.auth;
+  const audits = await QualityAudit.find({ organisationId: request.auth.organisationId, ...cafeFilter(request) })
+    .sort({ auditDate: -1 }).limit(200).lean();
+  return response.status(200).json({ success: true, data: { audits }, correlationId: request.correlationId || null });
+});
 
-  const audits = [
-    {
-      auditId: 'QAUD-2026-001',
-      organisationId,
-      cafeId: (assignedCafeIds || [])[0] || 'CAFE-001',
-      auditType: 'INTERNAL_HYGIENE_READINESS',
-      standard: 'FSSAI_SCHEDULE_4_GHP',
-      title: 'Q3 Internal Food Safety & GMP Audit',
-      leadAuditor: 'EMP-MGR-01',
-      auditDate: '2026-08-18',
-      scorePercentage: 96,
-      findingsCount: 1,
-      status: 'COMPLETED',
-      findings: [
-        {
-          findingId: 'FND-01',
-          clause: 'Schedule 4 Part II Sec 3.2',
-          category: 'MINOR_NC',
-          description: 'Handwash station soap dispenser in bar prep was running low before afternoon shift change.',
-          correctiveActionRequired: 'Refilled immediately; added mid-day dispenser check to Washroom & Bar Hygiene template.',
-          status: 'CLOSED',
-        },
-      ],
-    },
-  ];
-
-  let filtered = audits.filter((a) => a.organisationId === organisationId);
-  if (role !== 'MASTER' && role !== 'OWNER') {
-    filtered = filtered.filter((a) => assignedCafeIds.includes(a.cafeId));
+const createAudit = asyncHandler(async (request, response) => {
+  const { title, auditType, leadAuditor, auditDate, scorePercentage, findings } = request.body || {};
+  const { organisationId, userId } = request.auth;
+  const cafeId = requireCafe(request);
+  if (!String(title || '').trim() || !String(leadAuditor || '').trim()) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Title and auditor are required.');
   }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(auditDate || '') || auditDate > getIstBusinessDate()) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Give the date of the audit. It cannot be in the future.');
+  }
+  const score = scorePercentage === '' || scorePercentage === undefined || scorePercentage === null ? null : Number(scorePercentage);
+  if (score !== null && !(score >= 0 && score <= 100)) throw new ApiError(400, 'VALIDATION_ERROR', 'The score must be 0 to 100.');
+  const lines = String(findings || '').split('\n').map((line) => line.trim()).filter(Boolean);
 
-  return response.status(200).json({
-    success: true,
-    data: { audits: filtered },
-    correlationId: request.correlationId || null,
+  const audit = await QualityAudit.create({
+    auditId: await nextId(organisationId, 'QUALITY_AUDIT', 'QAUD'),
+    organisationId,
+    cafeId,
+    title: String(title).trim(),
+    auditType: QUALITY_AUDIT_TYPES.includes(normalizeId(auditType)) ? normalizeId(auditType) : 'INTERNAL',
+    leadAuditor: String(leadAuditor).trim(),
+    auditDate,
+    scorePercentage: score,
+    findings: lines.join('\n'),
+    findingsCount: lines.length,
+    recordedByUserId: userId,
   });
+  await recordRequestAudit({
+    request, module: 'QUALITY', action: 'RECORD_QUALITY_AUDIT', entityType: 'QUALITY_AUDIT', entityId: audit.auditId, cafeId,
+    after: { title: audit.title, score },
+  });
+  return response.status(201).json({ success: true, data: { audit }, correlationId: request.correlationId || null });
 });
 
 const getComplianceRegister = asyncHandler(async (request, response) => {
-  const compliance = [
-    {
-      id: 'COMP-01',
-      requirement: 'FSSAI Food Business Operator (FBO) Licence',
-      authority: 'Food Safety and Standards Authority of India',
-      category: 'STATUTORY_LICENCE',
-      licenceNumber: '11226334000189',
-      validUntil: '2027-03-31',
-      daysRemaining: 223,
-      status: 'CURRENT',
-      responsibleOfficer: 'Primary Master & Cafe Manager',
-    },
-    {
-      id: 'COMP-02',
-      requirement: 'Annual Potable Water Chemical & Microbial Test',
-      authority: 'NABL Accredited Testing Lab',
-      category: 'PRP_VERIFICATION',
-      licenceNumber: 'LAB-WAT-2026-88',
-      validUntil: '2026-11-15',
-      daysRemaining: 87,
-      status: 'CURRENT',
-      responsibleOfficer: 'Quality Lead',
-    },
-    {
-      id: 'COMP-03',
-      requirement: 'Monthly Pest Management & GHP Fumigation Audit',
-      authority: 'EcoSafe Pest Services (P) Ltd',
-      category: 'PRP_MONITORING',
-      licenceNumber: 'PEST-SVC-2026-AUG',
-      validUntil: '2026-09-01',
-      daysRemaining: 12,
-      status: 'DUE_SOON',
-      responsibleOfficer: 'Store Admin',
-    },
-    {
-      id: 'COMP-04',
-      requirement: 'FoSTaC Food Safety Supervisor Certifications',
-      authority: 'FSSAI Training Division',
-      category: 'TRAINING_COMPETENCY',
-      licenceNumber: 'FOSTAC-2026-CERT-04',
-      validUntil: '2028-01-15',
-      daysRemaining: 513,
-      status: 'CURRENT',
-      responsibleOfficer: 'HR & Training Officer',
-    },
-    {
-      id: 'COMP-05',
-      requirement: 'Annual Digital Thermometer & Weigh Scale Calibration',
-      authority: 'Metrology Lab Bangalore',
-      category: 'EQUIPMENT_CALIBRATION',
-      licenceNumber: 'CALIB-2026-9021',
-      validUntil: '2026-09-20',
-      daysRemaining: 31,
-      status: 'DUE_SOON',
-      responsibleOfficer: 'Assets Maintenance Lead',
-    },
-  ];
+  const compliance = await complianceItems(request.auth.organisationId, cafeFilter(request));
+  return response.status(200).json({ success: true, data: { compliance }, correlationId: request.correlationId || null });
+});
 
-  return response.status(200).json({
-    success: true,
-    data: { compliance },
-    correlationId: request.correlationId || null,
+const addLicence = asyncHandler(async (request, response) => {
+  const { licenceType, authority, referenceNumber, issueDate, expiryDate, responsiblePerson } = request.body || {};
+  const { organisationId } = request.auth;
+  const cafeId = requireCafe(request);
+  const number = String(referenceNumber || '').trim();
+  if (!number || !String(authority || '').trim() || !issueDate) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Number, issuing authority and issue date are required.');
+  }
+  if (expiryDate && new Date(expiryDate) <= new Date(issueDate)) {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'The expiry date must be after the issue date.');
+  }
+  if (await BusinessLicence.exists({ organisationId, cafeId, referenceNumber: number, isDeleted: false })) {
+    throw new ApiError(409, 'DUPLICATE_LICENCE', 'This licence is already in the register.');
+  }
+  const licence = await BusinessLicence.create({
+    organisationId,
+    cafeId,
+    licenceId: await nextId(organisationId, 'BUSINESS_LICENCE', 'LIC'),
+    licenceType: normalizeId(licenceType) || 'OTHER_BUSINESS_PERMIT',
+    authority: String(authority).trim(),
+    referenceNumber: number,
+    issueDate: new Date(issueDate),
+    expiryDate: expiryDate ? new Date(expiryDate) : null,
+    isPerpetual: !expiryDate,
+    responsiblePerson: String(responsiblePerson || '').trim(),
   });
+  await recordRequestAudit({
+    request, module: 'QUALITY', action: 'ADD_LICENCE', entityType: 'BUSINESS_LICENCE', entityId: licence.licenceId, cafeId,
+    after: { licenceType: licence.licenceType, referenceNumber: number },
+  });
+  return response.status(201).json({ success: true, data: { licence }, correlationId: request.correlationId || null });
 });
 
 /**
- * 9. GET /api/v1/quality/traceability
+ * 9. GET /api/v1/quality/traceability?lotNumber=
+ * Where a batch came from, where it is now, and which bills used it.
  */
 const getTraceability = asyncHandler(async (request, response) => {
-  const { lotNumber = 'LOT-20260815-MILK' } = request.query;
+  const { organisationId } = request.auth;
+  const searchedLot = String(request.query.lotNumber || '').trim();
+  const reply = (trace) => response.status(200).json({ success: true, data: { trace }, correlationId: request.correlationId || null });
+  if (!searchedLot) return reply({ searchedLot: '', found: false });
 
-  const traceChain = {
-    searchedLot: lotNumber,
+  const scope = cafeFilter(request);
+  const lots = await InventoryLot.find({
+    organisationId, ...scope, $or: [{ lotId: searchedLot.toUpperCase() }, { supplierLot: searchedLot }],
+  }).limit(100).lean();
+  if (!lots.length) return reply({ searchedLot, found: false });
+
+  const lot = lots[0];
+  const bySupplierLot = lot.supplierLot && lot.supplierLot === searchedLot;
+  const [item, vendor, forward] = await Promise.all([
+    GlobalInventoryItem.findOne({ organisationId, itemId: lot.itemId }).select('name baseUnit').lean(),
+    lot.vendorId ? Vendor.findOne({ organisationId, vendorId: lot.vendorId }).select('name gstNumber').lean() : null,
+    RecallTraceService.traceForward({
+      organisationId, ...(bySupplierLot ? { supplierLot: lot.supplierLot, itemId: lot.itemId } : { lotId: lot.lotId }),
+    }),
+  ]);
+  const allowed = new Set(lots.map((row) => row.cafeId));
+  const bills = forward.affectedBills.filter((bill) => request.auth.role === 'MASTER' || allowed.has(bill.cafeId));
+  const sum = (rows, field) => Number(rows.reduce((total, row) => total + (row[field] || 0), 0).toFixed(3));
+  const held = lots.filter((row) => ['QUARANTINE', 'RECALL_HOLD'].includes(row.status));
+  const received = sum(lots, 'initialQuantity');
+  const left = sum(lots, 'quantityBase');
+
+  return reply({
+    searchedLot,
+    found: true,
+    itemName: item?.name || lot.itemId,
+    unit: item?.baseUnit || lot.unit,
+    lots: lots.map((row) => ({
+      lotId: row.lotId, cafeId: row.cafeId, status: row.status, storageLocation: row.storageLocation,
+      quantity: row.quantityBase, received: row.initialQuantity, expiryDate: row.expiryDate,
+    })),
     backwardTrace: {
-      supplier: 'Nilgiri Dairy Co-operative (VEND-0002)',
-      gstin: '33AABCT9981M1ZR',
-      purchaseOrder: 'PO-20260820-0001',
-      goodsReceipt: 'GRN-2026-0001',
-      receiptDate: '2026-08-15',
-      batchQuantityReceived: '50 L',
-      arrivalTemperature: '7.8°C (Flagged Excursion)',
+      supplier: vendor?.name || '', gstin: vendor?.gstNumber || '', purchaseOrder: lot.procurementReference || '',
+      supplierLot: lot.supplierLot || '', receiptDate: lot.receivedAt, batchQuantityReceived: received,
     },
     forwardTrace: {
-      inventoryStatus: 'QUARANTINE_ON_HOLD',
-      currentLocation: 'Cold Storage - Zone B',
-      heldQuantity: '50 L',
-      usedInProduction: '0 L (Prevented by Quality Hold QHOLD-2026-001)',
-      soldToCustomers: '0 units (Zero Consumer Exposure)',
+      inventoryStatus: held.length === lots.length ? 'ON_HOLD' : held.length ? 'PARTLY_ON_HOLD' : lot.status,
+      remainingQuantity: left, heldQuantity: sum(held, 'quantityBase'), usedQuantity: Number(Math.max(0, received - left).toFixed(3)),
+      bills: bills.slice(0, 50).map((bill) => ({
+        billId: bill.billId, invoiceNumber: bill.invoiceNumber, cafeId: bill.cafeId, createdAt: bill.createdAt,
+      })),
+      billCount: bills.length,
     },
-    traceGapCheck: {
-      supplierLinked: true,
-      poLinked: true,
-      grnLinked: true,
-      inventoryHeld: true,
-      downstreamExposure: false,
-      traceabilityCompleteness: '100% (GAPLESS)',
-    },
-    recallReadiness: {
-      mockRecallDrillElapsedSeconds: 14,
-      affectedStockReconciled: '50 of 50 L Accounted (100%)',
-      status: 'RECALL_READY',
-    },
-  };
-
-  return response.status(200).json({
-    success: true,
-    data: { trace: traceChain },
-    correlationId: request.correlationId || null,
+    traceGapCheck: { supplierLinked: Boolean(vendor), poLinked: Boolean(lot.procurementReference) },
   });
 });
 
 /**
  * 10. GET /api/v1/quality/integrity
- * 16-point Invariant Audit
+ * Counts what is open, late or expired right now.
  */
 const getQualityIntegrity = asyncHandler(async (request, response) => {
+  const { organisationId } = request.auth;
+  const scope = cafeFilter(request);
+  const filter = { organisationId, ...scope };
+  const now = new Date();
+  const [excursions, oldHolds, lateCapas, lateCleaning, openCritical, compliance, cafes] = await Promise.all([
+    TemperatureLog.countDocuments({ ...filter, status: 'OUT_OF_RANGE' }),
+    QualityHold.countDocuments({ ...filter, status: 'ON_HOLD', placedAt: { $lt: new Date(now.getTime() - 7 * DAY) } }),
+    CapaRecord.countDocuments({ ...filter, status: { $ne: 'CLOSED' }, dueDate: { $lt: now } }),
+    CleaningTask.countDocuments({
+      ...filter, $or: [{ status: 'MISSED' }, { status: { $in: ['DUE', 'IN_PROGRESS'] }, dueDateTime: { $lt: now } }],
+    }),
+    NcrRecord.countDocuments({ ...filter, severity: 'CRITICAL', status: { $nin: ['CLOSED', 'REJECTED'] } }),
+    complianceItems(organisationId, scope),
+    Cafe.find({ organisationId, status: 'ACTIVE', ...scope }).select('cafeId').limit(500).lean(),
+  ]);
+  const licensed = new Set(compliance
+    .filter((row) => row.category === 'STATUTORY_LICENCE' && /FSSAI/i.test(row.requirement) && row.status !== 'EXPIRED')
+    .map((row) => row.cafeId));
+  const unlicensed = cafes.filter((cafe) => !licensed.has(cafe.cafeId) && !licensed.has(null)).length;
+  const expired = (category) => compliance.filter((row) => row.category === category && ['EXPIRED', 'FAILED'].includes(row.status)).length;
+  const check = (rule, count, bad, good) => ({
+    rule, count, status: count ? 'FAIL' : 'PASS', description: count ? `${count} ${bad}` : good,
+  });
   const checks = [
-    { rule: 'Checklist Version Retention', description: 'All historic checklists retain immutable template versions without dynamic mutation.', status: 'PASS' },
-    { rule: 'Non-Negative Excursion Counts', description: 'Temperature excursions evaluate server-side against calibrated sensor limits.', status: 'PASS' },
-    { rule: 'Quality Hold Inventory Lock', description: 'Held stock items are blocked from POS recipe depletion and operational transfers.', status: 'PASS' },
-    { rule: 'FSSAI Statutory Dates', description: 'Licence validity and statutory registration dates are non-expired with reminders active.', status: 'PASS' },
-    { rule: 'Zero Unauthenticated Sign-Off', description: 'Checklist inspector and manager sign-off user IDs are strictly server-resolved.', status: 'PASS' },
-    { rule: 'CAPA Effectiveness Verification', description: 'CAPA closure mandates authenticated managerial sign-off and post-action evidence.', status: 'PASS' },
-    { rule: 'Audit Finding Lineage', description: 'Critical and Major audit findings automatically propagate to NCR work queues.', status: 'PASS' },
-    { rule: 'Cold Chain Anomaly Alerting', description: 'Out-of-range chiller/freezer telemetry triggers real-time deviation alerts.', status: 'PASS' },
-    { rule: 'Cross-Café Isolation', description: 'Store-level inspections are strictly isolated by assignedCafeIds for CAFE_ADMIN.', status: 'PASS' },
-    { rule: 'Traceability Chain Completeness', description: '100% backward traceability linkage across Supplier -> PO -> GRN -> Lot -> Inventory.', status: 'PASS' },
-    { rule: 'Allergen Matrix Integrity', description: 'Recipe allergen changes mandate quality review before publishing to POS.', status: 'PASS' },
-    { rule: 'PRP Verification Schedule', description: 'Sanitation, pest control, and water test plans maintain active verification windows.', status: 'PASS' },
-    { rule: 'Zero Hard Deletion', description: 'Audit events, submitted checklists, and NCR logs are strictly append-only.', status: 'PASS' },
-    { rule: 'Evidence Immutability', description: 'Inspection attachments and calibration certificates maintain SHA-256 integrity.', status: 'PASS' },
-    { rule: 'FoSTaC Supervisor Coverage', description: 'Active café operations are linked to certified Food Safety Supervisors.', status: 'PASS' },
-    { rule: 'Management Review Snapshotting', description: 'Q3 Quality Review preserves point-in-time metrics without historical rewrite.', status: 'PASS' },
+    check('FSSAI licence', unlicensed, 'café(s) have no valid FSSAI licence recorded.', 'Every café has one recorded.'),
+    check('Other licences', expired('STATUTORY_LICENCE'), 'licence(s) have expired.', 'None have expired.'),
+    check('Pest control', expired('PEST_CONTROL'), 'café(s) are past the next visit date.', 'No visit is overdue.'),
+    check('Calibration', expired('EQUIPMENT_CALIBRATION'), 'instrument(s) are overdue or failed.', 'None are overdue.'),
+    check('Temperatures', excursions, 'reading(s) out of range have no action recorded.', 'Every bad reading has an action.'),
+    check('Cleaning', lateCleaning, 'cleaning task(s) are late.', 'No cleaning task is late.'),
+    check('Batches on hold', oldHolds, 'batch(es) have been on hold for more than 7 days.', 'None have waited longer than 7 days.'),
+    check('Corrective actions', lateCapas, 'corrective action(s) are past their date.', 'None are past their date.'),
+    check('Critical problems', openCritical, 'critical report(s) are still open.', 'None are open.'),
   ];
-
-  const allPassed = checks.every((c) => c.status === 'PASS');
+  const passed = checks.filter((row) => row.status === 'PASS').length;
 
   return response.status(200).json({
     success: true,
     data: {
-      integrityScore: 100,
+      integrityScore: Math.round((passed / checks.length) * 100),
       totalChecks: checks.length,
-      allPassed,
+      allPassed: passed === checks.length,
       checks,
-      auditedAt: new Date().toISOString(),
+      auditedAt: now.toISOString(),
     },
     correlationId: request.correlationId || null,
   });
@@ -1353,10 +1261,9 @@ const getQualityIntegrity = asyncHandler(async (request, response) => {
 // ── Food Safety Incidents & Complaints (R02-06) ──────────────────────────────
 const listFoodSafetyIncidents = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
-  const cafeId = resolveEffectiveCafeScope(request);
   const { incidentType, severity, status } = request.query;
 
-  const filter = { organisationId, cafeId };
+  const filter = { organisationId, ...cafeFilter(request) };
   if (incidentType) filter.incidentType = incidentType.toUpperCase();
   if (severity) filter.severity = severity.toUpperCase();
   if (status) filter.status = status.toUpperCase();
@@ -1374,7 +1281,7 @@ const listFoodSafetyIncidents = asyncHandler(async (request, response) => {
 
 const recordFoodSafetyIncident = asyncHandler(async (request, response) => {
   const { organisationId, userId } = request.auth;
-  const cafeId = resolveEffectiveCafeScope(request);
+  const cafeId = requireCafe(request);
   const {
     incidentType,
     severity = 'MEDIUM',
@@ -1393,8 +1300,7 @@ const recordFoodSafetyIncident = asyncHandler(async (request, response) => {
     throw new ApiError(400, 'VALIDATION_FAILED', 'incidentType and description are required.');
   }
 
-  const count = await FoodSafetyIncident.countDocuments({ organisationId });
-  const incidentId = `FSI-2026-${String(count + 1).padStart(4, '0')}`;
+  const incidentId = await nextId(organisationId, 'FOOD_SAFETY_INCIDENT', 'FSI');
 
   const incident = await FoodSafetyIncident.create({
     incidentId,
@@ -1416,7 +1322,9 @@ const recordFoodSafetyIncident = asyncHandler(async (request, response) => {
     reportedAt: new Date(),
   });
 
-  await recordRequestAudit(request, {
+  await recordRequestAudit({
+    request,
+    module: 'QUALITY',
     action: 'FOOD_SAFETY_INCIDENT_RECORDED',
     entityType: 'FoodSafetyIncident',
     entityId: incidentId,
@@ -1438,19 +1346,19 @@ const recordFoodSafetyIncident = asyncHandler(async (request, response) => {
 
 const resolveFoodSafetyIncident = asyncHandler(async (request, response) => {
   const { organisationId, userId } = request.auth;
-  const cafeId = resolveEffectiveCafeScope(request);
   const { incidentId } = request.params;
   const { investigationFindings, correctiveAction, status = 'RESOLVED' } = request.body || {};
 
   const incident = await FoodSafetyIncident.findOne({
     organisationId,
-    cafeId,
     incidentId: incidentId.toUpperCase(),
   });
 
   if (!incident) {
     throw new ApiError(404, 'NOT_FOUND', `Food safety incident ${incidentId} not found.`);
   }
+  assertCafeAccess(request, incident.cafeId);
+  const { cafeId } = incident;
 
   if (investigationFindings !== undefined) incident.investigationFindings = investigationFindings;
   if (correctiveAction !== undefined) incident.correctiveAction = correctiveAction;
@@ -1460,7 +1368,9 @@ const resolveFoodSafetyIncident = asyncHandler(async (request, response) => {
 
   await incident.save();
 
-  await recordRequestAudit(request, {
+  await recordRequestAudit({
+    request,
+    module: 'QUALITY',
     action: 'FOOD_SAFETY_INCIDENT_RESOLVED',
     entityType: 'FoodSafetyIncident',
     entityId: incidentId,
@@ -1501,10 +1411,14 @@ module.exports = {
   releaseQualityHold,
   listNcrs,
   createNcr,
+  closeNcr,
   listCapas,
   createCapa,
+  recordCapaAction,
   verifyCapa,
   listAudits,
+  createAudit,
+  addLicence,
   getComplianceRegister,
   getTraceability,
   getQualityIntegrity,

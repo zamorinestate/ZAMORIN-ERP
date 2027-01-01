@@ -38,7 +38,7 @@ function formatPaisa(paisa) {
 export function renderForecastsInsights() {
   const isOwner = state.currentUser?.role === 'owner';
   const isCafeAdmin = state.currentUser?.role === 'cafe_admin';
-  const assignedCafes = state.currentUser?.assignedCafeIds || ['KOZHIKODE_BEACH', 'WAYANAD'];
+  const assignedCafes = state.currentUser?.assignedCafeIds || [];
 
   return `
     <div class="page-enter forecasts-insights-workspace" style="display:flex;flex-direction:column;gap:20px;padding-bottom:60px;">
@@ -857,7 +857,11 @@ async function loadStockoutRiskData() {
   try {
     isLoading = true;
     renderTab();
-    const cafeParam = selectedCafe === 'ALL' ? 'KOZHIKODE_BEACH' : selectedCafe;
+    const cafeParam = selectedCafe === 'ALL' ? state.cafes?.[0]?.cafeId : selectedCafe;
+    if (!cafeParam) {
+      cachedStockoutRisk = null;
+      return;
+    }
     const res = await apiGet(`/forecasts/stockout-risk?cafeId=${cafeParam}&horizonDays=${selectedHorizon}`);
     cachedStockoutRisk = res.data;
   } catch (err) {

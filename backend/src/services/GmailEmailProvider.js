@@ -16,6 +16,15 @@
 const nodemailer = require('nodemailer');
 const { EmailProvider } = require('./EmailProvider');
 
+/** Callers pass file contents as base64 text. */
+function toNodemailerAttachments(attachments = []) {
+  return attachments.map((file) => ({
+    filename: file.filename,
+    content: Buffer.isBuffer(file.content) ? file.content : Buffer.from(String(file.content || ''), 'base64'),
+    contentType: file.contentType,
+  }));
+}
+
 class GmailEmailProvider extends EmailProvider {
   constructor(config = {}) {
     super('GMAIL_API');
@@ -89,44 +98,19 @@ class GmailEmailProvider extends EmailProvider {
     return null;
   }
 
-  _buildRawRfc822({ to, from, replyTo, subject, html, text }) {
-    const fromHeader = from || this.operationsEmail;
-    const replyToHeader = replyTo || this.operationsEmail;
-
-    // Escaped subject to prevent CRLF injection
-    const cleanSubject = String(subject).replace(/[\r\n]+/g, ' ').trim();
-
-    const boundary = `----=_Part_${Date.now()}_${Math.random().toString(36).substring(2)}`;
-
-    const messageParts = [
-      `From: ${fromHeader}`,
-      `To: ${to}`,
-      `Reply-To: ${replyToHeader}`,
-      `Subject: =?UTF-8?B?${Buffer.from(cleanSubject, 'utf8').toString('base64')}?=`,
-      'MIME-Version: 1.0',
-      `Content-Type: multipart/alternative; boundary="${boundary}"`,
-      '',
-      `--${boundary}`,
-      'Content-Type: text/plain; charset=UTF-8',
-      'Content-Transfer-Encoding: 7bit',
-      '',
-      text || '',
-      '',
-      `--${boundary}`,
-      'Content-Type: text/html; charset=UTF-8',
-      'Content-Transfer-Encoding: 7bit',
-      '',
-      html || '',
-      '',
-      `--${boundary}--`,
-    ];
-
-    const rawMessage = messageParts.join('\r\n');
-    return Buffer.from(rawMessage, 'utf8')
-      .toString('base64')
-      .replace(/\+/g, '-')
-      .replace(/\//g, '_')
-      .replace(/=+$/, '');
+  /** nodemailer writes the message, so accents, ₹ and attached files all arrive intact. */
+  async _buildRawMessage({ to, from, replyTo, subject, html, text, attachments }) {
+    const composer = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: 'windows' });
+    const { message } = await composer.sendMail({
+      from: from || `Zamorin Cafe ERP <${this.operationsEmail}>`,
+      to,
+      replyTo: replyTo || this.operationsEmail,
+      subject: String(subject || '').replace(/[\r\n]+/g, ' ').trim(),
+      text: text || '',
+      html: html || undefined,
+      attachments: toNodemailerAttachments(attachments),
+    });
+    return message.toString('base64url');
   }
 
   async sendViaSmtp(options, smtpPass) {
@@ -156,6 +140,7 @@ class GmailEmailProvider extends EmailProvider {
       subject: options.subject,
       text: options.text,
       html: options.html,
+      attachments: toNodemailerAttachments(options.attachments),
     });
 
     return {
@@ -189,7 +174,7 @@ class GmailEmailProvider extends EmailProvider {
     }
 
     const token = await this.getValidAccessToken();
-    const rawBase64 = this._buildRawRfc822(options);
+    const rawBase64 = await this._buildRawMessage(options);
     const endpoint = options.isDraft
       ? 'https://gmail.googleapis.com/gmail/v1/users/me/drafts'
       : 'https://gmail.googleapis.com/gmail/v1/users/me/messages/send';
@@ -354,25 +339,14 @@ class GmailEmailProvider extends EmailProvider {
 
     const start = Date.now();
     try {
-      const token = await this.getValidAccessToken();
-      const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/profile', {
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      });
-      const latency = Date.now() - start;
-      if (response.ok) {
-        return {
-          healthy: true,
-          status: 'HEALTHY',
-          latencyMs: latency,
-        };
-      }
+      // The account only grants permission to send, so reading the mailbox profile would be refused.
+      // Being handed a working token is the proof that the connection is good.
+      await this.getValidAccessToken();
       return {
-        healthy: false,
-        status: 'DEGRADED',
-        latencyMs: latency,
-        error: `HTTP ${response.status}`,
+        healthy: true,
+        status: 'HEALTHY',
+        latencyMs: Date.now() - start,
+        channel: 'GMAIL_API',
       };
     } catch (err) {
       return {

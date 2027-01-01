@@ -703,7 +703,7 @@ function openAnnouncementDetailModal(a, onRefreshCallback) {
     ackSubmitBtn.addEventListener("click", async () => {
       const checkbox = modal.querySelector("#modal-ack-checkbox");
       if (checkbox && !checkbox.checked) {
-        showToast("Please check the confirmation box before submitting acknowledgement.");
+        showToast("Please check the confirmation box before submitting acknowledgement.", "error");
         return;
       }
 

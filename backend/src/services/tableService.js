@@ -11,8 +11,8 @@ const crypto = require('crypto');
 const { DiningTable, TABLE_STATUSES } = require('../models/DiningTable');
 const { TableSession, SESSION_STATUSES } = require('../models/TableSession');
 const { Bill } = require('../models/Bill');
-const { Cafe } = require('../models/Cafe');
-const { allocateInvoiceNumber, calculateCustomerPayableRounding50P, roundToPaisa } = require('./gstTaxService');
+const { ChannelOrder } = require('../models/ChannelOrder');
+const { priceOrder, settleIntoBill } = require('./channelPricingService');
 const { ApiError } = require('../utils/ApiError');
 const auditService = require('./auditService');
 
@@ -254,8 +254,12 @@ class TableService {
    */
   static async closeTableSessionAndBill({
     sessionId,
+    tableId,
     paymentMethod = 'CASH',
+    paymentReference = '',
     tenders = [],
+    registerSessionId = '',
+    discountPaisa = 0,
     cashierUserId = 'CASHIER-01',
     cafeId,
     organisationId,
@@ -264,13 +268,16 @@ class TableService {
     assertCafeAccess(authContext, cafeId);
 
     const normCafeId = cafeId.trim().toUpperCase();
+    if (!sessionId && !tableId) {
+      throw new ApiError(400, 'SESSION_OR_TABLE_ID_REQUIRED', 'Choose the table to bill.');
+    }
     const session = await TableSession.findOne({
-      sessionId,
+      ...(sessionId ? { sessionId } : { tableId, status: 'ACTIVE' }),
       cafeId: normCafeId,
       organisationId,
     });
     if (!session) {
-      throw new ApiError(404, 'SESSION_NOT_FOUND', `Table session ${sessionId} not found.`);
+      throw new ApiError(404, 'SESSION_NOT_FOUND', 'This table has no open order to bill.');
     }
 
     if (session.status === 'CLOSED' || session.status === 'BILLED') {
@@ -280,106 +287,43 @@ class TableService {
       }
     }
 
-    // Consolidate all line items from all rounds
-    const consolidatedLineItems = [];
-    let subtotalPaisa = 0;
-    let cgstPaisa = 0;
-    let sgstPaisa = 0;
-
-    for (const round of session.rounds || []) {
-      for (const item of round.lineItems || []) {
-        consolidatedLineItems.push({
-          menuItemId: item.menuItemId,
-          itemNameSnapshot: item.itemNameSnapshot,
-          quantity: item.quantity,
-          unitPricePaisa: item.unitPricePaisa,
-          lineSubtotalPaisa: item.lineSubtotalPaisa,
-          taxRatePercent: item.taxRatePercent || 5,
-          taxClassification: 'GST_5',
-          cgstPaisa: item.cgstPaisa || 0,
-          sgstPaisa: item.sgstPaisa || 0,
-          igstPaisa: 0,
-          lineTotalPaisa: item.lineTotalPaisa,
-          modifiers: item.modifiers || {},
-          variantSnapshot: item.variantSnapshot || null,
-          comboSnapshot: item.comboSnapshot || null,
-          itemNotes: item.itemNotes || '',
-        });
-        subtotalPaisa += item.lineSubtotalPaisa;
-        cgstPaisa += item.cgstPaisa || 0;
-        sgstPaisa += item.sgstPaisa || 0;
-      }
+    const servedItems = (session.rounds || [])
+      .filter((round) => round.status !== 'CANCELLED')
+      .flatMap((round) => round.lineItems || []);
+    if (servedItems.length === 0) {
+      throw new ApiError(400, 'NO_ITEMS_IN_SESSION', 'Nothing has been ordered at this table yet.');
     }
 
-    if (consolidatedLineItems.length === 0) {
-      throw new ApiError(400, 'NO_ITEMS_IN_SESSION', 'Cannot bill a table session with 0 items ordered.');
-    }
-
-    const preRoundingTotalPaisa = subtotalPaisa + cgstPaisa + sgstPaisa;
-    const { roundOffPaisa, finalPayablePaisa: totalPaisa } =
-      calculateCustomerPayableRounding50P(preRoundingTotalPaisa);
-
-    const businessDate = new Date().toISOString().slice(0, 10);
-    const dateStamp = businessDate.replace(/-/g, '');
-    const randSeq = Math.floor(1000 + Math.random() * 9000);
-    const billId = `BILL-${dateStamp}-${randSeq}`;
-
-    // Allocate invoice number
-    let invoiceNumber = null;
-    try {
-      const alloc = await allocateInvoiceNumber(organisationId, normCafeId, businessDate);
-      invoiceNumber = alloc && alloc.invoiceNumber ? alloc.invoiceNumber : (typeof alloc === 'string' ? alloc : `INV-${normCafeId}-${Date.now()}`);
-    } catch (_) {
-      invoiceNumber = `INV-${normCafeId}-${Date.now()}`;
-    }
-
-    const resolvedTenders = tenders && tenders.length > 0
-      ? tenders
-      : [
-          {
-            paymentMethod,
-            amountPaisa: totalPaisa,
-            status: 'COMPLETED',
-            transactionTimestamp: new Date(),
-          },
-        ];
-
-    const bill = await Bill.create({
-      billId,
-      invoiceNumber,
+    const bill = await settleIntoBill({
       organisationId,
       cafeId: normCafeId,
-      businessDate,
+      authContext: authContext.userId ? authContext : { ...authContext, userId: cashierUserId },
+      lineItems: servedItems,
       orderType: 'DINE_IN',
-      serviceMode: 'DINE_IN',
-      guestCovers: session.covers || 1,
-      tableNumber: session.tableNumber,
-      customerName: session.customerName || 'Guest',
-      customerPhone: session.customerPhone || '',
-      lineItems: consolidatedLineItems,
-      subtotalPaisa,
-      discountPaisa: 0,
-      taxPaisa: cgstPaisa + sgstPaisa,
-      cgstPaisa,
-      sgstPaisa,
-      igstPaisa: 0,
-      preRoundingTotalPaisa,
-      roundOffPaisa,
-      totalPaisa,
-      paidAmountPaisa: totalPaisa,
-      dueAmountPaisa: 0,
-      paymentStatus: 'PAID',
+      idempotencyKey: `TABLE-${session.sessionId}`,
       paymentMethod,
-      tenders: resolvedTenders,
-      status: 'COMPLETED',
-      cashierUserId: authContext.userId || cashierUserId,
+      paymentReference,
+      tenders,
+      tableNumber: session.tableNumber,
+      guestCovers: session.covers || 1,
+      customerName: session.customerName || '',
+      customerPhone: session.customerPhone || '',
+      registerSessionId,
+      discountPaisa,
     });
+    const totalPaisa = bill.totalPaisa;
 
     session.status = 'CLOSED';
     session.closedAt = new Date();
     session.closedByUserId = authContext.userId || cashierUserId;
     session.currentBillId = bill.billId;
     await session.save();
+
+    // The table's kitchen orders are finished and paid with this bill
+    await ChannelOrder.updateMany(
+      { organisationId, cafeId: normCafeId, tableSessionId: session.sessionId, status: { $nin: ['CANCELLED', 'REJECTED'] } },
+      { $set: { status: 'COMPLETED', completedAt: new Date(), paymentState: 'PAID', paymentMethod: bill.paymentMethod, canonicalBillId: bill.billId } }
+    );
 
     // Release table to AVAILABLE
     await DiningTable.updateOne(
@@ -430,6 +374,7 @@ class TableService {
       queryFilter.sessionId = sessionId;
     } else if (tableId) {
       queryFilter.tableId = tableId;
+      queryFilter.status = 'ACTIVE';
     } else {
       throw new ApiError(400, 'SESSION_OR_TABLE_ID_REQUIRED', 'Either sessionId or tableId is required.');
     }
@@ -441,6 +386,15 @@ class TableService {
 
     if (session.status === 'CLOSED' || session.status === 'CANCELLED') {
       return { session, alreadyClosed: true };
+    }
+
+    const unpaidItems = (session.rounds || []).some((round) => round.status !== 'CANCELLED' && round.lineItems?.length);
+    if (unpaidItems) {
+      throw new ApiError(
+        409,
+        'TABLE_HAS_UNPAID_ITEMS',
+        'This table has ordered food that is not paid. Bill the table, or cancel its orders first.'
+      );
     }
 
     session.status = 'CLOSED';
@@ -495,6 +449,14 @@ class TableService {
       throw new ApiError(404, 'TABLE_NOT_FOUND', `Table ${tableId} not found.`);
     }
 
+    // Price first, so an order that is refused leaves the table as it was
+    const { lineItems: roundLineItems, pricing } = await priceOrder({
+      organisationId,
+      cafeId: normCafeId,
+      lineItems,
+      fulfilmentMode: 'DINE_IN',
+    });
+
     // Find or create an active session for this table
     let session = await TableSession.findOne({
       tableId,
@@ -523,29 +485,8 @@ class TableService {
 
     // Add line items as a new round
     const roundNumber = (session.rounds || []).length + 1;
-    const roundLineItems = lineItems.map((li) => {
-      const rawPrice = Number(li.unitPricePaisa);
-      const unitPricePaisa = Number.isFinite(rawPrice) ? Math.round(rawPrice) : 0;
-      const rawQuantity = Number(li.quantity);
-      const quantity = Number.isFinite(rawQuantity) ? Math.max(1, Math.floor(rawQuantity)) : 1;
-      return {
-        menuItemId: String(li.menuItemId || li.itemId || '').trim().toUpperCase(),
-        itemNameSnapshot: li.itemNameSnapshot || li.name || 'Item',
-        quantity,
-        unitPricePaisa,
-        lineSubtotalPaisa: unitPricePaisa * quantity,
-        taxRatePercent: typeof li.taxRatePercent === 'number' ? li.taxRatePercent : 5,
-        cgstPaisa: 0,
-        sgstPaisa: 0,
-        lineTotalPaisa: unitPricePaisa * quantity,
-        modifiers: li.modifiers || {},
-        variantSnapshot: li.variantSnapshot || null,
-        comboSnapshot: li.comboSnapshot || null,
-        itemNotes: li.itemNotes || '',
-      };
-    });
-    const roundSubtotalPaisa = roundLineItems.reduce((sum, li) => sum + li.lineSubtotalPaisa, 0);
-    const roundTaxPaisa = roundLineItems.reduce((sum, li) => sum + li.cgstPaisa + li.sgstPaisa, 0);
+    const roundSubtotalPaisa = pricing.subtotalPaisa;
+    const roundTaxPaisa = pricing.taxPaisa;
     const roundTotalPaisa = roundSubtotalPaisa + roundTaxPaisa;
 
     const round = {
@@ -563,10 +504,7 @@ class TableService {
     session.rounds.push(round);
 
     // Update cumulative total
-    session.cumulativeTotalPaisa = (session.cumulativeTotalPaisa || 0) + round.lineItems.reduce(
-      (sum, li) => sum + li.lineSubtotalPaisa,
-      0
-    );
+    session.cumulativeTotalPaisa = (session.cumulativeTotalPaisa || 0) + roundTotalPaisa;
 
     await session.save();
 
@@ -578,7 +516,7 @@ class TableService {
       );
     }
 
-    return session;
+    return { session, round };
   }
 
   /**
@@ -670,6 +608,10 @@ class TableService {
           targetSession.covers = (targetSession.covers || 0) + (sSession.covers || 0);
           targetSession.cumulativeTotalPaisa = (targetSession.cumulativeTotalPaisa || 0) + (sSession.cumulativeTotalPaisa || 0);
 
+          await ChannelOrder.updateMany(
+            { organisationId, cafeId: normCafeId, tableSessionId: sSession.sessionId },
+            { $set: { tableSessionId: targetSession.sessionId, tableNumber: targetTable.tableNumber } }
+          );
           sSession.status = 'MERGED';
           sSession.metadata = {
             ...(sSession.metadata || {}),

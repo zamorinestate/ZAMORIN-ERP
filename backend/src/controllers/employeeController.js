@@ -179,10 +179,10 @@ const listEmployees = asyncHandler(async (req, res) => {
   } = req.query;
 
   let authorizedCafes = null;
-  if (role === 'OWNER') {
+  if (role === 'OWNER' || role === 'CAFE_ADMIN') {
     authorizedCafes = (assignedCafeIds || []).map((c) => String(c).trim().toUpperCase()).filter(Boolean);
     if (!authorizedCafes.length) {
-      throw new ApiError(403, 'CROSS_CAFE_RESOURCE_DENIED', 'Owner has no assigned cafés.');
+      throw new ApiError(403, 'CROSS_CAFE_RESOURCE_DENIED', 'No café is assigned to you.');
     }
   }
 
@@ -216,7 +216,7 @@ const listEmployees = asyncHandler(async (req, res) => {
   }
 
   if (query) {
-    const qRegex = new RegExp(query.trim(), 'i');
+    const qRegex = new RegExp(String(query).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     andClauses.push({
       $or: [
         { name: qRegex },
@@ -369,16 +369,29 @@ const getEmployee360 = asyncHandler(async (req, res) => {
         condition: a.condition,
         assignedDate: a.assignedDate,
       })),
-      attendanceSummary: {
-        presentDaysCurrentMonth: 22,
-        leaveDaysCurrentMonth: 1,
-        overtimeHoursCurrentMonth: 4.5,
-        complianceRatePercent: 98.5,
-      },
+      attendanceSummary: await summariseAttendanceThisMonth(req.auth.organisationId, user.userId),
       allowedActions,
     },
   });
 });
+
+async function summariseAttendanceThisMonth(organisationId, userId) {
+  const { Attendance } = require('../modules/attendance/Attendance');
+  const month = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7);
+  const records = await Attendance.find({ organisationId, userId, businessDate: { $gte: `${month}-01`, $lte: `${month}-31` } })
+    .select('status overtimeMinutes')
+    .lean();
+  const count = (...statuses) => records.filter((record) => statuses.includes(record.status)).length;
+  const presentDays = count('CHECKED_IN', 'CHECKED_OUT', 'MANUALLY_CORRECTED');
+  const missedDays = count('ABSENT', 'MISSED_PUNCH', 'ATTENDANCE_EXCEPTION');
+  const overtimeMinutes = records.reduce((total, record) => total + (record.overtimeMinutes || 0), 0);
+  return {
+    presentDaysCurrentMonth: presentDays,
+    leaveDaysCurrentMonth: count('ON_LEAVE'),
+    overtimeHoursCurrentMonth: Math.round((overtimeMinutes / 60) * 10) / 10,
+    complianceRatePercent: presentDays + missedDays > 0 ? Math.round((presentDays / (presentDays + missedDays)) * 1000) / 10 : null,
+  };
+}
 
 // ─── 4. ONBOARD NEW EMPLOYEE ──────────────────────────────────────────────────
 const ONBOARDING_ROLE_PREFIXES = { STAFF: 'ST', CAFE_ADMIN: 'AD' };

@@ -1,5 +1,7 @@
 'use strict';
 
+const crypto = require('node:crypto');
+const bcrypt = require('bcrypt');
 const mongoose = require('mongoose');
 const { User } = require('../models/User');
 const SequenceCounter = require('../models/SequenceCounter');
@@ -88,8 +90,9 @@ async function registerEmployee(payload = {}, actor = {}) {
     assignedAssets = [],
     trainingRecords = [],
     onboardingChecklist = {},
-    passwordHash = '$2b$10$EixZaYVK1fsbw1ZfbX3OXePaWxn96p36WQmG6W65WVRp7nJ6e9i1e',
   } = payload;
+  // Nobody knows this password. The person gets in once a master sets one for them.
+  const passwordHash = await bcrypt.hash(crypto.randomBytes(32).toString('hex'), 10);
 
   if (!name || !name.trim()) {
     throw new ApiError(400, 'INVALID_PAYLOAD', 'Employee name is required.');

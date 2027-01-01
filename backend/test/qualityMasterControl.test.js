@@ -5,13 +5,16 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 
 const { createApp } = require('../src/server');
-const { QualityChecklist } = require('../src/models/QualityChecklist');
-const { User } = require('../src/models/User');
-const { AuditEvent } = require('../src/models/AuditEvent');
+const { MongoMemoryServer } = require('mongodb-memory-server');
+const mongoose = require('mongoose');
+const { Cafe } = require('../src/models/Cafe');
+const { Vendor } = require('../src/models/Vendor');
+const { InventoryLot } = require('../src/models/InventoryLot');
+const { GlobalInventoryItem } = require('../src/models/GlobalInventoryItem');
+const { CafeInventoryConfig } = require('../src/models/CafeInventoryConfig');
+const { QualityHold } = require('../src/models/QualityHold');
 const { RolePermission } = require('../src/models/RolePermission');
-const { SequenceCounter } = require('../src/models/SequenceCounter');
 const authService = require('../src/services/authService');
-const auditService = require('../src/services/auditService');
 
 function makeRequest({ port, method, path, headers = {}, body = null }) {
   return new Promise((resolve, reject) => {
@@ -54,6 +57,20 @@ function makeRequest({ port, method, path, headers = {}, body = null }) {
 }
 
 test('SCR-021: Quality & Compliance Master Control & FSMS Integration Suite', async (t) => {
+  const mongo = await MongoMemoryServer.create();
+  await mongoose.connect(mongo.getUri('quality'));
+  const organisationId = 'ORG-ZAMORIN';
+  const raw = (model, doc) => model.collection.insertOne({ organisationId, ...doc });
+  await raw(Cafe, { cafeId: 'ZC-0001', name: 'Test cafe', status: 'ACTIVE' });
+  await raw(Vendor, { vendorId: 'VEN-1', name: 'Test Dairy', gstNumber: '' });
+  await raw(GlobalInventoryItem, { itemId: 'ITEM-MILK', name: 'Milk', baseUnit: 'L', status: 'ACTIVE' });
+  await raw(CafeInventoryConfig, { cafeId: 'ZC-0001', itemId: 'ITEM-MILK', currentQuantityBase: 10, availableQuantityBase: 10 });
+  await raw(InventoryLot, {
+    cafeId: 'ZC-0001', itemId: 'ITEM-MILK', lotId: 'LOT-MILK', supplierLot: 'SUP-77', vendorId: 'VEN-1',
+    procurementReference: 'PO-1', quantityBase: 10, initialQuantity: 12, status: 'AVAILABLE',
+    storageLocation: 'Main Store', receivedAt: new Date(), expiryDate: '2099-01-01',
+  });
+
   const app = createApp({ allowedOrigins: ['*'], production: false });
   const server = http.createServer(app);
 
@@ -65,6 +82,8 @@ test('SCR-021: Quality & Compliance Master Control & FSMS Integration Suite', as
 
   t.after(async () => {
     await new Promise((resolve) => server.close(resolve));
+    await mongoose.disconnect();
+    await mongo.stop();
   });
 
   const primaryMasterUser = {
@@ -104,81 +123,14 @@ test('SCR-021: Quality & Compliance Master Control & FSMS Integration Suite', as
     accountStatus: 'ACTIVE',
   };
 
+  const usersByToken = { token_owner: ownerUser, token_staff: staffUser };
   t.mock.method(authService, 'verifyAccessToken', async (token) => {
-    if (token === 'token_owner') {
-      return {
-        payload: {
-          sub: ownerUser.userId,
-          org: ownerUser.organisationId,
-          role: ownerUser.role,
-          email: ownerUser.email,
-          name: ownerUser.fullName,
-          assignedCafeIds: ownerUser.assignedCafeIds,
-          sv: 0,
-          usv: 1,
-          pv: 1,
-          sid: 'SS-OWNER-01',
-        },
-        session: {
-          sessionId: 'SS-OWNER-01',
-          roleSnapshot: ownerUser.role,
-          sessionVersion: 0,
-          mfaVerified: true,
-          stepUpVerifiedAt: new Date().toISOString(),
-        },
-      };
-    }
-    if (token === 'token_staff') {
-      return {
-        payload: {
-          sub: staffUser.userId,
-          org: staffUser.organisationId,
-          role: staffUser.role,
-          email: staffUser.email,
-          name: staffUser.fullName,
-          assignedCafeIds: staffUser.assignedCafeIds,
-          sv: 0,
-          usv: 1,
-          pv: 1,
-          sid: 'SS-STAFF-01',
-        },
-        session: {
-          sessionId: 'SS-STAFF-01',
-          roleSnapshot: staffUser.role,
-          sessionVersion: 0,
-          mfaVerified: true,
-          stepUpVerifiedAt: new Date().toISOString(),
-        },
-      };
-    }
+    const user = usersByToken[token] || primaryMasterUser;
     return {
-      payload: {
-        sub: primaryMasterUser.userId,
-        org: primaryMasterUser.organisationId,
-        role: primaryMasterUser.role,
-        email: primaryMasterUser.email,
-        name: primaryMasterUser.fullName,
-        isPrimaryMaster: true,
-        assignedCafeIds: primaryMasterUser.assignedCafeIds,
-        sv: 0,
-        usv: 1,
-        pv: 1,
-        sid: 'SS-MASTER-01',
-      },
-      session: {
-        sessionId: 'SS-MASTER-01',
-        roleSnapshot: primaryMasterUser.role,
-        sessionVersion: 0,
-        mfaVerified: true,
-        stepUpVerifiedAt: new Date().toISOString(),
-      },
+      payload: { role: user.role, usv: 1, pv: 1 },
+      session: { sessionId: `SS-${user.userId}`, roleSnapshot: user.role, sessionVersion: 0, mfaVerified: true },
+      user,
     };
-  });
-
-  t.mock.method(User, 'findOne', async (query) => {
-    if (query?.userId === 'OU-OWNER-01') return ownerUser;
-    if (query?.userId === 'SU-STAFF-01') return staffUser;
-    return primaryMasterUser;
   });
 
   t.mock.method(RolePermission, 'findEffectiveRules', async ({ role, permissionCode }) => [
@@ -190,49 +142,6 @@ test('SCR-021: Quality & Compliance Master Control & FSMS Integration Suite', as
       isCurrentlyEffective: () => true,
     },
   ]);
-
-  t.mock.method(auditService, 'recordRequestAudit', async () => ({}));
-  t.mock.method(auditService, 'recordAuditEvent', async () => ({}));
-  t.mock.method(AuditEvent, 'create', async (data) => data);
-  AuditEvent.prototype.save = async function () { return this; };
-
-  SequenceCounter.generateId = async function (opts) {
-    if (typeof opts === 'string') return `${opts}-2026-0001`;
-    const pfx = opts?.prefix || 'QC';
-    return `${pfx}-2026-0001`;
-  };
-  t.mock.method(SequenceCounter, 'generateId', SequenceCounter.generateId);
-  t.mock.method(SequenceCounter, 'getNextNumber', async () => 1);
-
-  const mockChecklists = [];
-  t.mock.method(QualityChecklist, 'find', (query) => {
-    let results = [...mockChecklists];
-    if (query?.organisationId) {
-      results = results.filter((c) => c.organisationId === query.organisationId);
-    }
-    return {
-      select: () => ({
-        sort: () => ({
-          skip: () => ({
-            limit: () => ({
-              lean: async () => results,
-            }),
-          }),
-        }),
-      }),
-      sort: () => ({
-        limit: () => ({
-          lean: async () => results,
-        }),
-      }),
-    };
-  });
-
-  t.mock.method(QualityChecklist, 'countDocuments', async () => mockChecklists.length);
-  QualityChecklist.prototype.save = async function () {
-    mockChecklists.push(this.toObject());
-    return this;
-  };
 
   const masterHeaders = {
     Authorization: 'Bearer token_master',
@@ -259,9 +168,12 @@ test('SCR-021: Quality & Compliance Master Control & FSMS Integration Suite', as
 
     assert.equal(res.status, 200);
     assert.equal(res.data.success, true);
-    assert.equal(res.data.data.kpis.checksDueToday, 18);
+    assert.equal(res.data.data.kpis.checksDueToday, 3);
+    assert.equal(res.data.data.kpis.openNcrs, 0);
+    assert.equal(res.data.data.kpis.activeHoldsCount, 0);
     assert.ok(Array.isArray(res.data.data.actionCentreItems));
-    assert.ok(res.data.data.prpStatus.cleaningSanitation);
+    assert.deepEqual(res.data.data.actionCentreItems, []);
+    assert.equal(await QualityHold.countDocuments({}), 0, 'reading the page must not invent records');
   });
 
   await t.test('2. GET /api/v1/quality/overview is accessible to OWNER', async () => {
@@ -451,47 +363,78 @@ test('SCR-021: Quality & Compliance Master Control & FSMS Integration Suite', as
     assert.equal(verifyRes.data.data.capa.effectivenessStatus, 'EFFECTIVE');
   });
 
-  await t.test('10. GET /api/v1/quality/traceability returns gapless backward and forward trace', async () => {
-    const res = await makeRequest({
-      port,
-      method: 'GET',
-      path: '/api/v1/quality/traceability?lotNumber=LOT-20260815-MILK',
-      headers: masterHeaders,
-    });
+  await t.test('7b. a hold on a real batch takes it out of use, and disposing it lowers the stock', async () => {
+    const post = (path, body) => makeRequest({ port, method: 'POST', path: `/api/v1/quality${path}`, headers: masterHeaders, body });
+    const held = await post('/holds', { cafeId: 'ZC-0001', lotNumber: 'LOT-MILK', reason: 'CONTAMINATION_RISK', description: 'Smells sour' });
+    assert.equal(held.status, 201);
+    assert.equal(held.data.data.hold.itemName, 'Milk');
+    assert.equal(held.data.data.hold.quantityHeld, 10);
+    assert.equal((await InventoryLot.findOne({ lotId: 'LOT-MILK' }).lean()).status, 'QUARANTINE');
 
-    assert.equal(res.status, 200);
-    assert.equal(res.data.success, true);
-    assert.ok(res.data.data.trace.backwardTrace.supplier);
-    assert.ok(res.data.data.trace.forwardTrace.inventoryStatus);
-    assert.equal(res.data.data.trace.recallReadiness.status, 'RECALL_READY');
+    const again = await post('/holds', { cafeId: 'ZC-0001', lotNumber: 'LOT-MILK', reason: 'OTHER' });
+    assert.equal(again.status, 409);
+
+    const { holdId } = held.data.data.hold;
+    assert.equal((await post(`/holds/${holdId}/release`, { disposition: 'DISPOSE' })).status, 400, 'a reason is needed');
+    assert.equal((await post(`/holds/${holdId}/release`, { disposition: 'DISPOSE', dispositionNotes: 'Sour' })).status, 200);
+    assert.equal((await InventoryLot.findOne({ lotId: 'LOT-MILK' }).lean()).quantityBase, 0);
+    assert.equal((await CafeInventoryConfig.findOne({ itemId: 'ITEM-MILK' }).lean()).currentQuantityBase, 0);
+    assert.equal((await post(`/holds/${holdId}/release`, { disposition: 'RELEASE', dispositionNotes: 'x' })).status, 409);
   });
 
-  await t.test('11. GET /api/v1/quality/compliance returns statutory FSSAI and calibration register', async () => {
-    const res = await makeRequest({
-      port,
-      method: 'GET',
-      path: '/api/v1/quality/compliance',
-      headers: masterHeaders,
-    });
-
-    assert.equal(res.status, 200);
-    assert.equal(res.data.success, true);
-    assert.ok(res.data.data.compliance.length >= 4);
-    assert.ok(res.data.data.compliance.some((c) => c.category === 'STATUTORY_LICENCE'));
+  await t.test('9b. a problem report cannot be closed while its corrective action is open', async () => {
+    const post = (path, body) => makeRequest({ port, method: 'POST', path: `/api/v1/quality${path}`, headers: masterHeaders, body });
+    const { ncrId } = (await post('/ncrs', { cafeId: 'ZC-0001', title: 'Leaking tap', severity: 'MEDIUM' })).data.data.ncr;
+    const { capaId } = (await post('/capas', {
+      cafeId: 'ZC-0001', ncrId, title: 'Replace tap', rootCauseAnalysis: 'Old washer', actionPlan: 'New tap',
+    })).data.data.capa;
+    assert.equal((await post(`/ncrs/${ncrId}/close`, { resolutionNotes: 'Done' })).data.error.code, 'CAPA_OPEN');
+    assert.equal((await post(`/capas/${capaId}/action`, { actionTakenNotes: 'Fitted' })).data.data.capa.status, 'VERIFICATION');
+    assert.equal((await post(`/capas/${capaId}/verify`, { effectiveness: 'NOT_EFFECTIVE' })).data.data.capa.status, 'REMEDIATION');
+    await post(`/capas/${capaId}/action`, { actionTakenNotes: 'Fitted again' });
+    assert.equal((await post(`/capas/${capaId}/verify`, { effectiveness: 'EFFECTIVE' })).data.data.capa.status, 'CLOSED');
+    assert.equal((await post(`/ncrs/${ncrId}/close`, { resolutionNotes: 'Done' })).data.data.ncr.status, 'CLOSED');
   });
 
-  await t.test('12. GET /api/v1/quality/integrity performs 16-point audit verification', async () => {
-    const res = await makeRequest({
-      port,
-      method: 'GET',
-      path: '/api/v1/quality/integrity',
-      headers: masterHeaders,
-    });
+  await t.test('10. GET /api/v1/quality/traceability follows a real batch, and invents nothing for an unknown one', async () => {
+    const trace = async (lot) => (await makeRequest({
+      port, method: 'GET', path: `/api/v1/quality/traceability?lotNumber=${lot}`, headers: masterHeaders,
+    })).data.data.trace;
 
+    const found = await trace('SUP-77');
+    assert.equal(found.backwardTrace.supplier, 'Test Dairy');
+    assert.equal(found.backwardTrace.purchaseOrder, 'PO-1');
+    assert.equal(found.forwardTrace.remainingQuantity, 0);
+    assert.equal(found.lots.length, 1);
+    assert.deepEqual(await trace('LOT-NOT-REAL'), { searchedLot: 'LOT-NOT-REAL', found: false });
+  });
+
+  await t.test('11. the compliance register holds only recorded licences and shows what is due', async () => {
+    const get = async () => (await makeRequest({
+      port, method: 'GET', path: '/api/v1/quality/compliance', headers: masterHeaders,
+    })).data.data.compliance;
+    assert.deepEqual(await get(), []);
+
+    const inTenDays = new Date(Date.now() + 10 * 86400000).toISOString().slice(0, 10);
+    const body = {
+      cafeId: 'ZC-0001', licenceType: 'FSSAI_STATE_LICENCE', authority: 'FSSAI', referenceNumber: 'TEST-1',
+      issueDate: '2026-01-01', expiryDate: inTenDays,
+    };
+    const post = () => makeRequest({ port, method: 'POST', path: '/api/v1/quality/licences', headers: masterHeaders, body });
+    assert.equal((await post()).status, 201);
+    assert.equal((await post()).status, 409);
+    const [licence] = await get();
+    assert.equal(licence.category, 'STATUTORY_LICENCE');
+    assert.equal(licence.status, 'DUE_SOON');
+  });
+
+  await t.test('12. GET /api/v1/quality/integrity reports the reading that nobody acted on', async () => {
+    const res = await makeRequest({ port, method: 'GET', path: '/api/v1/quality/integrity', headers: masterHeaders });
     assert.equal(res.status, 200);
-    assert.equal(res.data.success, true);
-    assert.equal(res.data.data.integrityScore, 100);
-    assert.equal(res.data.data.totalChecks, 16);
-    assert.equal(res.data.data.allPassed, true);
+    const status = Object.fromEntries(res.data.data.checks.map((row) => [row.rule, row.status]));
+    assert.equal(status['FSSAI licence'], 'PASS');
+    assert.equal(status.Temperatures, 'FAIL');
+    assert.equal(res.data.data.allPassed, false);
+    assert.ok(res.data.data.integrityScore < 100);
   });
 });

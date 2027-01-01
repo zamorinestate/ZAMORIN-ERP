@@ -434,7 +434,9 @@ test('OWNER PHASE 10: Shared / Universal Modules Parity & Security Suite', async
       const origAtt = Attendance.find;
       const origCafe = Cafe.find;
       const origRoster = ShiftRoster.findOne;
+      const origRosterFind = ShiftRoster.find;
 
+      ShiftRoster.find = () => makeQuery([]);
       Attendance.find = () => makeQuery([]);
       Cafe.find = () => makeQuery([{ cafeId: cafeA, name: 'Cafe A' }, { cafeId: cafeB, name: 'Cafe B' }]);
       ShiftRoster.findOne = () => makeQuery(null);
@@ -449,6 +451,7 @@ test('OWNER PHASE 10: Shared / Universal Modules Parity & Security Suite', async
         Attendance.find = origAtt;
         Cafe.find = origCafe;
         ShiftRoster.findOne = origRoster;
+        ShiftRoster.find = origRosterFind;
       }
     });
 

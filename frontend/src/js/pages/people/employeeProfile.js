@@ -707,7 +707,7 @@ function renderSecurityTab(p) {
                 <span class="z-pill z-pill-mint" style="font-size:10px;">THIS DEVICE</span>
               </div>
               <div style="color:var(--muted);" style="font-size:11px;margin-top:4px;">
-                Browser Session · Last Activity: Just now · Location: Kozhikode, India
+                Browser session · Active now
               </div>
             </div>
           </div>
@@ -718,7 +718,7 @@ function renderSecurityTab(p) {
             Authentication & Password
           </div>
           <div class="flex-col gap-sm">
-            <div><span style="color:var(--muted);" style="font-size:11px;">PASSWORD STATUS</span><div style="color:var(--ink);font-size:13px;margin-top:2px;">Strong · Last changed recently</div></div>
+            <div><span style="color:var(--muted);" style="font-size:11px;">PASSWORD STATUS</span><div style="color:var(--ink);font-size:13px;margin-top:2px;">Set</div></div>
             <div><span style="color:var(--muted);" style="font-size:11px;">MFA METHOD</span><div style="color:var(--ink);font-size:13px;margin-top:2px;">Time-based One-Time Password (TOTP)</div></div>
           </div>
           <div style="margin-top:14px;">

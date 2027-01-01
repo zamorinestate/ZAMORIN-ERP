@@ -3,6 +3,7 @@ import { apiGet, apiPost, apiPatch } from "../../apiClient.js";
 import { state } from "../../state.js";
 import { showToast, openModal, closeModal, renderCafeContextStrip, renderModuleErrorState } from "../../components.js";
 import { ROLES } from "../../navigation.js";
+import { askPayment, pickCafe, rupees } from "./channelOrderKit.js";
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
@@ -17,7 +18,7 @@ let cachedAggregatorStatus = { zomato: { isPaused: false }, swiggy: { isPaused: 
 let cachedCafeId = "";
 let cachedTimelineCapacity = 0; // sum of dining table seating capacity
 
-// Timeline hour slots shown on the Host Desk shift board (F297–F301)
+// Timeline hour slots shown on the Host Desk shift board
 const TIMELINE_SLOTS = [
   "12:00 PM", "1:00 PM", "2:00 PM", "3:00 PM",
   "7:00 PM", "8:00 PM", "9:00 PM", "10:00 PM"
@@ -64,9 +65,7 @@ function renderTimeline() {
   const capacityEl = document.getElementById("timeline-floor-capacity");
   if (!container) return;
   if (capacityEl) {
-    capacityEl.textContent = `Floor Capacity: ${cachedTimelineCapacity || 84} Covers${
-      cachedTimelineCapacity === 0 ? " (approx.)" : ""
-    }`;
+    capacityEl.textContent = `Seats: ${cachedTimelineCapacity}`;
   }
   const slots = computeTimelineLoad();
   container.innerHTML = slots.map((s) => `
@@ -100,9 +99,6 @@ export function renderChannelsFrontService(subroute) {
             <span style="font-size:24px; font-weight:700; color:var(--ink, #16223F); font-family:var(--font-serif, serif);">
               Channels, QR Ordering & Front Service
             </span>
-            <span style="background:rgba(212,175,55,0.15); color:#8C6D1F; font-size:11px; font-weight:700; padding:3px 8px; border-radius:12px; letter-spacing:0.5px; border:1px solid rgba(212,175,55,0.3);">
-              P15 ACTIVE
-            </span>
           </div>
           <p style="margin:0; font-size:13px; color:var(--ink-muted, #64748B);">
             Universal table QR ordering, host desk reservations, live channel intake (POS, Web, Aggregators), and takeaway pickup tokens.
@@ -110,17 +106,18 @@ export function renderChannelsFrontService(subroute) {
         </div>
 
         <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-          <button id="btn-launch-captain-app" class="z-btn" style="background:#0F766E; color:#FFFFFF; border:none; padding:7px 12px; font-size:11.5px; font-weight:700; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:5px;" title="Launch Mobile Waiter / Captain Floor Web App (F253-F259, A131)">
+          <span id="channels-cafe-picker"></span>
+          <button id="btn-launch-captain-app" class="z-btn" style="background:#0F766E; color:#FFFFFF; border:none; padding:7px 12px; font-size:11.5px; font-weight:700; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:5px;" title="Launch Mobile Waiter / Captain Floor Web App">
             <span>📱</span> Captain App
           </button>
-          <button id="btn-launch-token-display" class="z-btn" style="background:#1E293B; color:#FFFFFF; border:none; padding:7px 12px; font-size:11.5px; font-weight:700; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:5px;" title="Launch Takeaway Fullscreen TV Token Display (F276-F280)">
+          <button id="btn-launch-token-display" class="z-btn" style="background:#1E293B; color:#FFFFFF; border:none; padding:7px 12px; font-size:11.5px; font-weight:700; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:5px;" title="Launch Takeaway Fullscreen TV Token Display">
             <span>📺</span> TV Tokens
           </button>
-          <button id="btn-launch-call-center" class="z-btn" style="background:var(--surface, #FFFFFF); border:1px solid var(--line, #E2E8F0); padding:7px 12px; font-size:11.5px; font-weight:700; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:5px;" title="Central Multi-Outlet Phone Order Call Center Desk (F111)">
-            <span>📞</span> Call Center
+          <button id="btn-launch-call-center" class="z-btn" style="background:var(--surface, #FFFFFF); border:1px solid var(--line, #E2E8F0); padding:7px 12px; font-size:11.5px; font-weight:700; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:5px;" title="Central Multi-Outlet Phone Order Call Center Desk">
+            <span>📞</span> Phone Orders
           </button>
-          <button id="btn-launch-emergency-terminal" class="z-btn" style="background:rgba(239,68,68,0.1); color:var(--err); border:1px solid rgba(239,68,68,0.3); padding:7px 12px; font-size:11.5px; font-weight:700; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:5px;" title="Emergency Offline Order Acceptance Terminal (A007 / F086)">
-            <span>⚡</span> Emergency Terminal
+          <button id="btn-launch-emergency-terminal" class="z-btn" style="background:rgba(239,68,68,0.1); color:var(--err); border:1px solid rgba(239,68,68,0.3); padding:7px 12px; font-size:11.5px; font-weight:700; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:5px;" title="Emergency Offline Order Acceptance Terminal">
+            <span>⚡</span> New Orders
           </button>
           <button id="btn-refresh-channels" class="z-btn" style="background:var(--surface, #FFFFFF); border:1px solid var(--line, #E2E8F0); padding:7px 12px; font-size:11.5px; border-radius:6px; cursor:pointer; display:flex; align-items:center; gap:5px;">
             <span>🔄</span> Refresh
@@ -194,7 +191,7 @@ function renderTablesTab() {
           <p style="margin:0; font-size:12px; color:#64748B;">Floor status, active guest QR sessions, multi-round ordering rounds, and instant billing.</p>
         </div>
         <div style="display:flex; gap:8px;">
-          <button id="btn-captain-app-dining" class="z-btn" style="background:#0F766E; color:#FFFFFF; border:none; padding:7px 12px; font-size:12px; font-weight:700; border-radius:6px; cursor:pointer;" title="Launch Mobile Waiter Captain Web App (A131)">
+          <button id="btn-captain-app-dining" class="z-btn" style="background:#0F766E; color:#FFFFFF; border:none; padding:7px 12px; font-size:12px; font-weight:700; border-radius:6px; cursor:pointer;" title="Launch Mobile Waiter Captain Web App">
             📱 Floor Captain App
           </button>
           ${!isOwner ? `
@@ -216,14 +213,14 @@ function renderTablesTab() {
 
 function renderReservationsTab() {
   return `
-    <!-- Visual Hourly Shift Booking Timeline (F297–F301) -->
+    <!-- Visual Hourly Shift Booking Timeline -->
     <div style="background:#FFFFFF; border:1px solid #E2E8F0; border-radius:10px; padding:16px 20px; margin-bottom:20px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
         <div>
-          <h4 style="margin:0; font-size:14px; font-weight:700; color:#16223F;">📅 Today's Shift Booking Timeline & Table Load (F297–F301)</h4>
+          <h4 style="margin:0; font-size:14px; font-weight:700; color:#16223F;">📅 Today's Shift Booking Timeline & Table Load</h4>
           <span style="font-size:11px; color:#64748B;">Lunch (12:00–16:00) & Dinner (19:00–23:00) Slot Capacities</span>
         </div>
-        <span id="timeline-floor-capacity" style="font-size:11px; font-weight:700; color:#059669; background:#ECFDF5; padding:3px 8px; border-radius:6px;">Floor Capacity: 84 Covers</span>
+        <span id="timeline-floor-capacity" style="font-size:11px; font-weight:700; color:#059669; background:#ECFDF5; padding:3px 8px; border-radius:6px;">Seats</span>
       </div>
       <div style="display:grid; grid-template-columns:repeat(8, 1fr); gap:8px;" id="timeline-slots">
         <!-- Live hourly load rendered by renderTimeline() -->
@@ -277,8 +274,9 @@ function renderOrdersTab() {
             <option value="">All Channels</option>
             <option value="QR_ORDER">QR Table</option>
             <option value="DIRECT_WEB">Direct Web</option>
-            <option value="AGGREGATOR">Aggregators (Zomato/Swiggy/Toing)</option>
-            <option value="TOING">Toing Direct (A070)</option>
+            <option value="TABLE_SERVICE">Waiter</option>
+            <option value="PHONE">Phone</option>
+            <option value="AGGREGATOR">Delivery apps</option>
           </select>
         </div>
       </div>
@@ -312,7 +310,7 @@ function renderPickupTab() {
             <span style="font-size:11px; color:#94A3B8;">Public Projection Preview (Zero PII Guaranteed)</span>
           </div>
           <div style="display:flex; align-items:center; gap:8px;">
-            <button id="btn-launch-fullscreen-tv" class="z-btn" style="background:#D4AF37; color:#16223F; border:none; padding:5px 12px; font-size:11.5px; font-weight:800; border-radius:6px; cursor:pointer;" title="Launch Fullscreen Takeaway TV Token Screen (F276-F280)">
+            <button id="btn-launch-fullscreen-tv" class="z-btn" style="background:#D4AF37; color:#16223F; border:none; padding:5px 12px; font-size:11.5px; font-weight:800; border-radius:6px; cursor:pointer;" title="Launch Fullscreen Takeaway TV Token Screen">
               📺 Launch TV Display
             </button>
             <span style="background:rgba(212,175,55,0.2); color:#D4AF37; font-size:11px; font-weight:700; padding:3px 8px; border-radius:8px;">
@@ -361,13 +359,13 @@ function renderAggregatorCard(provider, name, brandColor, statusObj = {}) {
             </span>
           ` : `
             <span style="background:#DCFCE7; color:#15803D; font-size:10.5px; font-weight:800; padding:2px 8px; border-radius:6px; border:1px solid #86EFAC;">
-              🟢 ACCEPTING ORDERS
+              Not paused
             </span>
           `}
         </div>
 
         <p style="margin:0 0 10px 0; font-size:11.5px; color:${isPaused ? '#B45309' : '#64748B'};">
-          ${isPaused ? `Paused until ${pauseExpiresAt || 'manual resume'}: "${escapeHtml(reason)}"` : 'Accepting marketplace delivery and takeaway orders.'}
+          ${isPaused ? `Paused until ${pauseExpiresAt || 'manual resume'}: "${escapeHtml(reason)}"` : 'Not paused in this app.'}
         </p>
 
         ${isPaused ? `
@@ -407,7 +405,7 @@ function renderConfigTab() {
         <form id="form-channel-config" style="display:flex; flex-direction:column; gap:16px;">
           <div style="border-bottom:1px solid #E2E8F0; padding-bottom:14px;">
             <label style="display:flex; align-items:center; gap:8px; font-weight:600; font-size:13px; color:#16223F; cursor:pointer;">
-              <input type="checkbox" id="cfg-qr-enabled" ${isOwner ? 'disabled' : ''} ${cachedConfig?.qrOrderingEnabled !== false ? 'checked' : ''} />
+              <input type="checkbox" id="cfg-qr-enabled" ${isOwner ? 'disabled' : ''} ${cachedConfig?.qrOrdering?.isEnabled !== false ? 'checked' : ''} />
               Enable Universal QR Table Ordering
             </label>
             <span style="font-size:11px; color:#64748B; margin-left:24px; display:block;">Allows guests to scan table QR codes and submit multi-round orders from their phones.</span>
@@ -415,17 +413,17 @@ function renderConfigTab() {
 
           <div style="border-bottom:1px solid #E2E8F0; padding-bottom:14px;">
             <label style="display:flex; align-items:center; gap:8px; font-weight:600; font-size:13px; color:#16223F; cursor:pointer;">
-              <input type="checkbox" id="cfg-web-enabled" ${isOwner ? 'disabled' : ''} ${cachedConfig?.webOrderingEnabled !== false ? 'checked' : ''} />
+              <input type="checkbox" id="cfg-web-enabled" ${isOwner ? 'disabled' : ''} ${cachedConfig?.directWeb?.isEnabled !== false ? 'checked' : ''} />
               Enable Direct Web Ordering (Takeaway & Delivery)
             </label>
             <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-top:10px; margin-left:24px;">
               <div>
                 <label style="font-size:11px; color:#64748B; display:block; margin-bottom:4px;">Packaging Fee (₹)</label>
-                <input type="number" id="cfg-packaging-fee" value="${cachedConfig?.packagingFeePaisa ? (cachedConfig.packagingFeePaisa / 100).toFixed(0) : '15'}" ${isOwner ? 'disabled' : ''} style="width:100%; padding:6px 10px; font-size:12px; border:1px solid #CBD5E1; border-radius:6px;" />
+                <input type="number" id="cfg-packaging-fee" min="0" step="0.01" value="${(cachedConfig?.directWeb?.packagingFeePaisa || 0) / 100}" ${isOwner ? 'disabled' : ''} style="width:100%; padding:6px 10px; font-size:12px; border:1px solid #CBD5E1; border-radius:6px;" />
               </div>
               <div>
                 <label style="font-size:11px; color:#64748B; display:block; margin-bottom:4px;">Delivery Fee (₹)</label>
-                <input type="number" id="cfg-delivery-fee" value="${cachedConfig?.deliveryFeePaisa ? (cachedConfig.deliveryFeePaisa / 100).toFixed(0) : '40'}" ${isOwner ? 'disabled' : ''} style="width:100%; padding:6px 10px; font-size:12px; border:1px solid #CBD5E1; border-radius:6px;" />
+                <input type="number" id="cfg-delivery-fee" min="0" step="0.01" value="${(cachedConfig?.directWeb?.deliveryFeePaisa || 0) / 100}" ${isOwner ? 'disabled' : ''} style="width:100%; padding:6px 10px; font-size:12px; border:1px solid #CBD5E1; border-radius:6px;" />
               </div>
             </div>
           </div>
@@ -438,12 +436,12 @@ function renderConfigTab() {
         </form>
       </div>
 
-      <!-- Marketplace Aggregators 1-Click Store Pause Controls (F088 / A081) -->
+      <!-- Marketplace Aggregators 1-Click Store Pause Controls -->
       <div style="background:#FFFFFF; border:1px solid #E2E8F0; border-radius:10px; padding:24px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
           <div>
-            <h3 style="margin:0 0 4px 0; font-size:16px; font-weight:700; color:#16223F;">1-Click Aggregator Store Controls (F088, A081)</h3>
-            <p style="margin:0; font-size:12px; color:#64748B;">Instantly pause and resume store availability on Zomato & Swiggy during kitchen rushes, bad weather, or stock-outs.</p>
+            <h3 style="margin:0 0 4px 0; font-size:16px; font-weight:700; color:#16223F;">Pause delivery apps</h3>
+            <p style="margin:0; font-size:12px; color:#64748B;">Zomato, Swiggy and Toing are not connected to this app yet, so pausing here is only a note for your team. Pause the store in the delivery app as well.</p>
           </div>
           <button class="z-btn z-btn-sm z-btn-ghost" id="btn-refresh-agg-status" type="button" style="font-size:11px; font-weight:700;">
             🔄 Refresh Status
@@ -457,12 +455,12 @@ function renderConfigTab() {
         </div>
       </div>
 
-      <!-- Marketplace Weekly Payout Statement Reconciler (F100-F106) -->
+      <!-- Marketplace Weekly Payout Statement Reconciler -->
       <div style="background:#FFFFFF; border:1px solid #E2E8F0; border-radius:10px; padding:24px;">
         <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:16px;">
           <div>
             <div style="display:flex; align-items:center; gap:8px; margin-bottom:4px;">
-              <h3 style="margin:0; font-size:16px; font-weight:700; color:#16223F;">Weekly Payout Statement Reconciler & Dispute Generator (F100–F106)</h3>
+              <h3 style="margin:0; font-size:16px; font-weight:700; color:#16223F;">Weekly Payout Statement Reconciler & Dispute Generator</h3>
               <span style="background:rgba(16,185,129,0.12); color:#059669; font-size:10px; font-weight:800; padding:2px 8px; border-radius:12px;">STATUTORY GST SEC 52 AUDIT</span>
             </div>
             <p style="margin:0; font-size:12.5px; color:#64748B; max-width:640px;">
@@ -545,7 +543,20 @@ export function wireChannelsFrontService() {
     window.location.hash = "#emergency-terminal";
   });
 
-  loadActiveTabData();
+  startWithCafe();
+}
+
+async function startWithCafe() {
+  try {
+    const cafe = await pickCafe(document.getElementById("channels-cafe-picker"), cachedCafeId, (chosen) => {
+      cachedCafeId = chosen.cafeId;
+      loadActiveTabData();
+    });
+    cachedCafeId = cafe?.cafeId || "";
+  } catch {
+    // The tab below reports the connection problem
+  }
+  await loadActiveTabData();
 }
 
 async function loadActiveTabData() {
@@ -565,6 +576,8 @@ async function loadActiveTabData() {
 async function fetchTables() {
   const container = document.getElementById("tables-grid");
   if (!container) return;
+  const addTableBtn = document.getElementById("btn-add-table");
+  if (addTableBtn) addTableBtn.onclick = openAddTableModal;
 
   try {
     const res = await apiGet(`/api/v1/channels/tables?cafeId=${cachedCafeId}`);
@@ -600,22 +613,22 @@ function renderTablesGrid(tables) {
         <div>
           <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:8px;">
             <div>
-              <span style="font-size:18px; font-weight:800; color:#16223F;">Table ${t.tableNumber}</span>
-              <span style="font-size:11px; color:#64748B; display:block;">${t.section} • Capacity: ${t.seatingCapacity} covers</span>
+              <span style="font-size:18px; font-weight:800; color:#16223F;">Table ${escapeHtml(t.tableNumber)}</span>
+              <span style="font-size:11px; color:#64748B; display:block;">${escapeHtml(t.section)}, ${t.seatingCapacity} seats</span>
             </div>
             <span style="background:${statusBg}; color:${statusColor}; font-size:11px; font-weight:700; padding:2px 8px; border-radius:10px;">
-              ${t.status}
+              ${isOccupied ? "In use" : t.status === "RESERVED" ? "Reserved" : t.status === "AVAILABLE" ? "Free" : escapeHtml(t.status)}
             </span>
           </div>
 
           ${t.activeSession ? `
             <div style="background:#F8FAFC; border:1px solid #E2E8F0; border-radius:6px; padding:10px; margin-top:8px;">
               <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:600; color:#16223F;">
-                <span>Session: ${t.activeSession.sessionId.slice(-6)}</span>
+                <span>Bill so far</span>
                 <span>₹${((t.activeSession.cumulativeTotalPaisa || 0) / 100).toFixed(2)}</span>
               </div>
               <div style="font-size:11px; color:#64748B; margin-top:4px;">
-                Rounds: ${t.activeSession.roundsCount} • Covers: ${t.activeSession.covers}
+                ${t.activeSession.roundsCount} order(s), ${t.activeSession.covers} guest(s)
               </div>
             </div>
           ` : `
@@ -627,7 +640,7 @@ function renderTablesGrid(tables) {
           ${!isOwner ? `
             ${isOccupied ? `
               <button class="btn-bill-table" data-session="${t.activeSessionId}" style="flex:1; background:#16223F; color:#FFFFFF; border:none; padding:6px 10px; font-size:11px; font-weight:600; border-radius:6px; cursor:pointer;">
-                💵 Settle & Bill
+                ${t.activeSession?.cumulativeTotalPaisa ? "Bill table" : "Free table"}
               </button>
             ` : `
               <button class="btn-open-session" z-data-table="${t.tableId}" style="flex:1; background:#F1F5F9; color:#16223F; border:1px solid #CBD5E1; padding:6px 10px; font-size:11px; font-weight:600; border-radius:6px; cursor:pointer;">
@@ -674,13 +687,19 @@ function renderTablesGrid(tables) {
   document.querySelectorAll(".btn-bill-table").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const sessionId = btn.getAttribute("data-session");
+      const table = cachedTables.find((t) => t.activeSessionId === sessionId);
+      const owed = table?.activeSession?.cumulativeTotalPaisa || 0;
       try {
-        const res = await apiPost("/api/v1/channels/tables/session/close", {
-          sessionId,
-          cafeId: cachedCafeId,
-          paymentMethod: "CASH",
-        });
-        showToast(`Billed successfully. Invoice: ${res.data.bill.billId}`, "success");
+        if (!owed) {
+          await apiPost("/api/v1/channels/tables/session/close-only", { sessionId, cafeId: cachedCafeId });
+          showToast("Nothing was ordered. The table is free again.", "success");
+          fetchTables();
+          return;
+        }
+        const payment = await askPayment({ title: `Bill table ${escapeHtml(table.tableNumber)}`, amountPaisa: owed });
+        if (!payment) return;
+        const res = await apiPost("/api/v1/channels/tables/session/close", { sessionId, cafeId: cachedCafeId, ...payment });
+        showToast(`Paid ${rupees(res.data.bill.totalPaisa)}. Bill ${res.data.bill.invoiceNumber || res.data.bill.billId}.`, "success");
         fetchTables();
       } catch (err) {
         showToast(err.message, "error");
@@ -688,10 +707,6 @@ function renderTablesGrid(tables) {
     });
   });
 
-  const addTableBtn = document.getElementById("btn-add-table");
-  if (addTableBtn) {
-    addTableBtn.addEventListener("click", openAddTableModal);
-  }
 }
 
 async function fetchReservationsAndWaitlist() {
@@ -758,7 +773,7 @@ function renderReservationsList(reservations) {
             ${r.status}
           </span>
           ${!isOwner && !depositPaid ? `
-            <button class="btn-deposit-res" data-id="${r.reservationId}" style="background:#0F766E; color:#FFFFFF; border:none; padding:4px 8px; font-size:11px; border-radius:4px; cursor:pointer;" title="Collect Advance Per-Cover Deposit (F296)">
+            <button class="btn-deposit-res" data-id="${r.reservationId}" style="background:#0F766E; color:#FFFFFF; border:none; padding:4px 8px; font-size:11px; border-radius:4px; cursor:pointer;" title="Collect Advance Per-Cover Deposit">
               💳 Deposit
             </button>
           ` : ''}
@@ -842,10 +857,10 @@ function renderWaitlistQueue(queue) {
         </div>
         <div style="display:flex; align-items:center; gap:6px;">
           ${!isOwner ? `
-            <button class="btn-notify-waitlist" data-id="${q.waitlistId}" style="background:#3B82F6; color:#FFFFFF; border:none; padding:5px 8px; font-size:11px; font-weight:700; border-radius:4px; cursor:pointer;" title="SMS Table Ready Notification (F295)">
+            <button class="btn-notify-waitlist" data-id="${q.waitlistId}" style="background:#3B82F6; color:#FFFFFF; border:none; padding:5px 8px; font-size:11px; font-weight:700; border-radius:4px; cursor:pointer;" title="SMS Table Ready Notification">
               📲 SMS Ready
             </button>
-            <button class="btn-preorder-waitlist" data-id="${q.waitlistId}" style="background:#10B981; color:#FFFFFF; border:none; padding:5px 8px; font-size:11px; font-weight:700; border-radius:4px; cursor:pointer;" title="Attach Pre-Order Dishes (A069)">
+            <button class="btn-preorder-waitlist" data-id="${q.waitlistId}" style="background:#10B981; color:#FFFFFF; border:none; padding:5px 8px; font-size:11px; font-weight:700; border-radius:4px; cursor:pointer;" title="Attach Pre-Order Dishes">
               🍲 Pre-Order
             </button>
             <button class="btn-seat-waitlist" data-id="${q.waitlistId}" style="background:#D4AF37; color:#16223F; border:none; padding:5px 10px; font-size:11px; font-weight:700; border-radius:4px; cursor:pointer;">
@@ -901,12 +916,47 @@ async function fetchOrders() {
   if (!container) return;
 
   try {
-    const res = await apiGet(`/api/v1/channels/orders?cafeId=${cachedCafeId}`);
+    const filters = [["status", "filter-order-status"], ["channel", "filter-order-channel"]].map(([key, id]) => {
+      const select = document.getElementById(id);
+      if (select) select.onchange = fetchOrders;
+      return select?.value ? `&${key}=${select.value}` : "";
+    }).join("");
+    const res = await apiGet(`/api/v1/channels/orders?cafeId=${cachedCafeId}${filters}`, { bypassCache: true });
     cachedOrders = res.data || [];
     renderOrdersFeed(cachedOrders);
   } catch (err) {
     container.innerHTML = `<div style="padding:20px; color:#EF4444; text-align:center;">Failed to load orders: ${err.message}</div>`;
   }
+}
+
+const ORDER_STATUS_LABELS = {
+  RECEIVED: "New", ACCEPTED: "Accepted", PREPARING: "Preparing", READY_FOR_PICKUP: "Ready", DISPATCHED: "Out for delivery",
+  COMPLETED: "Done", REJECTED: "Rejected", CANCELLED: "Cancelled",
+};
+const ORDER_CHANNEL_LABELS = {
+  QR_ORDER: "Table QR", TABLE_SERVICE: "Waiter", DIRECT_WEB: "Web", PHONE: "Phone", AGGREGATOR: "Delivery app", POS: "Till",
+};
+
+/** The next steps of an order, in the order the café does them. */
+function orderActions(o) {
+  if (["COMPLETED", "REJECTED", "CANCELLED"].includes(o.status)) return "";
+  const button = (act, label, primary) =>
+    `<button class="z-btn z-btn-sm ${primary ? "z-btn-primary" : "z-btn-secondary"} btn-order-action" data-id="${escapeHtml(o.orderId)}" data-act="${act}" type="button">${label}</button>`;
+  const next = {
+    RECEIVED: ["ACCEPTED", "Accept"],
+    ACCEPTED: ["PREPARING", "Start preparing"],
+    PREPARING: ["READY_FOR_PICKUP", o.fulfilmentMode === "DINE_IN" ? "Served" : "Ready"],
+    READY_FOR_PICKUP: o.fulfilmentMode === "DELIVERY" ? ["DISPATCHED", "Out for delivery"] : null,
+  }[o.status];
+  const paidAtTable = Boolean(o.tableSessionId);
+  const marketplace = o.channel === "AGGREGATOR";
+  const done = ["READY_FOR_PICKUP", "DISPATCHED"].includes(o.status);
+  return `<span style="display:flex; gap:6px; flex-wrap:wrap;">
+    ${next ? button(...next, true) : ""}
+    ${!paidAtTable && !marketplace ? button("SETTLE", "Take payment", !next) : ""}
+    ${marketplace && done ? button("COMPLETED", "Handed over", !next) : ""}
+    ${paidAtTable && done ? `<span style="color:#64748B;">Bill with the table</span>` : ""}
+    <button class="z-btn z-btn-sm z-btn-ghost btn-order-cancel" data-id="${escapeHtml(o.orderId)}" type="button">Cancel</button></span>`;
 }
 
 function renderOrdersFeed(orders) {
@@ -937,21 +987,14 @@ function renderOrdersFeed(orders) {
         ${orders.map((o) => `
           <tr style="border-bottom:1px solid #F1F5F9;">
             <td style="padding:8px; font-weight:700; color:#16223F;">${o.orderNumber}</td>
-            <td style="padding:8px;"><span style="background:#F1F5F9; padding:2px 6px; border-radius:4px; font-size:10px;">${o.channel}</span></td>
-            <td style="padding:8px;">${o.customer?.name || 'Guest'}</td>
-            <td style="padding:8px;">${(o.lineItems || []).length} items</td>
+            <td style="padding:8px;"><span style="background:#F1F5F9; padding:2px 6px; border-radius:4px; font-size:11px;">${ORDER_CHANNEL_LABELS[o.channel] || escapeHtml(o.channel)}</span></td>
+            <td style="padding:8px;">${escapeHtml(o.customer?.name || 'Guest')}${o.customer?.phone ? `<br>${escapeHtml(o.customer.phone)}` : ""}${o.customer?.deliveryAddress ? `<br>${escapeHtml(o.customer.deliveryAddress)}` : ""}${o.scheduledFor ? `<br><strong>For ${new Date(o.scheduledFor).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })}</strong>` : ""}</td>
+            <td style="padding:8px;">${(o.lineItems || []).map((li) => `${li.quantity} × ${escapeHtml(li.itemNameSnapshot)}${li.variantSnapshot?.name ? ` (${escapeHtml(li.variantSnapshot.name)})` : ""}${(li.modifiers?.options || []).map((m) => `, ${escapeHtml(m.name)}`).join("")}${li.itemNotes ? `<br><em>${escapeHtml(li.itemNotes)}</em>` : ""}`).join("<br>")}</td>
             <td style="padding:8px; font-weight:600;">₹${((o.pricing?.totalPaisa || 0) / 100).toFixed(2)}</td>
-            <td style="padding:8px;"><span style="font-weight:700; font-size:11px;">${o.status}</span></td>
+            <td style="padding:8px;"><span style="font-weight:700; font-size:12px;">${ORDER_STATUS_LABELS[o.status] || escapeHtml(o.status)}</span></td>
             ${!isOwner ? `
               <td style="padding:8px;">
-                ${o.status === 'RECEIVED' ? `
-                  <button class="btn-order-action" data-id="${o.orderId}" data-act="ACCEPTED" style="background:#16223F; color:#FFFFFF; border:none; padding:3px 8px; border-radius:4px; font-size:10px; cursor:pointer;">Accept</button>
-                ` : o.status === 'ACCEPTED' ? `
-                  <button class="btn-order-action" data-id="${o.orderId}" data-act="READY_FOR_PICKUP" style="background:#059669; color:#FFFFFF; border:none; padding:3px 8px; border-radius:4px; font-size:10px; cursor:pointer;">Food Ready</button>
-                  <button class="btn-order-cancel" data-id="${o.orderId}" style="background:#DC2626; color:#FFFFFF; border:none; padding:3px 8px; border-radius:4px; font-size:10px; cursor:pointer; margin-left:4px;">Cancel</button>
-                ` : o.status === 'PREPARING' ? `
-                  <button class="btn-order-cancel" data-id="${o.orderId}" style="background:#DC2626; color:#FFFFFF; border:none; padding:3px 8px; border-radius:4px; font-size:10px; cursor:pointer;">Cancel Order</button>
-                ` : ''}
+                ${orderActions(o)}
               </td>
             ` : ''}
           </tr>
@@ -965,11 +1008,20 @@ function renderOrdersFeed(orders) {
       const orderId = btn.getAttribute("data-id");
       const status = btn.getAttribute("data-act");
       try {
+        if (status === "SETTLE") {
+          const order = cachedOrders.find((o) => o.orderId === orderId);
+          const payment = await askPayment({ title: `Payment for ${escapeHtml(order.orderNumber)}`, amountPaisa: order.pricing?.totalPaisa });
+          if (!payment) return;
+          const res = await apiPost(`/api/v1/channels/orders/${orderId}/settle`, { cafeId: cachedCafeId, ...payment });
+          showToast(`Paid. Bill ${res.data.bill?.invoiceNumber || res.data.billId}.`, "success");
+          fetchOrders();
+          return;
+        }
         await apiPatch(`/api/v1/channels/orders/${orderId}/status`, {
           status,
           cafeId: cachedCafeId,
         });
-        showToast(`Order marked ${status}`, "success");
+        showToast(`Order is now: ${ORDER_STATUS_LABELS[status]}.`, "success");
         fetchOrders();
       } catch (err) {
         showToast(err.message, "error");
@@ -1129,7 +1181,7 @@ function wireConfigTab() {
           cafeId: cachedCafeId,
           provider,
         });
-        showToast(`▶️ ${provider} store resumed! Accepting marketplace orders.`, "mint");
+        showToast(`▶️ ${provider} is no longer paused.`, "mint");
         await fetchConfig();
       } catch (err) {
         showToast(err.message || "Failed to resume aggregator store", "error");
@@ -1160,8 +1212,8 @@ function wireConfigTab() {
           config: {
             qrOrderingEnabled: qrEnabled,
             webOrderingEnabled: webEnabled,
-            packagingFeePaisa: packagingFee * 100,
-            deliveryFeePaisa: deliveryFee * 100,
+            packagingFeePaisa: Math.round(packagingFee * 100),
+            deliveryFeePaisa: Math.round(deliveryFee * 100),
           },
         });
         showToast("Channel store policies updated successfully.", "mint");
@@ -1176,7 +1228,7 @@ function openAggregatorStatementModal() {
   const statementLines = [];
 
   openModal({
-    title: "Aggregator Payout Reconciler & Statutory Audit (F100–F106)",
+    title: "Aggregator Payout Reconciler & Statutory Audit",
     maxWidth: "760px",
     content: `
       <div style="display:flex; flex-direction:column; gap:16px; font-size:12.5px;">
@@ -1387,13 +1439,13 @@ function openAggregatorStatementModal() {
           const noticeText = [
             `TO: ${provider.toUpperCase()} MERCHANT SETTLEMENT SUPPORT`,
             `DATE: ${new Date().toISOString().slice(0, 10)}`,
-            `MERCHANT: ZAMORIN CAFE ESTATE (CAFÉ ID: ${cachedCafeId})`,
+            `MERCHANT: CAFÉ ${cachedCafeId}`,
             `STATEMENT REF: ${ref}`,
             `CONTRACTED COMMISSION: ${commRate}% | STATUTORY TCS: 1% (CBIC SEC 52)`,
             `----------------------------------------------------------------------`,
             `FORMAL NOTICE OF SETTLEMENT DISCREPANCY & RECOVERY CLAIM`,
             `----------------------------------------------------------------------`,
-            `Upon automated audit of the remittance statement for period 2026-W41,`,
+            `Upon automated audit of the remittance statement for the period ${statementLines[0]?.orderDate.slice(0, 7)},`,
             `the following contractual and statutory over-deductions were identified:`,
             ``,
             ...discrepancies.map((d, i) => `${i + 1}. Order ${d.channelOrderId}: ${d.anomalyCode} — Leakage: ₹${((d.variancePaisa || 0) / 100).toFixed(2)} (${d.description})`),
@@ -1401,7 +1453,7 @@ function openAggregatorStatementModal() {
             `TOTAL RECOVERY CLAIMED: ₹${totalDiscrepancy.toFixed(2)}`,
             `Please reverse these excess deductions in the upcoming remittance cycle.`,
             `Zamorin Café Internal Audit Ref: AUDIT-${Date.now()}`,
-          ].join('\\n');
+          ].join('\n');
 
           disputeBox.style.display = "block";
           disputeBox.textContent = noticeText;
@@ -1457,6 +1509,7 @@ function openAddTableModal() {
             seatingCapacity,
             cafeId: cachedCafeId,
           });
+          closeModal();
           showToast("Dining table created.", "success");
           fetchTables();
         } catch (err) {
@@ -1485,9 +1538,7 @@ async function openTableQrModal(tableId, tableNumber) {
               ${(qrData.svg || '').replace('<svg ', '<svg style="width:100%; max-width:460px; height:auto;" ')}
             </div>
           </div>
-          <p style="font-size:12px; color:#64748B; margin:0 0 12px 0;">
-            Token: <code style="font-size:11px; background:#F1F5F9; padding:2px 6px; border-radius:4px;">${qrData.opaqueToken.slice(0, 16)}...</code>
-          </p>
+          <p style="font-size:12px; margin:0 0 12px 0; word-break:break-all;"><a href="${escapeHtml(qrData.payload)}" target="_blank" rel="noopener">Open this table's menu</a></p>
           <div style="font-size:11px; color:#16223F; background:#FEF3C7; padding:8px; border-radius:6px; margin-bottom:16px;">
             Guests can scan this code with any mobile browser camera to open the menu and order.
           </div>
@@ -1543,9 +1594,10 @@ function openNewReservationModal() {
             guestName,
             guestPhone,
             partySize,
-            bookingTime,
+            bookingTime: new Date(bookingTime).toISOString(),
             cafeId: cachedCafeId,
           });
+          closeModal();
           showToast("Reservation confirmed.", "success");
           fetchReservationsAndWaitlist();
         } catch (err) {
@@ -1624,6 +1676,7 @@ async function openAddWaitlistModal() {
             estimatedWaitMinutes,
             cafeId: cachedCafeId,
           });
+          closeModal();
           showToast(`Waitlist ticket ${res.data.queueNumber} issued.`, "success");
           fetchReservationsAndWaitlist();
         } catch (err) {
@@ -1678,6 +1731,7 @@ function openSeatWalkInModal(availableTables) {
             cafeId: cachedCafeId,
             covers: 2,
           });
+          closeModal();
           showToast("Walk-in seated at table.", "success");
           fetchTables();
           fetchReservationsAndWaitlist();
@@ -1704,7 +1758,7 @@ function openSeatWaitlistModal(waitlistId) {
         <div style="display:flex; flex-direction:column; gap:8px;">
           ${availableTables.map((t) => `
             <button class="btn-confirm-seat" z-data-table="${t.tableId}" style="background:#F8FAFC; border:1px solid #CBD5E1; padding:10px; border-radius:6px; text-align:left; cursor:pointer; display:flex; justify-content:space-between;">
-              <span style="font-weight:700; color:#16223F;">Table ${t.tableNumber}</span>
+              <span style="font-weight:700; color:#16223F;">Table ${escapeHtml(t.tableNumber)}</span>
               <span style="font-size:11px; color:#64748B;">${t.section} (${t.seatingCapacity} covers)</span>
             </button>
           `).join("")}
@@ -1723,6 +1777,7 @@ function openSeatWaitlistModal(waitlistId) {
             tableId,
             cafeId: cachedCafeId,
           });
+          closeModal();
           showToast("Party seated successfully.", "success");
           fetchReservationsAndWaitlist();
         } catch (err) {

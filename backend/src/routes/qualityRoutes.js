@@ -31,10 +31,14 @@ const {
   releaseQualityHold,
   listNcrs,
   createNcr,
+  closeNcr,
   listCapas,
   createCapa,
+  recordCapaAction,
   verifyCapa,
   listAudits,
+  createAudit,
+  addLicence,
   getComplianceRegister,
   getTraceability,
   getQualityIntegrity,
@@ -171,6 +175,11 @@ router.post(
   authorize('QUALITY_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }),
   createNcr
 );
+
+router.post('/ncrs/:id/close', authorize('QUALITY_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }), closeNcr);
+router.post('/capas/:id/action', authorize('QUALITY_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }), recordCapaAction);
+router.post('/audits', authorize('QUALITY_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }), createAudit);
+router.post('/licences', authorize('QUALITY_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }), addLicence);
 
 router.get(
   '/capas',

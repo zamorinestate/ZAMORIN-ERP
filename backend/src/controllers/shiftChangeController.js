@@ -1,9 +1,10 @@
 'use strict';
 
 const { ShiftChangeRequest, SHIFT_CHANGE_STATUSES } = require('../models/ShiftChangeRequest');
+const { getWeekStartDate } = require('../services/shiftResolverService');
 const { ShiftRoster } = require('../models/ShiftRoster');
 const { NotificationOutbox } = require('../models/NotificationOutbox');
-const { Notification } = require('../models/Notification');
+const { notifyStaff } = require('../services/staffNotificationService');
 const { User } = require('../models/User');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { ApiError } = require('../utils/ApiError');
@@ -41,8 +42,8 @@ const createSelfShiftChangeRequest = asyncHandler(async (request, response) => {
   // Resolve cafeId if not passed in body
   let effectiveCafeId = cafeId;
   if (!effectiveCafeId) {
-    const userDoc = await User.findOne({ userId, organisationId }).select('cafeId').lean();
-    effectiveCafeId = userDoc?.cafeId || null;
+    const userDoc = await User.findOne({ userId, organisationId }).select('primaryCafeId assignedCafeIds').lean();
+    effectiveCafeId = userDoc?.primaryCafeId || userDoc?.assignedCafeIds?.[0] || null;
   }
 
   const dateStr = new Date().getFullYear();
@@ -125,17 +126,15 @@ const getMyShiftsSchedule = asyncHandler(async (request, response) => {
   };
 
   if (startDate || endDate) {
-    if (startDate && endDate) {
-      rosterFilter.rosterPeriodStart = { $lte: endDate };
-      rosterFilter.rosterPeriodEnd = { $gte: startDate };
-    } else if (startDate) {
-      rosterFilter.rosterPeriodEnd = { $gte: startDate };
-    } else if (endDate) {
-      rosterFilter.rosterPeriodStart = { $lte: endDate };
-    }
+    rosterFilter.weekStartDate = {};
+    if (startDate) rosterFilter.weekStartDate.$gte = getWeekStartDate(startDate);
+    if (endDate) rosterFilter.weekStartDate.$lte = endDate;
   }
 
-  const rosters = await ShiftRoster.find(rosterFilter).lean();
+  const rosters = await ShiftRoster.find(rosterFilter)
+    .sort({ weekStartDate: -1 })
+    .limit(60)
+    .lean();
 
   const mySchedule = [];
   for (const roster of rosters) {
@@ -161,16 +160,34 @@ const getMyShiftsSchedule = asyncHandler(async (request, response) => {
   });
 });
 
+const assignedCafes = (request) =>
+  (request.auth.assignedCafeIds || []).map((cafeId) => String(cafeId).trim().toUpperCase());
+
+function requireReviewer(request, { allowOwner = false } = {}) {
+  const roles = ['MASTER', 'CAFE_ADMIN', ...(allowOwner ? ['OWNER'] : [])];
+  if (!roles.includes(request.auth.role)) {
+    throw new ApiError(403, 'PERMISSION_DENIED', 'You cannot review shift change requests.');
+  }
+}
+
 // 4. Org / Management: List Shift Change Requests
 const listOrgShiftChangeRequests = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
+  requireReviewer(request, { allowOwner: true });
   const { status, cafeId, employeeUserId, limit = 50, offset = 0 } = request.query;
 
   const filter = { organisationId };
   if (status && SHIFT_CHANGE_STATUSES.includes(status)) {
     filter.status = status;
   }
-  if (cafeId) filter.cafeId = cafeId;
+  if (cafeId) filter.cafeId = String(cafeId).toUpperCase();
+  if (request.auth.role !== 'MASTER') {
+    const assigned = assignedCafes(request);
+    if (cafeId && !assigned.includes(filter.cafeId)) {
+      throw new ApiError(403, 'CAFE_ACCESS_DENIED', 'You do not have access to this café.');
+    }
+    if (!cafeId) filter.cafeId = { $in: assigned };
+  }
   if (employeeUserId) filter.employeeUserId = employeeUserId;
 
   const [requests, total] = await Promise.all([
@@ -194,6 +211,7 @@ const reviewShiftChangeRequest = asyncHandler(async (request, response) => {
   const { organisationId, userId } = request.auth;
   const { requestId } = request.params;
   const { status, reviewNotes = '' } = request.body || {};
+  requireReviewer(request);
 
   if (!status || !SHIFT_CHANGE_STATUSES.includes(status)) {
     throw new ApiError(400, 'INVALID_STATUS', `Status must be one of: ${SHIFT_CHANGE_STATUSES.join(', ')}`);
@@ -204,23 +222,35 @@ const reviewShiftChangeRequest = asyncHandler(async (request, response) => {
     throw new ApiError(404, 'NOT_FOUND', 'Shift change request not found.');
   }
 
+  if (shiftRequest.employeeUserId === userId) {
+    throw new ApiError(403, 'SELF_APPROVAL_FORBIDDEN', 'You cannot decide your own shift change request.');
+  }
+  if (request.auth.role === 'CAFE_ADMIN' && !assignedCafes(request).includes(shiftRequest.cafeId)) {
+    throw new ApiError(403, 'CAFE_ACCESS_DENIED', 'You do not have access to this café.');
+  }
+  if (!['SUBMITTED', 'UNDER_REVIEW'].includes(shiftRequest.status)) {
+    throw new ApiError(409, 'ALREADY_DECIDED', `This request was already ${shiftRequest.status.toLowerCase()}.`);
+  }
+
   shiftRequest.status = status;
   shiftRequest.reviewNotes = String(reviewNotes || '').trim();
   shiftRequest.reviewedByUserId = userId;
   shiftRequest.reviewedAt = new Date();
   await shiftRequest.save();
 
-  // Create notification to employee
-  try {
-    await Notification.create({
-      organisationId,
-      userId: shiftRequest.employeeUserId,
-      type: 'SHIFT_CHANGE_UPDATE',
-      title: `Shift Change Request ${status}`,
-      body: `Your shift change request for ${shiftRequest.requestedDate} has been updated to ${status}.`,
-      data: { requestId: shiftRequest.requestId, status },
-    });
-  } catch (e) {}
+  await notifyStaff({
+    organisationId,
+    cafeId: shiftRequest.cafeId,
+    userIds: [shiftRequest.employeeUserId],
+    eventType: 'SHIFT_CHANGE_UPDATE',
+    title: `Shift Change Request ${status}`,
+    message: `Your shift change request for ${shiftRequest.requestedDate} is now ${status.toLowerCase().replace(/_/g, ' ')}.`,
+    deepLink: '#staff-attendance',
+    sourceModule: 'ATTENDANCE',
+    sourceEntityType: 'SHIFT_CHANGE_REQUEST',
+    sourceEntityId: shiftRequest.requestId,
+    actorUserId: userId,
+  });
 
   try {
     await recordRequestAudit({

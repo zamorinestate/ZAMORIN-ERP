@@ -31,6 +31,8 @@ const { ModifierGroup } = require('../models/ModifierGroup');
 const { ComboDefinition } = require('../models/ComboDefinition');
 const { CafeInventoryConfig } = require('../models/CafeInventoryConfig');
 const { PaymentProviderService } = require('./paymentProviderService');
+const { validateGstinFormat } = require('../config/regulatoryCompliance2026');
+const paymentRequests = require('./paymentRequestService');
 const { BomDepletionService } = require('./bomDepletionService');
 const {
   allocateInvoiceNumber,
@@ -156,6 +158,24 @@ function buildCafeUpiString(cafeInfo, billData) {
   const payee = encodeURIComponent(cafeInfo.brandName || 'Zamorin Cafe');
   const amount = ((billData.totalPaisa || 0) / 100).toFixed(2);
   return `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${payee}&am=${amount}&cu=INR&tr=${encodeURIComponent(billData.billId || '')}`;
+}
+
+/** The business a GST bill is made out to, or {} for an ordinary bill. */
+function readGstBuyer(order, sellerGstin) {
+  const gstin = normalizeId(order.b2bCustomerGstin || '');
+  if (!gstin) return {};
+  const check = validateGstinFormat(gstin);
+  if (!check.valid) throw new ApiError(400, 'CUSTOMER_GSTIN_INVALID', `Customer GST number: ${check.reason}`);
+  if (!sellerGstin) {
+    throw new ApiError(400, 'SELLER_GSTIN_REQUIRED', 'Add this café\'s own GST number before making a GST bill for a business.');
+  }
+  return {
+    b2bCustomerGstin: gstin,
+    b2bCustomerLegalName: String(order.b2bCustomerLegalName || '').trim(),
+    b2bCustomerAddress: String(order.b2bCustomerAddress || '').trim(),
+    b2bCustomerCity: String(order.b2bCustomerCity || '').trim(),
+    b2bCustomerPin: String(order.b2bCustomerPin || '').trim(),
+  };
 }
 
 class PosOrderService {
@@ -1086,6 +1106,20 @@ class PosOrderService {
       const catalogItem = itemMap[normItemId];
       const offering = offeringMap[normItemId];
 
+      // Food from a table, web or phone order was priced by the server when it was ordered and
+      // may already be eaten, so its price stands and a later "sold out" must not block the bill.
+      if (options.servedOrder) {
+        return {
+          ...li,
+          menuItemId: normItemId,
+          itemNameSnapshot: li.itemNameSnapshot || catalogItem?.name,
+          hsnSacCode: catalogItem?.hsnSacCode || '996331',
+          taxRatePercent: catalogItem?.taxRatePercent ?? li.taxRatePercent ?? 5,
+          taxClassification: catalogItem?.taxClassification || 'GST_5',
+          kitchenStation: catalogItem?.kitchenStation || 'KITCHEN',
+        };
+      }
+
       if (catalogItem) {
         if (catalogItem.status && catalogItem.status !== 'ACTIVE') {
           throw new ApiError(
@@ -1292,6 +1326,7 @@ class PosOrderService {
     // 3. Calculate Totals (F074, F075: Pre-Tax vs Post-Tax Tip Base)
     const effectiveTipBase = orderPayload.tipCalculationBase || cafeDoc?.tipCalculationBase || 'PRE_TAX_SUBTOTAL';
     const sellerGstin = resolveCafeGstin(cafeDoc);
+    const gstBuyer = readGstBuyer(orderPayload, sellerGstin);
     const totals = this.calculateTotals({
       lineItems: enrichedItems,
       discountPaisa: orderPayload.discountPaisa || 0,
@@ -1433,6 +1468,7 @@ class PosOrderService {
           status: tStatus,
           provider: t.provider || (tMethod === 'UPI' ? 'BHIM_UPI' : tMethod === 'CARD' ? 'POS_TERMINAL' : 'CASH_REGISTER'),
           paymentReference: t.paymentReference || '',
+          paymentRequestId: t.paymentRequestId || null,
           upiReference: t.upiReference || '',
           maskedCard: t.maskedCard || (t.cardNumber ? `XXXX-XXXX-XXXX-${String(t.cardNumber).slice(-4)}` : ''),
           operatorUserId: authContext.userId || 'CASHIER',
@@ -1565,8 +1601,7 @@ class PosOrderService {
         customerName: String(orderPayload.customerName || '').trim(),
         customerPhone: String(orderPayload.customerPhone || '').trim(),
         gstRegistrationNumber: sellerGstin,
-        b2bCustomerGstin: normalizeId(orderPayload.b2bCustomerGstin || ''),
-        b2bCustomerLegalName: String(orderPayload.b2bCustomerLegalName || '').trim(),
+        ...gstBuyer,
         registerId: orderPayload.registerId || 'REG-01',
         registerSessionId: orderPayload.registerSessionId || '',
         financialYear: orderPayload.financialYear || '2026-2027',
@@ -1625,6 +1660,20 @@ class PosOrderService {
         assignedStaffId: orderPayload.assignedStaffId || orderPayload.waiterId || orderPayload.serverId || null,
         assignedStaffName: orderPayload.assignedStaffName || orderPayload.waiterName || '',
       });
+
+      // Money taken online must exist at Razorpay, match this bill and not be used already.
+      for (const [index, tender] of processedTenders.entries()) {
+        if (normalizeId(tender.provider) !== paymentRequests.PROVIDER) continue;
+        const paid = await paymentRequests.claimForBill({
+          organisationId: orgId,
+          cafeId,
+          tender,
+          billId,
+          claimKey: idempotencyKey,
+          session,
+        });
+        billDoc.tenders[index].paymentReference = paid.paymentId;
+      }
 
       try {
         await billDoc.save(session ? { session } : {});

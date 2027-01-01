@@ -571,7 +571,7 @@ async function updateAppearancePreferences(req, res) {
 
   await UserPreference.findOneAndUpdate(
     { userId },
-    { $set: updates },
+    { $set: updates, $setOnInsert: { organisationId } },
     { upsert: true, new: true }
   );
 
@@ -584,28 +584,34 @@ async function updateAppearancePreferences(req, res) {
  */
 async function updateLanguagePreference(req, res) {
   const { userId, organisationId } = req.user;
-  const { locale } = req.body;
+  const { locale, timeFormat } = req.body;
 
-  if (!locale || !SUPPORTED_LOCALES.includes(locale)) {
+  if (locale === undefined && !['12h', '24h'].includes(timeFormat)) {
+    throw new ApiError(400, 'INVALID_TIME_FORMAT', 'Choose the 12 hour or the 24 hour clock.');
+  }
+  if (locale !== undefined && !SUPPORTED_LOCALES.includes(locale)) {
     throw new ApiError(400, 'INVALID_LOCALE', `Unsupported locale. Must be one of: ${SUPPORTED_LOCALES.join(', ')}.`);
   }
+  const updates = {};
+  if (locale !== undefined) updates.locale = locale;
+  if (['12h', '24h'].includes(timeFormat)) updates.timeFormat = timeFormat;
 
   await UserPreference.findOneAndUpdate(
     { userId },
-    { $set: { locale } },
+    { $set: updates, $setOnInsert: { organisationId } },
     { upsert: true, new: true }
   );
 
-  await auditService.recordAuditEvent({ organisationId, actorUserId: userId, actorRole: req.user.role, module: 'SETTINGS', action: 'LANGUAGE_PREFERENCE_CHANGED', entityType: 'USER_PREFERENCE', entityId: userId, metadata: { newLocale: locale } });
+  await auditService.recordAuditEvent({ organisationId, actorUserId: userId, actorRole: req.user.role, module: 'SETTINGS', action: 'LANGUAGE_PREFERENCE_CHANGED', entityType: 'USER_PREFERENCE', entityId: userId, metadata: updates });
 
-  res.json({ success: true, message: 'Language preference updated.', data: { locale } });
+  res.json({ success: true, message: 'Language preference updated.', data: updates });
 }
 
 /**
  * PATCH /api/v1/settings/preferences/accessibility
  */
 async function updateAccessibilityPreferences(req, res) {
-  const { userId } = req.user;
+  const { userId, organisationId } = req.user;
   const { reducedMotion, highContrast, enhancedFocus, increasedSpacing, underlineLinks, preferDataTables } = req.body;
 
   const accessibility = {};
@@ -618,7 +624,7 @@ async function updateAccessibilityPreferences(req, res) {
 
   await UserPreference.findOneAndUpdate(
     { userId },
-    { $set: { 'accessibility': accessibility } },
+    { $set: Object.fromEntries(Object.entries(accessibility).map(([key, value]) => [`accessibility.${key}`, value])), $setOnInsert: { organisationId } },
     { upsert: true, new: true }
   );
 
@@ -629,7 +635,7 @@ async function updateAccessibilityPreferences(req, res) {
  * PATCH /api/v1/settings/preferences/workspace
  */
 async function updateWorkspacePreferences(req, res) {
-  const { userId, assignedCafeIds } = req.user;
+  const { userId, organisationId, assignedCafeIds } = req.user;
   const { defaultLandingPage, defaultCafeId, rememberLastFilters, tablePageSize, defaultReportRange, defaultExportFormat, sidebarDefaultState, pinnedModuleIds } = req.body;
 
   const updates = {};
@@ -668,7 +674,7 @@ async function updateWorkspacePreferences(req, res) {
 
   await UserPreference.findOneAndUpdate(
     { userId },
-    { $set: updates },
+    { $set: updates, $setOnInsert: { organisationId } },
     { upsert: true, new: true }
   );
 
@@ -711,6 +717,8 @@ async function updateNotificationPreferences(req, res) {
     if (!pref) {
       await UserPreference.create({ userId, organisationId, notifications: validated });
     } else {
+      // Records from before the organisation was saved with them
+      if (!pref.organisationId) pref.organisationId = organisationId;
       // Merge: update matching categoryÃ—channel pairs, add new ones
       const existingMap = new Map(pref.notifications.map((n) => [`${n.category}:${n.channel}`, n]));
       for (const v of validated) {
@@ -778,7 +786,7 @@ async function resetMyPreferences(req, res) {
 
   await UserPreference.findOneAndUpdate(
     { userId },
-    { $set: resetFields },
+    { $set: resetFields, $setOnInsert: { organisationId } },
     { upsert: true, new: true }
   );
 

@@ -1517,7 +1517,7 @@ function openStartSessionModal() {
 
           <div>
             <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Opening Float Cash (₹)</label>
-            <input type="number" id="modal-float" class="z-input input-sm" value="2000" min="0" step="100" required style="width:100%; font-weight:700; font-size:14px;" />
+            <input placeholder="e.g. 2000" type="number" id="modal-float" class="z-input input-sm" min="0" step="100" required style="width:100%; font-weight:700; font-size:14px;" />
           </div>
 
           <div>

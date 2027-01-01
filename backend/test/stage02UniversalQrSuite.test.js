@@ -68,7 +68,7 @@ describe('Stage 02 — Universal QR Engine Complete Suite', () => {
   // ─── 02.1: ALL QR TYPES SUPPORTED ────────────────────────────────────────
   test('02.1: All required business QR types format payloads correctly', async () => {
     const types = [
-      { type: 'TABLE_ORDER', entity: 'ZC-0001', meta: { tableNumber: 'T-04' }, expectedPattern: /table=T-04/ },
+      { type: 'TABLE_ORDER', entity: 'ZC-0001', meta: { tableNumber: 'T-04' }, expectedPattern: /\/#qr-order\/[\w-]+$/ },
       { type: 'EMPLOYEE_BADGE', entity: 'EMP-ZC-000042', meta: {}, expectedPattern: /ZAMORIN:EMP:EMP-ZC-000042:/ },
       { type: 'ATTENDANCE_TOKEN', entity: 'HQ-NORTH', meta: {}, expectedPattern: /ZAMORIN:ATT:/ },
       { type: 'DOCUMENT_VERIFICATION', entity: 'DOC-2026-999', meta: {}, expectedPattern: /https:\/\/zamorin\.app\/verify\/doc\/DOC-2026-999/ },

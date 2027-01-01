@@ -3,6 +3,7 @@
 const { MockMalwareScanningProvider } = require('./MockMalwareScanningProvider');
 const { ClamAvHttpScanningProvider } = require('./ClamAvHttpScanningProvider');
 const { ClamAVScanner } = require('../scanners/ClamAVScanner');
+const { CloudmersiveScanner } = require('../scanners/CloudmersiveScanner');
 
 /**
  * ZAMORIN CAFÉ ERP — MALWARE SCANNER PROVIDER FACTORY
@@ -22,6 +23,11 @@ function createMalwareScanningProvider(options = {}) {
     process.env.DOCUMENT_MALWARE_SCANNER_PROVIDER ||
     (isProduction ? 'clamav' : 'mock')
   ).toLowerCase();
+
+  const ownScanner = options.scannerUrl || options.host || process.env.MALWARE_SCANNER_URL || process.env.CLAMAV_HOST;
+  if (providerName === 'cloudmersive' || (isProduction && !ownScanner && process.env.CLOUDMERSIVE_API_KEY)) {
+    return new CloudmersiveScanner(options);
+  }
 
   if (isProduction) {
     if (providerName === 'mock') {
@@ -64,7 +70,7 @@ function createMalwareScanningProvider(options = {}) {
  */
 async function getScannerRuntimeStatus() {
   const isProduction = process.env.NODE_ENV === 'production';
-  const hasUrl = Boolean(process.env.MALWARE_SCANNER_URL);
+  const hasUrl = Boolean(process.env.MALWARE_SCANNER_URL || process.env.CLAMAV_HOST || process.env.CLOUDMERSIVE_API_KEY);
 
   return {
     PRODUCTION_SCANNER_ADAPTER_IMPLEMENTED: true,

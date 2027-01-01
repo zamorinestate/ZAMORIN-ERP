@@ -17,6 +17,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { Attendance } = require('../src/modules/attendance/Attendance');
 
 // Controllers
 const dashboardController = require('../src/controllers/dashboardController');
@@ -326,6 +327,8 @@ test('ZAMORIN OWNER PROGRAMME: FINAL CROSS-MODULE CERTIFICATION SUITE', async (t
 
     await st.test('5.2 Owner viewing own profile has self-access preserved', async () => {
       const origFindOne = User.findOne;
+      const origAttendanceFind = Attendance.find;
+      Attendance.find = () => makeQuery([]);
       User.findOne = () => makeQuery({
         userId: ownerA.userId,
         name: 'K. R. Zamorin',
@@ -341,6 +344,7 @@ test('ZAMORIN OWNER PROGRAMME: FINAL CROSS-MODULE CERTIFICATION SUITE', async (t
         assert.equal(res.body.data.profile.identity.userId, ownerA.userId);
       } finally {
         User.findOne = origFindOne;
+        Attendance.find = origAttendanceFind;
       }
     });
   });

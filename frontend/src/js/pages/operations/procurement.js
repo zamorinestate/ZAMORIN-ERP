@@ -1,9 +1,13 @@
-import { apiGet, apiPost, apiPut, downloadFile } from '../../apiClient.js';
+import { apiGet, apiPost, apiPut, downloadFile, apiDelete, apiUpload } from '../../apiClient.js';
 import { showToast, skeleton, openModal, closeModal, confirmAction, renderCafeContextStrip, renderFileUploadZone, wireFileUploadZone, openUniversalDocumentModal } from '../../components.js';
 import { state } from '../../state.js';
 import { ROLES } from '../../navigation.js';
 import { navigate } from '../../router.js';
 import { openInvoiceIntelligenceReviewModal } from './invoiceIntelligenceReview.js';
+import {
+  orderLines, renderRequisitions, openRequisitionForm, renderRfqs, openRfqForm, renderAgreements, openAgreementForm,
+  openAsnForm, chooseDelivery, renderReturns, openReturnForm, cafeList,
+} from './procurementSourcing.js';
 import { renderSupplierMatrixTab, renderLandedCostTab } from './procurementPhase2.js';
 import { askText, askConfirm, showDataError } from '../../utils/dialogs.js';
 import { openBulkPreview } from '../../utils/bulkPreview.js';
@@ -11,12 +15,9 @@ import { openBulkPreview } from '../../utils/bulkPreview.js';
 let activeTab = 'overview';
 let cachedOverview = null;
 let cachedOrders = [];
-let cachedRequisitions = [];
 let cachedRfqs = [];
 let cachedGrns = [];
-let cachedAgreements = [];
 let cachedSuppliers = [];
-let cachedReturns = [];
 let sampleGRNs = [];
 let cachedMatching = null;
 let searchQuery = '';
@@ -49,7 +50,12 @@ const STATUS_PILLS = {
 const escP = (v) => String(v ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function poList(res) {
   const d = res?.data;
-  return d?.orders || d?.purchaseOrders || (Array.isArray(d) ? d : []) || [];
+  const orders = d?.orders || d?.purchaseOrders || (Array.isArray(d) ? d : []);
+  return orders.map((o) => ({
+    ...o,
+    totalAmountPaisa: o.totalAmountPaisa ?? o.totalPaisa ?? 0,
+    vendorName: o.vendorName || o.vendorNameSnapshot || o.vendorId,
+  }));
 }
 async function loadSpendBySupplier(root) {
   const el = root.querySelector('#overview-spend-card');
@@ -592,7 +598,7 @@ async function loadOrdersForOverview(root) {
   if (!el) return;
   try {
     const res = await apiGet('/procurement/orders?limit=5');
-    const orders = res?.data?.orders || res?.data || [];
+    const orders = poList(res);
     if (!orders.length) {
       el.innerHTML = `<div style="text-align:center;padding:24px;color:var(--muted);font-size:12px;">No active orders recorded yet.</div>`;
       return;
@@ -867,7 +873,7 @@ async function loadOrdersSubtabData(root) {
   if (!wrap) return;
   try {
     const res = await apiGet('/procurement/orders');
-    cachedOrders = (res?.data?.orders || res?.data) || [];
+    cachedOrders = poList(res);
   } catch (err) {
     cachedOrders = [];
   }
@@ -1146,67 +1152,8 @@ async function executePoAction(root, poId, action) {
   }
 }
 
-async function renderRequisitionsSubtab(root, container) {
-  container.innerHTML = `
-    <div class="card" style="padding:16px;background:var(--surface);">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <div>
-          <h3 style="font-size:14px;font-weight:700;color:var(--ink);margin:0;">Internal Purchase Requisitions (PRQ)</h3>
-          <p style="font-size:11px;color:var(--muted);margin:2px 0 0 0;">Internal demand raised by café units before supplier commitment</p>
-        </div>
-        <button class="btn btn-sm btn-primary" id="prq-add-new-btn" style="font-size:12px;font-weight:700;">+ New Request</button>
-      </div>
-      <div id="prq-table-wrap">${skeleton('160px')}</div>
-    </div>
-  `;
-
-  root.querySelector('#prq-add-new-btn')?.addEventListener('click', () => openNewRequisitionModal(root));
-
-  try {
-    const res = await apiGet('/procurement/requisitions');
-    const prqs = res?.data?.requisitions || [];
-    cachedRequisitions = prqs;
-    const wrap = root.querySelector('#prq-table-wrap');
-    if (!wrap) return;
-
-    if (!prqs.length) {
-      wrap.innerHTML = `<div style="text-align:center;padding:24px;color:var(--muted);font-size:12px;">No active requisitions.</div>`;
-      return;
-    }
-
-    wrap.innerHTML = `
-      <table class="glass-table" style="width:100%;font-size:12px;">
-        <thead>
-          <tr>
-            <th>PRQ Reference</th>
-            <th>Title</th>
-            <th>Café</th>
-            <th>Priority</th>
-            <th>Required By</th>
-            <th>Status</th>
-            <th style="text-align:right;">Estimated Value</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${prqs.map((p) => `
-            <tr>
-              <td style="font-family:var(--font-mono);font-weight:700;">${p.requisitionId}</td>
-              <td><strong>${p.title}</strong></td>
-              <td style="color:var(--muted);">${p.cafeId}</td>
-              <td><span class="badge ${p.priority === 'HIGH' ? 'warning' : 'neutral'}" style="font-size:10px;">${p.priority}</span></td>
-              <td style="color:var(--muted);">${p.requiredByDate}</td>
-              <td>${renderStatusPill(p.status)}</td>
-              <td style="text-align:right;font-weight:700;">${formatPaise(p.estimatedAmountPaise)}</td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
-    `;
-  } catch (err) {
-    const wrap = root.querySelector('#prq-table-wrap');
-    if (wrap) wrap.innerHTML = `<div style="padding:12px;color:var(--muted);font-size:12px;">Requisitions list loading notice.</div>`;
-  }
-}
+const renderRequisitionsSubtab = (root, container) => renderRequisitions(container);
+const openNewRequisitionModal = (root) => openRequisitionForm(() => renderActiveTab(root));
 
 async function renderCatalogueSubtab(root, container) {
   container.innerHTML = `
@@ -1272,105 +1219,14 @@ async function renderCatalogueSubtab(root, container) {
   };
 }
 
-async function renderRfqsSubtab(root, container) {
-  container.innerHTML = `
-    <div class="card" style="padding:16px;background:var(--surface);">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
-        <div>
-          <h3 style="font-size:14px;font-weight:700;color:var(--ink);margin:0;">Competitive Sourcing &amp; RFQs</h3>
-          <p style="font-size:11px;color:var(--muted);margin:2px 0 0 0;">Multi-vendor quotations and price comparisons</p>
-        </div>
-        <button class="btn btn-sm btn-primary" id="rfq-create-btn" style="font-size:12px;font-weight:700;">+ Create RFQ</button>
-      </div>
-      <div id="rfq-table-wrap">${skeleton('160px')}</div>
-    </div>
-  `;
-
-  root.querySelector('#rfq-create-btn')?.addEventListener('click', () => openNewRfqModal(root));
-
-  try {
-    const res = await apiGet('/procurement/rfqs');
-    const rfqs = res?.data?.rfqs || [];
-    const wrap = root.querySelector('#rfq-table-wrap');
-    if (!wrap) return;
-
-    wrap.innerHTML = `
-      <table class="glass-table" style="width:100%;font-size:12px;">
-        <thead>
-          <tr>
-            <th>RFQ ID</th>
-            <th>Title</th>
-            <th>Invited Suppliers</th>
-            <th>Responses</th>
-            <th>Deadline</th>
-            <th>Status</th>
-            <th style="text-align:right;">Lowest Quote</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${rfqs.map((r) => `
-            <tr>
-              <td style="font-family:var(--font-mono);font-weight:700;">${r.rfqId}</td>
-              <td><strong>${r.title}</strong></td>
-              <td>${r.invitedVendorsCount} Suppliers</td>
-              <td><span class="badge success" style="font-size:10px;">${r.responsesCount} Received</span></td>
-              <td style="color:var(--muted);">${r.deadline}</td>
-              <td>${renderStatusPill(r.status)}</td>
-              <td style="text-align:right;font-weight:700;color:var(--accent);">${formatPaise(r.lowestQuotationPaise)}</td>
-            </tr>
-          `).join('')}
-        </tbody>
-      </table>
-    `;
-  } catch (err) {
-    const wrap = root.querySelector('#rfq-table-wrap');
-    if (wrap) {
-      wrap.innerHTML = `<div style="padding:24px;text-align:center;color:var(--err,#b91c1c);font-size:13px;">Quotation requests could not be loaded${err?.message ? ": " + String(err.message).replace(/[<>&]/g, "") : ""}.</div>`;
-    }
-  }
-}
-
-function renderAgreementsSubtab(root, container) {
-  container.innerHTML = `
-    <div class="card" style="padding:16px;background:var(--surface);">
-      <h3 style="font-size:14px;font-weight:700;color:var(--ink);margin:0 0 12px 0;">Blanket Purchase Agreements (BPA)</h3>
-      <table class="glass-table" style="width:100%;font-size:12px;">
-        <thead>
-          <tr>
-            <th>Agreement ID</th>
-            <th>Supplier</th>
-            <th>Category</th>
-            <th>Expiry Date</th>
-            <th style="text-align:right;">Agreement Limit</th>
-            <th style="text-align:right;">Released Value</th>
-            <th style="text-align:center;width:120px;">Utilisation</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${cachedAgreements.map((a) => {
-            const pct = Math.round((a.released / (a.totalLimit || 1)) * 100);
-            return `
-              <tr>
-                <td style="font-family:var(--font-mono);font-weight:700;">${a.id}</td>
-                <td><strong>${a.supplier}</strong></td>
-                <td style="color:var(--muted);">${a.category}</td>
-                <td style="color:var(--muted);">${a.validTo}</td>
-                <td style="text-align:right;font-weight:700;">${formatPaise(a.totalLimit)}</td>
-                <td style="text-align:right;font-weight:700;">${formatPaise(a.released)}</td>
-                <td style="text-align:center;">
-                  <div style="font-size:10px;font-weight:700;margin-bottom:2px;">${pct}%</div>
-                  <div style="height:5px;background:var(--line);border-radius:3px;overflow:hidden;">
-                    <div style="width:${pct}%;height:100%;background:var(--accent);"></div>
-                  </div>
-                </td>
-              </tr>
-            `;
-          }).join('')}
-        </tbody>
-      </table>
-    </div>
-  `;
-}
+const renderRfqsSubtab = (root, container) => renderRfqs(container, { order: (preset) => openPlaceOrderRequestModal(root, null, preset) });
+const openNewRfqModal = (root) => openRfqForm(() => renderActiveTab(root));
+const renderAgreementsSubtab = (root, container) => renderAgreements(container);
+const openNewBlanketAgreementModal = (root) => openAgreementForm(() => renderActiveTab(root));
+const renderExceptionsSubtab = (root, container) => renderReturns(container);
+const openNewReturnModal = (root) => openReturnForm(() => renderActiveTab(root));
+const openCreateAsnModal = (root) => openAsnForm(() => renderActiveTab(root));
+const openDirectGrnModal = (root) => chooseDelivery((order) => openVerifyDeliveryModal(root, order));
 
 async function renderDeliveriesSubtab(root, container) {
   container.innerHTML = `
@@ -1424,7 +1280,7 @@ async function renderDeliveriesSubtab(root, container) {
               <td style="color:var(--muted);">${d.carrier || '—'} ${d.vehicleNumber ? '(' + d.vehicleNumber + ')' : ''}</td>
               <td style="font-weight:600;color:var(--ink);">${d.expectedArrivalDate ? d.expectedArrivalDate.slice(0, 10) : '—'}</td>
               <td><span class="badge ${d.status === 'RECEIVED' ? 'success' : 'warning'}" style="font-size:10px;">${d.status}</span></td>
-              <td style="color:var(--muted);">${(d.lineItems || []).map((l) => `${l.shippedQuantity} ${l.unitOfMeasure} of ${l.itemId}`).join(', ') || '—'}</td>
+              <td style="color:var(--muted);">${(d.lineItems || []).map((l) => `${l.shippedQuantityBase} ${escP(l.uom)} ${escP(l.itemNameSnapshot || l.itemId)}`).join(', ') || '—'}</td>
             </tr>
           `).join('')}
         </tbody>
@@ -1567,46 +1423,6 @@ async function renderMatchingSubtab(root, container) {
   }
 }
 
-function renderExceptionsSubtab(root, container) {
-  container.innerHTML = `
-    <div class="card" style="padding:16px;background:var(--surface);">
-      <h3 style="font-size:14px;font-weight:700;color:var(--ink);margin:0 0 12px 0;">Returns to Vendor (RTV) &amp; Quality Holds</h3>
-      ${cachedReturns.length === 0 ? `
-        <div style="text-align:center;padding:32px;color:var(--muted);font-size:13px;">
-          <span class="badge">Not connected</span><br>No return list is loaded: the server does not provide return-to-vendor records yet, so this screen cannot say there are none.
-        </div>
-      ` : `
-        <table class="glass-table" style="width:100%;font-size:12px;">
-          <thead>
-            <tr>
-              <th>RTV Reference</th>
-              <th>PO / GRN Ref</th>
-              <th>Supplier</th>
-              <th>Defect Reason</th>
-              <th>Date</th>
-              <th style="text-align:right;">Debit Note Value</th>
-              <th>Status</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${cachedReturns.map((r) => `
-              <tr>
-                <td style="font-family:var(--font-mono);font-weight:700;color:var(--coral, #f43f5e);">${r.rtvId}</td>
-                <td style="font-family:var(--font-mono);">${r.refDoc}</td>
-                <td><strong>${r.supplier}</strong></td>
-                <td><span class="badge danger" style="font-size:10px;">${r.reason}</span></td>
-                <td style="color:var(--muted);">${r.createdAt}</td>
-                <td style="text-align:right;font-weight:700;color:var(--coral, #f43f5e);">${formatPaise(r.debitNotePaise)}</td>
-                <td><span class="badge warning" style="font-size:10px;">${r.status}</span></td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      `}
-    </div>
-  `;
-}
-
 // ── Modals ──────────────────────────────────────────────────────────────────
 
 /**
@@ -1614,7 +1430,7 @@ function renderExceptionsSubtab(root, container) {
  * Allows Cashier and Café Admin to place replenishment requests to vendors.
  * Immediately notifies Master window and displays the request with items & quantities.
  */
-function openPlaceOrderRequestModal(root, preselectedSku = null) {
+function openPlaceOrderRequestModal(root, preselectedSku = null, preset = null) {
   const todayStr = new Date().toISOString().slice(0, 10);
   const tomorrowDate = new Date();
   tomorrowDate.setDate(tomorrowDate.getDate() + 1);
@@ -1623,80 +1439,7 @@ function openPlaceOrderRequestModal(root, preselectedSku = null) {
   let selectedDeliveryDate = tomorrowStr;
   let timingType = 'NEXT_DAY';
 
-  let orderItems = [
-    {
-      itemId: preselectedSku || 'ITM-MILK-01',
-      baseUnit: 'liter',
-      qty: 20,
-      unitPriceRupees: 60,
-    }
-  ];
-
-  function renderItemsTable() {
-    const tbody = document.getElementById('order-items-tbody');
-    const totalEl = document.getElementById('order-summary-total');
-    if (!tbody) return;
-
-    let grandTotalRupees = 0;
-
-    tbody.innerHTML = orderItems.map((it, idx) => {
-      const lineSubtotal = (Number(it.qty) || 0) * (Number(it.unitPriceRupees) || 0);
-      grandTotalRupees += lineSubtotal;
-
-      return `
-        <tr data-item-idx="${idx}">
-          <td style="padding:6px 8px;">
-            <input type="text" class="input item-sku-input" data-field="itemId" style="font-size:11.5px;padding:4px 8px;width:100%;" value="${it.itemId}" placeholder="SKU e.g. ITM-MILK-01">
-          </td>
-          <td style="padding:6px 8px;">
-            <select class="select item-unit-select" data-field="baseUnit" style="font-size:11.5px;padding:4px 6px;">
-              <option value="liter" ${it.baseUnit === 'liter' ? 'selected' : ''}>liter</option>
-              <option value="kg" ${it.baseUnit === 'kg' ? 'selected' : ''}>kg</option>
-              <option value="pack" ${it.baseUnit === 'pack' ? 'selected' : ''}>pack</option>
-              <option value="box" ${it.baseUnit === 'box' ? 'selected' : ''}>box</option>
-              <option value="units" ${it.baseUnit === 'units' ? 'selected' : ''}>units</option>
-            </select>
-          </td>
-          <td style="padding:6px 8px;">
-            <input type="number" class="input item-qty-input" data-field="qty" min="1" step="any" style="font-size:11.5px;padding:4px 8px;width:75px;text-align:right;" value="${it.qty}">
-          </td>
-          <td style="padding:6px 8px;">
-            <input type="number" class="input item-price-input" data-field="unitPriceRupees" min="0" step="any" style="font-size:11.5px;padding:4px 8px;width:85px;text-align:right;" value="${it.unitPriceRupees}">
-          </td>
-          <td style="padding:6px 8px;text-align:right;font-weight:700;color:var(--ink);">
-            ₹${lineSubtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-          </td>
-          <td style="padding:6px 8px;text-align:center;">
-            ${orderItems.length > 1 ? `
-              <button class="btn btn-sm btn-ghost btn-remove-item" data-idx="${idx}" style="padding:2px 6px;color:var(--coral, #ef4444);font-size:12px;" type="button" title="Remove line item">✕</button>
-            ` : '—'}
-          </td>
-        </tr>
-      `;
-    }).join('');
-
-    if (totalEl) {
-      totalEl.textContent = '₹' + grandTotalRupees.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    }
-
-    tbody.querySelectorAll('input, select').forEach((elem) => {
-      elem.addEventListener('input', (e) => {
-        const row = e.target.closest('tr');
-        const idx = Number(row.dataset.itemIdx);
-        const field = e.target.dataset.field;
-        orderItems[idx][field] = e.target.value;
-        renderItemsTable();
-      });
-    });
-
-    tbody.querySelectorAll('.btn-remove-item').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.idx);
-        orderItems.splice(idx, 1);
-        renderItemsTable();
-      });
-    });
-  }
+  let itemTable;
 
   const modalHtml = `
     <div style="display:flex;flex-direction:column;gap:14px;width:100%;max-width:680px;" class="proc-order-request-modal">
@@ -1752,22 +1495,9 @@ function openPlaceOrderRequestModal(root, preselectedSku = null) {
       <div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
           <label style="font-size:11.5px;font-weight:700;color:var(--ink);">Requested Items &amp; Quantities *</label>
-          <button class="btn btn-sm btn-ghost" id="btn-add-order-item" style="font-size:11px;font-weight:700;color:var(--accent);" type="button">+ Add Item Row</button>
         </div>
-        <div style="max-height:220px;overflow-y:auto;border:1px solid var(--line);border-radius:6px;background:var(--surface);">
-          <table class="glass-table" style="width:100%;font-size:11px;margin:0;">
-            <thead>
-              <tr style="background:var(--surface-sunken);">
-                <th>Item / SKU</th>
-                <th style="width:85px;">Unit</th>
-                <th style="width:80px;text-align:right;">Quantity</th>
-                <th style="width:90px;text-align:right;">Rate (₹)</th>
-                <th style="width:100px;text-align:right;">Subtotal</th>
-                <th style="width:40px;text-align:center;"></th>
-              </tr>
-            </thead>
-            <tbody id="order-items-tbody"></tbody>
-          </table>
+        <div style="max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:6px;background:var(--surface);">
+          <div id="order-items-host"></div>
         </div>
         <div style="display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:8px;padding:6px 12px;background:var(--surface-sunken);border-radius:6px;">
           <span style="font-size:12px;color:var(--muted);font-weight:600;">Estimated Order Value:</span>
@@ -1795,7 +1525,12 @@ function openPlaceOrderRequestModal(root, preselectedSku = null) {
   `;
 
   openModal(modalHtml);
-  renderItemsTable();
+  itemTable = orderLines(document.getElementById('order-items-host'), {
+    lines: preset?.lines || (preselectedSku ? [{ itemId: preselectedSku, qty: '', rate: '' }] : []),
+    vendorId: preset?.vendorId || '',
+    onTotal: (text) => { document.getElementById('order-summary-total').textContent = text; },
+  });
+  document.getElementById('modal-order-vendor').addEventListener('change', (e) => itemTable.setVendor(e.target.value));
 
   // Populate vendor and café dropdowns
   (async () => {
@@ -1803,26 +1538,22 @@ function openPlaceOrderRequestModal(root, preselectedSku = null) {
     const cafeSelect = document.getElementById('modal-order-cafe');
 
     try {
-      const res = await apiGet('/api/v1/vendors?limit=100');
+      const res = await apiGet('/vendors?limit=100');
       const vendors = res?.success && Array.isArray(res.data?.vendors) ? res.data.vendors : [];
       vendorSelect.innerHTML = '<option value="">-- Select vendor --</option>' +
-        vendors.map((v) => `<option value="${v.vendorId}">${v.vendorId} · ${v.name || 'Unknown Vendor'}</option>`).join('');
+        vendors.map((v) => `<option value="${v.vendorId}" ${v.vendorId === preset?.vendorId ? 'selected' : ''}>${escP(v.name || v.vendorId)}</option>`).join('');
     } catch (_err) {
       vendorSelect.innerHTML = '<option value="">-- Select vendor (load failed) --</option>';
     }
 
-    const cafes = Array.isArray(state.cafes) ? state.cafes : [];
+    const cafes = await cafeList().catch(() => []);
     cafeSelect.innerHTML = '<option value="">-- Select café --</option>' +
       cafes.map((c) => {
         const id = c.cafeId || c.id || c.code;
-        return `<option value="${id}">${id} · ${c.name || 'Outlet'}</option>`;
+        return `<option value="${id}">${escP(c.name || id)}</option>`;
       }).join('');
 
-    // Pre-select the user's assigned café if only one exists
-    if (cafes.length === 1 && cafeSelect) {
-      const id = cafes[0].cafeId || cafes[0].id || cafes[0].code;
-      cafeSelect.value = id;
-    }
+    cafeSelect.value = preset?.cafeId || state.currentCafeId || (cafes.length === 1 ? cafes[0].cafeId : '') || '';
   })();
 
   const radioToday = document.getElementById('timing-opt-today');
@@ -1866,16 +1597,6 @@ function openPlaceOrderRequestModal(root, preselectedSku = null) {
     }
   });
 
-  document.getElementById('btn-add-order-item')?.addEventListener('click', () => {
-    orderItems.push({
-      itemId: 'ITM-CREAM-01',
-      baseUnit: 'pack',
-      qty: 10,
-      unitPriceRupees: 120,
-    });
-    renderItemsTable();
-  });
-
   document.getElementById('modal-order-cancel')?.addEventListener('click', closeModal);
 
   async function handleOrderSubmission(submitDirectly = true) {
@@ -1885,21 +1606,19 @@ function openPlaceOrderRequestModal(root, preselectedSku = null) {
     const deliveryDate = dateInput?.value || selectedDeliveryDate;
 
     if (!vendorId || !cafeId) {
-      showToast('Vendor ID and Café ID are required.', 'coral');
+      showToast('Choose the vendor and the café.', 'coral');
       return;
     }
 
-    if (!orderItems.length || orderItems.some((i) => !i.itemId || Number(i.qty) <= 0)) {
-      showToast('Please provide valid items and quantities greater than zero.', 'coral');
-      return;
-    }
+    const rows = itemTable.lines();
+    if (!rows) return;
 
     try {
-      const lineItems = orderItems.map((i) => ({
-        itemId: i.itemId.toUpperCase(),
-        orderedQuantityBase: Number(i.qty),
-        unitPricePaisa: Math.round(Number(i.unitPriceRupees || 0) * 100),
-        baseUnit: i.baseUnit || 'units',
+      const lineItems = rows.map((row) => ({
+        itemId: row.itemId,
+        orderedQuantityBase: row.quantity,
+        unitPricePaisa: row.pricePaisa,
+        baseUnit: row.baseUnit,
       }));
 
       const payload = {
@@ -1945,79 +1664,10 @@ function openEditOrderModal(root, po) {
   const currentItems = (po.lineItems || []).map((li) => ({
     itemId: li.itemId,
     name: li.itemNameSnapshot || li.itemId,
-    baseUnit: li.baseUnit || 'units',
+    unit: li.baseUnit || 'units',
     qty: li.orderedQuantityBase,
-    unitPriceRupees: (li.unitPricePaisa || 0) / 100,
+    rate: (li.unitPricePaisa || 0) / 100,
   }));
-
-  let editItems = currentItems.length > 0 ? [...currentItems] : [
-    { itemId: 'ITM-MILK-01', baseUnit: 'liter', qty: 10, unitPriceRupees: 60 }
-  ];
-
-  function renderEditItemsTable() {
-    const tbody = document.getElementById('edit-items-tbody');
-    const totalEl = document.getElementById('edit-summary-total');
-    if (!tbody) return;
-
-    let grandTotal = 0;
-    tbody.innerHTML = editItems.map((it, idx) => {
-      const lineSubtotal = (Number(it.qty) || 0) * (Number(it.unitPriceRupees) || 0);
-      grandTotal += lineSubtotal;
-
-      return `
-        <tr data-edit-idx="${idx}">
-          <td style="padding:6px 8px;">
-            <input type="text" class="input" data-field="itemId" style="font-size:11.5px;padding:4px 8px;width:100%;" value="${it.itemId}">
-          </td>
-          <td style="padding:6px 8px;">
-            <select class="select" data-field="baseUnit" style="font-size:11.5px;padding:4px 6px;">
-              <option value="liter" ${it.baseUnit === 'liter' ? 'selected' : ''}>liter</option>
-              <option value="kg" ${it.baseUnit === 'kg' ? 'selected' : ''}>kg</option>
-              <option value="pack" ${it.baseUnit === 'pack' ? 'selected' : ''}>pack</option>
-              <option value="box" ${it.baseUnit === 'box' ? 'selected' : ''}>box</option>
-              <option value="units" ${it.baseUnit === 'units' ? 'selected' : ''}>units</option>
-            </select>
-          </td>
-          <td style="padding:6px 8px;">
-            <input type="number" class="input" data-field="qty" min="1" step="any" style="font-size:11.5px;padding:4px 8px;width:75px;text-align:right;" value="${it.qty}">
-          </td>
-          <td style="padding:6px 8px;">
-            <input type="number" class="input" data-field="unitPriceRupees" min="0" step="any" style="font-size:11.5px;padding:4px 8px;width:85px;text-align:right;" value="${it.unitPriceRupees}">
-          </td>
-          <td style="padding:6px 8px;text-align:right;font-weight:700;color:var(--ink);">
-            ₹${lineSubtotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
-          </td>
-          <td style="padding:6px 8px;text-align:center;">
-            ${editItems.length > 1 ? `
-              <button class="btn btn-sm btn-ghost btn-remove-edit-item" data-idx="${idx}" style="padding:2px 6px;color:var(--coral, #ef4444);font-size:12px;" type="button">✕</button>
-            ` : '—'}
-          </td>
-        </tr>
-      `;
-    }).join('');
-
-    if (totalEl) {
-      totalEl.textContent = '₹' + grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-    }
-
-    tbody.querySelectorAll('input, select').forEach((el) => {
-      el.addEventListener('input', (e) => {
-        const row = e.target.closest('tr');
-        const idx = Number(row.dataset.editIdx);
-        const field = e.target.dataset.field;
-        editItems[idx][field] = e.target.value;
-        renderEditItemsTable();
-      });
-    });
-
-    tbody.querySelectorAll('.btn-remove-edit-item').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number(btn.dataset.idx);
-        editItems.splice(idx, 1);
-        renderEditItemsTable();
-      });
-    });
-  }
 
   const modalHtml = `
     <div style="display:flex;flex-direction:column;gap:14px;width:100%;max-width:660px;">
@@ -2048,29 +1698,16 @@ function openEditOrderModal(root, po) {
         </div>
         <div>
           <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Delivery Timing / Type</label>
-          <input type="text" id="modal-edit-timing" class="input" style="font-size:12px;width:100%;" value="${po.timingType || 'NEXT_DAY'}" placeholder="SAME_DAY / NEXT_DAY">
+          <select id="modal-edit-timing" class="select" style="font-size:12px;width:100%;">${[['SAME_DAY', 'Same day'], ['NEXT_DAY', 'Next day'], ['CUSTOM', 'Another date']].map(([v, t]) => `<option value="${v}" ${v === (po.timingType || 'NEXT_DAY') ? 'selected' : ''}>${t}</option>`).join('')}</select>
         </div>
       </div>
 
       <div>
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
           <label style="font-size:11.5px;font-weight:700;color:var(--ink);">Items &amp; Quantities to Rectify</label>
-          <button class="btn btn-sm btn-ghost" id="btn-add-edit-item" style="font-size:11px;color:var(--accent);font-weight:700;" type="button">+ Add Line</button>
         </div>
         <div style="max-height:200px;overflow-y:auto;border:1px solid var(--line);border-radius:6px;background:var(--surface);">
-          <table class="glass-table" style="width:100%;font-size:11px;margin:0;">
-            <thead>
-              <tr style="background:var(--surface-sunken);">
-                <th>Item / SKU</th>
-                <th style="width:85px;">Unit</th>
-                <th style="width:80px;text-align:right;">Quantity</th>
-                <th style="width:90px;text-align:right;">Rate (₹)</th>
-                <th style="width:100px;text-align:right;">Subtotal</th>
-                <th style="width:40px;text-align:center;"></th>
-              </tr>
-            </thead>
-            <tbody id="edit-items-tbody"></tbody>
-          </table>
+          <div id="edit-items-host"></div>
         </div>
         <div style="display:flex;justify-content:flex-end;align-items:center;gap:10px;margin-top:6px;padding:4px 10px;background:var(--surface-sunken);border-radius:4px;">
           <span style="font-size:12px;color:var(--muted);font-weight:600;">Updated Total:</span>
@@ -2095,11 +1732,10 @@ function openEditOrderModal(root, po) {
   `;
 
   openModal(modalHtml);
-  renderEditItemsTable();
-
-  document.getElementById('btn-add-edit-item')?.addEventListener('click', () => {
-    editItems.push({ itemId: 'ITM-NEW-01', baseUnit: 'units', qty: 1, unitPriceRupees: 100 });
-    renderEditItemsTable();
+  const itemTable = orderLines(document.getElementById('edit-items-host'), {
+    lines: currentItems,
+    vendorId: po.vendorId,
+    onTotal: (text) => { document.getElementById('edit-summary-total').textContent = text; },
   });
 
   document.getElementById('modal-edit-cancel')?.addEventListener('click', closeModal);
@@ -2111,19 +1747,17 @@ function openEditOrderModal(root, po) {
       return;
     }
 
-    if (!editItems.length || editItems.some((i) => !i.itemId || Number(i.qty) <= 0)) {
-      showToast('Please ensure all items have valid SKUs and positive quantities.', 'coral');
-      return;
-    }
+    const rows = itemTable.lines();
+    if (!rows) return;
 
     const expectedDeliveryDate = document.getElementById('modal-edit-date')?.value || po.expectedDeliveryDate;
     const timingType = document.getElementById('modal-edit-timing')?.value || po.timingType;
 
-    const lineItems = editItems.map((i) => ({
-      itemId: i.itemId.toUpperCase(),
-      orderedQuantityBase: Number(i.qty),
-      unitPricePaisa: Math.round(Number(i.unitPriceRupees || 0) * 100),
-      baseUnit: i.baseUnit || 'units',
+    const lineItems = rows.map((row) => ({
+      itemId: row.itemId,
+      orderedQuantityBase: row.quantity,
+      unitPricePaisa: row.pricePaisa,
+      baseUnit: row.baseUnit,
     }));
 
     try {
@@ -2140,112 +1774,6 @@ function openEditOrderModal(root, po) {
       await loadProcurementOverview(root);
     } catch (err) {
       showToast(err.message || 'Failed to edit order', 'coral');
-    }
-  });
-}
-
-function openNewRequisitionModal(root) {
-  const modalHtml = `
-    <div style="display:flex;flex-direction:column;gap:14px;width:100%;max-width:480px;">
-      <h2 style="font-size:16px;font-weight:800;color:var(--ink);margin:0;">Create Purchase Requisition</h2>
-      <p style="font-size:12px;color:var(--muted);margin:-8px 0 0 0;">Submit internal demand for approval</p>
-
-      <div>
-        <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Requisition Title *</label>
-        <input type="text" id="modal-prq-title" class="input" style="font-size:12px;width:100%;" placeholder="e.g. Specialty Syrups Restock for Patio Cafe">
-      </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div>
-          <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Café *</label>
-          <input type="text" id="modal-prq-cafe" class="input" style="font-size:12px;width:100%;" value="${state.currentCafeId || state.selectedCafeId || ''}" placeholder="e.g. Cafe ID">
-        </div>
-        <div>
-          <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Estimated Amount (₹)</label>
-          <input type="number" id="modal-prq-amount" class="input" style="font-size:12px;width:100%;" value="25000">
-        </div>
-      </div>
-
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
-        <button class="btn btn-ghost" id="modal-prq-cancel" style="font-size:12px;" type="button">Cancel</button>
-        <button class="btn btn-primary" id="modal-prq-submit" style="font-size:12px;font-weight:700;" type="button">Submit Request</button>
-      </div>
-    </div>
-  `;
-
-  openModal(modalHtml);
-
-  document.getElementById('modal-prq-cancel')?.addEventListener('click', closeModal);
-  document.getElementById('modal-prq-submit')?.addEventListener('click', async () => {
-    const title = document.getElementById('modal-prq-title')?.value;
-    const cafeId = document.getElementById('modal-prq-cafe')?.value;
-    const amount = Number(document.getElementById('modal-prq-amount')?.value);
-
-    if (!title) {
-      showToast('Title is required.', 'coral');
-      return;
-    }
-
-    try {
-      await apiPost('/procurement/requisitions', {
-        title,
-        cafeId,
-        estimatedAmountPaise: Math.round(amount * 100),
-      });
-      closeModal();
-      showToast('Requisition submitted for approval.', 'mint');
-      await renderActiveTab(root);
-    } catch (err) {
-      showToast(err.message || 'Failed to submit requisition', 'coral');
-    }
-  });
-}
-
-function openNewRfqModal(root) {
-  const modalHtml = `
-    <div style="display:flex;flex-direction:column;gap:14px;width:100%;max-width:480px;">
-      <h2 style="font-size:16px;font-weight:800;color:var(--ink);margin:0;">Create Request for Quotation (RFQ)</h2>
-      <p style="font-size:12px;color:var(--muted);margin:-8px 0 0 0;">Initiate competitive sourcing across suppliers</p>
-
-      <div>
-        <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">RFQ Title *</label>
-        <input type="text" id="modal-rfq-title" class="input" style="font-size:12px;width:100%;" placeholder="e.g. Q4 Eco Packaging Bulk Sourcing">
-      </div>
-
-      <div>
-        <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Submission Deadline *</label>
-        <input type="date" id="modal-rfq-deadline" class="input" style="font-size:12px;width:100%;" value="2026-08-31">
-      </div>
-
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
-        <button class="btn btn-ghost" id="modal-rfq-cancel" style="font-size:12px;" type="button">Cancel</button>
-        <button class="btn btn-primary" id="modal-rfq-submit" style="font-size:12px;font-weight:700;" type="button">Publish RFQ</button>
-      </div>
-    </div>
-  `;
-
-  openModal(modalHtml);
-
-  document.getElementById('modal-rfq-cancel')?.addEventListener('click', closeModal);
-  document.getElementById('modal-rfq-submit')?.addEventListener('click', async () => {
-    const title = document.getElementById('modal-rfq-title')?.value;
-    const deadline = document.getElementById('modal-rfq-deadline')?.value;
-
-    if (!title || !deadline) {
-      showToast('Title and Deadline are required.', 'coral');
-      return;
-    }
-
-    try {
-      await apiPost('/procurement/rfqs', {
-        title,
-        deadline,
-      });
-      closeModal();
-      showToast('RFQ published to vendors.', 'mint');
-      await renderActiveTab(root);
-    } catch (err) {
-      showToast(err.message || 'Failed to create RFQ', 'coral');
     }
   });
 }
@@ -2273,6 +1801,16 @@ function openVerifyDeliveryModal(root, po) {
     lotNumber: '',
   }));
 
+  const shortageBadge = (missing) => `${missing > 0 ? `
+              <span class="badge" style="background:#fee2e2;color:#b91c1c;font-weight:800;font-size:11px;">
+                ⚠️ ${missing} Short
+              </span>
+            ` : `
+              <span class="badge" style="background:rgba(16,185,129,0.12);color:#047857;font-size:10px;">
+                ✓ Full
+              </span>
+            `}`;
+
   function renderDeliveryTable() {
     const tbody = document.getElementById('verify-delivery-tbody');
     if (!tbody) return;
@@ -2296,16 +1834,8 @@ function openVerifyDeliveryModal(root, po) {
           <td style="padding:6px 8px;">
             <input type="number" class="input del-accepted-input" min="0" step="any" style="font-size:11.5px;padding:4px 6px;width:70px;text-align:right;border-color:var(--mint);" value="${d.acceptedQty}">
           </td>
-          <td style="padding:6px 8px;text-align:right;">
-            ${missing > 0 ? `
-              <span class="badge" style="background:#fee2e2;color:#b91c1c;font-weight:800;font-size:11px;">
-                ⚠️ ${missing} Short
-              </span>
-            ` : `
-              <span class="badge" style="background:rgba(16,185,129,0.12);color:#047857;font-size:10px;">
-                ✓ Full
-              </span>
-            `}
+          <td class="del-short" style="padding:6px 8px;text-align:right;">
+            ${shortageBadge(missing)}
           </td>
           <td style="padding:6px 8px;">
             <input type="text" class="input del-reason-input" style="font-size:11px;padding:4px 6px;width:100%;${missing > 0 && !d.discrepancyReason ? 'border-color:#ef4444;background:#fff5f5;' : ''}" value="${d.discrepancyReason}" placeholder="${missing > 0 ? 'Explain shortage reason (mandatory)' : 'Optional notes'}">
@@ -2314,20 +1844,29 @@ function openVerifyDeliveryModal(root, po) {
       `;
     }).join('');
 
+    // Only the shortage is redrawn while typing, so the box keeps the cursor.
+    const showShortage = (idx) => {
+      const d = deliveries[idx];
+      d.missingQty = Math.max(0, d.orderedQty - d.acceptedQty);
+      const row = tbody.querySelector(`[data-del-idx="${idx}"]`);
+      row.querySelector('.del-short').innerHTML = shortageBadge(d.missingQty);
+      row.querySelector('.del-reason-input').placeholder = d.missingQty > 0 ? 'Explain shortage reason (mandatory)' : 'Optional notes';
+    };
+
     tbody.querySelectorAll('.del-delivered-input').forEach((input, idx) => {
       input.addEventListener('input', (e) => {
-        deliveries[idx].deliveredQty = Number(e.target.value) || 0;
-        if (deliveries[idx].acceptedQty > deliveries[idx].deliveredQty) {
-          deliveries[idx].acceptedQty = deliveries[idx].deliveredQty;
-        }
-        renderDeliveryTable();
+        const d = deliveries[idx];
+        d.deliveredQty = Number(e.target.value) || 0;
+        d.acceptedQty = Math.min(d.orderedQty, d.deliveredQty);
+        tbody.querySelector(`[data-del-idx="${idx}"] .del-accepted-input`).value = d.acceptedQty;
+        showShortage(idx);
       });
     });
 
     tbody.querySelectorAll('.del-accepted-input').forEach((input, idx) => {
       input.addEventListener('input', (e) => {
         deliveries[idx].acceptedQty = Number(e.target.value) || 0;
-        renderDeliveryTable();
+        showShortage(idx);
       });
     });
 
@@ -2913,16 +2452,7 @@ async function loadPoDocuments(po, countOnly = false) {
           confirmVariant: 'coral',
           onConfirm: async () => {
             try {
-              const res = await fetch(`/api/v1/procurement/orders/${po.purchaseOrderId}/documents/${btn.dataset.archiveDoc}`, {
-                method: 'DELETE',
-                headers: {
-                  'Content-Type': 'application/json',
-                  ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
-                },
-                body: JSON.stringify({ reason: 'Archived by user action' }),
-              });
-              const json = await res.json();
-              if (!res.ok) throw new Error(json?.error?.message || 'Archive failed');
+              await apiDelete(`/procurement/orders/${po.purchaseOrderId}/documents/${btn.dataset.archiveDoc}`, { body: { reason: 'Archived by user action' } });
               showToast('Document archived successfully.', 'mint');
               loadPoDocuments(po);
             } catch (err) {
@@ -2974,6 +2504,10 @@ async function loadPoMatching(po) {
           <ul style="margin:4px 0 0 16px;padding:0;color:var(--coral, #ef4444);">
             ${match.discrepancies.map((d) => (d.issues || []).map((iss) => `<li>${iss}</li>`).join('')).join('')}
           </ul>
+        </div>
+      ` : match.reconciliationStatus !== 'MATCHED' ? `
+        <div style="background:var(--surface);padding:8px 10px;border-radius:4px;font-size:12px;color:var(--ink);">
+          Nothing to compare yet. Attach the supplier's invoice under Vendor Bills &amp; Docs.
         </div>
       ` : `
         <div style="background:rgba(16,185,129,0.06);border:1px solid rgba(16,185,129,0.2);padding:8px 10px;border-radius:4px;font-size:11px;color:var(--mint, #10b981);">
@@ -3191,18 +2725,7 @@ function openAttachPoDocumentModal(root, po, onAttached) {
       formData.append('vehicleRef', document.getElementById('attach-doc-vehicle')?.value || '');
       formData.append('linkedGrn', document.getElementById('attach-doc-grn')?.value || '');
 
-      const response = await fetch(`/api/v1/procurement/orders/${po.purchaseOrderId}/documents`, {
-        method: 'POST',
-        headers: {
-          ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
-        },
-        body: formData,
-      });
-
-      const res = await response.json();
-      if (!response.ok) {
-        throw new Error(res?.error?.message || 'Failed to attach document.');
-      }
+      const res = await apiUpload(`/procurement/orders/${po.purchaseOrderId}/documents`, formData);
 
       const warnings = res?.data?.warnings || [];
       if (warnings.length > 0) {
@@ -3262,16 +2785,7 @@ function openReplacePoDocumentModal(po, documentId, onReplaced) {
       formData.append('file', file);
       formData.append('changeReason', reason);
 
-      const response = await fetch(`/api/v1/procurement/orders/${po.purchaseOrderId}/documents/${documentId}/replace-version`, {
-        method: 'POST',
-        headers: {
-          ...(state.token ? { Authorization: `Bearer ${state.token}` } : {}),
-        },
-        body: formData,
-      });
-
-      const res = await response.json();
-      if (!response.ok) throw new Error(res?.error?.message || 'Failed to replace version');
+      await apiUpload(`/procurement/orders/${po.purchaseOrderId}/documents/${documentId}/replace-version`, formData);
 
       showToast('Document version superseded and updated successfully.', 'mint');
       closeModal();
@@ -3364,16 +2878,6 @@ async function openHealthModal(root) {
   }
 }
 
-function openNewBlanketAgreementModal(root) {
-  openModal({
-    title: 'Blanket agreement',
-    saveLabel: 'Close',
-    maxWidth: '480px',
-    body: `<p style="margin:0;font-size:13px"><span class="badge">Not connected</span> The server has no route to create a blanket purchase agreement yet, so nothing is created here. Contract rates are managed in Catalogue &amp; Pricing and the Supplier Matrix.</p>`,
-    onSave: () => true,
-  });
-}
-
 async function openTrackInboundModal(root) {
   let asns = [];
   try {
@@ -3423,182 +2927,6 @@ async function openTrackInboundModal(root) {
   });
 }
 
-function openCreateAsnModal(root) {
-  const modalHtml = `
-    <div style="display:flex;flex-direction:column;gap:14px;width:100%;max-width:520px;">
-      <h2 style="font-size:16px;font-weight:800;color:var(--ink);margin:0;">Create Advance Shipping Notice (ASN)</h2>
-      <p style="font-size:12px;color:var(--muted);margin:-8px 0 0 0;">Record vendor shipment details against an authorized PO</p>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div>
-          <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">PO Number *</label>
-          <input type="text" id="modal-asn-po" class="input" style="font-size:12px;width:100%;" placeholder="e.g. PO-...">
-        </div>
-        <div>
-          <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Vendor Reference # *</label>
-          <input type="text" id="modal-asn-vendor-ref" class="input" style="font-size:12px;width:100%;" placeholder="e.g. VASN-001">
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div>
-          <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Carrier / Transporter</label>
-          <input type="text" id="modal-asn-carrier" class="input" style="font-size:12px;width:100%;" placeholder="e.g. BlueDart Logistics">
-        </div>
-        <div>
-          <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Vehicle / Tracking #</label>
-          <input type="text" id="modal-asn-vehicle" class="input" style="font-size:12px;width:100%;" placeholder="e.g. KL-11-BV-1234">
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div>
-          <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Expected Arrival Date *</label>
-          <input type="date" id="modal-asn-eta" class="input" style="font-size:12px;width:100%;" value="${new Date(Date.now() + 86400000).toISOString().slice(0, 10)}">
-        </div>
-        <div>
-          <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Shipped Qty *</label>
-          <input type="number" id="modal-asn-qty" class="input" style="font-size:12px;width:100%;" value="25" min="1">
-        </div>
-      </div>
-
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
-        <button class="btn btn-ghost" id="modal-asn-cancel" style="font-size:12px;" type="button">Cancel</button>
-        <button class="btn btn-primary" id="modal-asn-submit" style="font-size:12px;font-weight:700;" type="button">Dispatch ASN</button>
-      </div>
-    </div>
-  `;
-
-  openModal(modalHtml);
-  document.getElementById('modal-asn-cancel')?.addEventListener('click', closeModal);
-  document.getElementById('modal-asn-submit')?.addEventListener('click', async () => {
-    const purchaseOrderId = document.getElementById('modal-asn-po')?.value?.trim();
-    const vendorReference = document.getElementById('modal-asn-vendor-ref')?.value?.trim();
-    const carrier = document.getElementById('modal-asn-carrier')?.value?.trim();
-    const vehicleNumber = document.getElementById('modal-asn-vehicle')?.value?.trim();
-    const expectedArrivalDate = document.getElementById('modal-asn-eta')?.value;
-    const shippedQuantity = Number(document.getElementById('modal-asn-qty')?.value) || 0;
-
-    if (!purchaseOrderId || !vendorReference || shippedQuantity <= 0) {
-      showToast('Please provide valid PO Number, Vendor Reference, and Shipped Quantity.', 'coral');
-      return;
-    }
-
-    try {
-      const payload = {
-        purchaseOrderId,
-        vendorReference,
-        carrier,
-        vehicleNumber,
-        expectedArrivalDate,
-        lineItems: [
-          {
-            shippedQuantity,
-            unitOfMeasure: 'units',
-          }
-        ],
-      };
-      const res = await apiPost('/procurement/asns', payload);
-      closeModal();
-      showToast(`ASN ${res?.data?.asn?.asnNumber || 'dispatched'} recorded successfully.`, 'mint');
-      const inner = document.querySelector('#proc-submodule-inner-content');
-      if (inner) await renderDeliveriesSubtab(root, inner);
-    } catch (err) {
-      showToast(err.message || 'Failed to create ASN', 'coral');
-    }
-  });
-}
-
-function openDirectGrnModal(root) {
-  const modalHtml = `
-    <div style="display:flex;flex-direction:column;gap:14px;width:100%;max-width:500px;">
-      <h2 style="font-size:16px;font-weight:800;color:var(--ink);margin:0;">Dock Intake &amp; Goods Receipt Note (GRN)</h2>
-      <p style="font-size:12px;color:var(--muted);margin:-8px 0 0 0;">Inspect and receive raw material delivery at cafe dock</p>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div>
-          <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">PO Number *</label>
-          <input type="text" id="modal-dgrn-po" class="input" style="font-size:12px;width:100%;" placeholder="e.g. PO-...">
-        </div>
-        <div>
-          <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Delivery Challan # *</label>
-          <input type="text" id="modal-dgrn-dc" class="input" style="font-size:12px;width:100%;" placeholder="e.g. DC-99124">
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div>
-          <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Received Qty *</label>
-          <input type="number" id="modal-dgrn-qty" class="input" style="font-size:12px;width:100%;" value="25" min="1">
-        </div>
-        <div>
-          <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Accepted Qty *</label>
-          <input type="number" id="modal-dgrn-accepted" class="input" style="font-size:12px;width:100%;" value="25" min="0">
-        </div>
-      </div>
-
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-        <div>
-          <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Dock Temperature (°C)</label>
-          <input type="number" step="0.1" id="modal-dgrn-temp" class="input" style="font-size:12px;width:100%;" placeholder="e.g. 4.0">
-        </div>
-        <div>
-          <label style="font-size:11px;font-weight:700;color:var(--muted);display:block;margin-bottom:4px;">Batch Lot #</label>
-          <input type="text" id="modal-dgrn-lot" class="input" style="font-size:12px;width:100%;" placeholder="e.g. LOT-2026-A">
-        </div>
-      </div>
-
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
-        <button class="btn btn-ghost" id="modal-dgrn-cancel" style="font-size:12px;" type="button">Cancel</button>
-        <button class="btn btn-primary" id="modal-dgrn-submit" style="font-size:12px;font-weight:700;" type="button">Complete Intake</button>
-      </div>
-    </div>
-  `;
-
-  openModal(modalHtml);
-  document.getElementById('modal-dgrn-cancel')?.addEventListener('click', closeModal);
-  document.getElementById('modal-dgrn-submit')?.addEventListener('click', async () => {
-    const poId = document.getElementById('modal-dgrn-po')?.value?.trim();
-    const dc = document.getElementById('modal-dgrn-dc')?.value?.trim();
-    const receivedQty = Number(document.getElementById('modal-dgrn-qty')?.value) || 0;
-    const acceptedQty = Number(document.getElementById('modal-dgrn-accepted')?.value) || 0;
-    const rejectedQty = Math.max(0, receivedQty - acceptedQty);
-    const tempVal = document.getElementById('modal-dgrn-temp')?.value;
-    const temp = tempVal ? Number(tempVal) : null;
-    const lotNumber = document.getElementById('modal-dgrn-lot')?.value?.trim();
-
-    if (!poId || !dc || receivedQty <= 0) {
-      showToast('Please provide valid PO Number, Delivery Challan, and Received Quantity.', 'coral');
-      return;
-    }
-
-    try {
-      const payload = {
-        purchaseOrderId: poId,
-        deliveryNoteNumber: dc,
-        receivedItems: [
-          {
-            receivedQuantity: receivedQty,
-            acceptedQuantity: acceptedQty,
-            rejectedQuantity: rejectedQty,
-            lotNumber: lotNumber || undefined,
-          }
-        ],
-        temperatureChecks: temp !== null ? [{ location: 'DOCK', temperatureCelsius: temp, rulePassed: temp <= 8 }] : [],
-        dockNotes: `Dock intake with challan ${dc}`,
-      };
-
-      const res = await apiPost('/procurement/grns', payload);
-      closeModal();
-      showToast(`GRN ${res?.data?.grnId || 'created'} generated successfully.`, 'mint');
-      const inner = document.querySelector('#proc-submodule-inner-content');
-      if (inner) await renderReceivingSubtab(root, inner);
-    } catch (err) {
-      showToast(err.message || 'Failed to record Goods Receipt', 'coral');
-    }
-  });
-}
-
 function openAddSupplierModal(root) {
   openModal({
     title: 'Register an approved supplier',
@@ -3606,16 +2934,6 @@ function openAddSupplierModal(root) {
     maxWidth: '480px',
     body: `<p style="margin:0;font-size:13px">Suppliers are registered in <b>Vendors &amp; Catalogue</b>, where GSTIN, bank details and compliance checks are validated by the server. Nothing is saved from this screen.</p>`,
     onSave: () => { navigate('vendors'); return true; },
-  });
-}
-
-function openNewReturnModal(root) {
-  openModal({
-    title: 'Return to vendor',
-    saveLabel: 'Close',
-    maxWidth: '480px',
-    body: `<p style="margin:0;font-size:13px"><span class="badge">Not connected</span> The server has no route to create a return-to-vendor record or debit note yet, so nothing is created here. Record the rejected quantity when you verify the delivery (Receiving &amp; GRN), and raise the debit note with Finance.</p>`,
-    onSave: () => true,
   });
 }
 

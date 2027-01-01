@@ -11,7 +11,7 @@
 
 const mongoose = require('mongoose');
 
-const SESSION_STATUSES = ['ACTIVE', 'BILLED', 'CLOSED', 'CANCELLED'];
+const SESSION_STATUSES = ['ACTIVE', 'BILLED', 'CLOSED', 'CANCELLED', 'MERGED'];
 
 const tableOrderLineItemSchema = new mongoose.Schema(
   {

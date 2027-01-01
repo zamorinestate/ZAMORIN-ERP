@@ -4,11 +4,13 @@
 // Replenishment • Transfers • Lots • Expiry • FEFO • Reservations • Wastage • Counts
 // Recall • Recipe Consumption • Valuation • Item 360 • Integrity • Audit
 // =============================================================================
+import { picker } from "../../utils/pickers.js";
 import { exportTable } from "../../utils/exportFile.js";
 import { apiGet, apiPost, apiPatch } from "../../apiClient.js";
 import { state } from "../../state.js";
 import { showToast, openModal, renderCafeContextStrip, renderChildHeader, renderModuleErrorState } from "../../components.js";
 import { navigate } from "../../router.js";
+const escHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 import { renderStockFreezeTab, renderProductionYieldTab } from "./inventoryPhase2.js";
 
 let activeTab = "overview";
@@ -126,6 +128,81 @@ export function wireInventory(root, subroute) {
 
   renderCurrentWorkspace(workspaceWrap);
   loadInventoryOverview(workspaceWrap);
+}
+
+const pickQty = (n) => Number(Number(n || 0).toFixed(3));
+
+async function loadRecentReceipts(wrap) {
+  const body = wrap.querySelector("#tbody-recent-receipts");
+  if (!body) return;
+  try {
+    const [lotRes, itemRes] = await Promise.all([apiGet("/inventory/lots"), apiGet("/inventory/items")]);
+    const items = new Map((itemRes?.items || []).map((item) => [item.itemId, item]));
+    const lots = [...(lotRes?.lots || [])].sort((a, b) => String(b.receivedAt || b.createdAt).localeCompare(String(a.receivedAt || a.createdAt))).slice(0, 15);
+    const all = lotRes?.lots || [];
+    showKpis(wrap, "#kpi-receipts", [
+      ["Batches received today", all.filter((l) => istDay(l.receivedAt || l.createdAt) === istDay()).length, ""],
+      ["Received in 7 days", all.filter((l) => istDay(l.receivedAt || l.createdAt) >= plusDays(-7)).length, "batches"],
+      ["On hold", all.filter((l) => l.status === "QUARANTINED").length, "batches waiting for a decision"],
+    ]);
+    body.innerHTML = lots.length ? lots.map((lot) => `
+      <tr style="border-bottom:1px solid var(--line);">
+        <td style="padding:10px 12px;"><strong>${escHtml(lot.lotId)}</strong><br><span style="font-size:12px; color:var(--muted);">${escHtml(lot.supplierLot || "")}</span></td>
+        <td style="padding:10px 12px;"><strong>${escHtml(items.get(lot.itemId)?.name || lot.itemId)}</strong><br><span style="font-size:12px; color:var(--muted);">${escHtml(cachedCafes.find((c) => c.cafeId === lot.cafeId)?.name || lot.cafeId)}</span></td>
+        <td style="padding:10px 12px; font-size:12px; color:var(--muted);">${escHtml(lot.storageLocation || "")}</td>
+        <td style="padding:10px 12px; text-align:right; font-weight:700;">${pickQty(lot.initialQuantity ?? lot.quantityBase)} ${escHtml(items.get(lot.itemId)?.baseUnit || "")}</td>
+        <td style="padding:10px 12px; text-align:center;"><span class="z-badge ${lot.status === "AVAILABLE" ? "z-badge-success" : "z-badge-warning"}" style="font-size:12px;">${escHtml(String(lot.status || "").toLowerCase())}</span></td>
+      </tr>`).join("") : '<tr><td colspan="5" style="padding:24px; text-align:center; color:var(--muted);">No goods received yet.</td></tr>';
+  } catch (err) {
+    body.innerHTML = `<tr><td colspan="5" role="alert" style="padding:16px;">Recent receipts could not be loaded. ${escHtml(err?.message || "")}</td></tr>`;
+  }
+}
+
+async function loadRecentWastage(wrap) {
+  const body = wrap.querySelector("#tbody-recent-wastage");
+  if (!body) return;
+  const reasonText = (code) => String(code || "").toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+  const setText = (id, value) => { const el = wrap.querySelector(id); if (el) el.textContent = value; };
+  try {
+    const rows = (await apiGet("/inventory/wastage"))?.wastage || [];
+    const since = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    const recent = rows.filter((row) => new Date(row.createdAt).getTime() >= since);
+    const counts = {};
+    recent.forEach((row) => { counts[row.reasonCode] = (counts[row.reasonCode] || 0) + 1; });
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1])[0];
+    setText("#waste-kpi-value", `₹${(recent.reduce((sum, row) => sum + (row.estimatedValuePaisa || 0), 0) / 100).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`);
+    setText("#waste-kpi-reason", top ? reasonText(top[0]) : "None");
+    setText("#waste-kpi-count", recent.length);
+    body.innerHTML = rows.length ? rows.slice(0, 20).map((row) => `
+      <tr style="border-bottom:1px solid var(--line);">
+        <td style="padding:10px 12px;"><strong>${escHtml(row.wastageId)}</strong><br><span style="font-size:12px; color:var(--muted);">${new Date(row.createdAt).toLocaleString("en-IN", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</span></td>
+        <td style="padding:10px 12px;"><strong>${escHtml(row.itemName)}</strong><br><span style="font-size:12px; color:var(--muted);">${escHtml(cachedCafes.find((c) => c.cafeId === row.cafeId)?.name || row.cafeId)}</span></td>
+        <td style="padding:10px 12px; text-align:center;">${escHtml(reasonText(row.reasonCode))}</td>
+        <td style="padding:10px 12px; text-align:right; font-weight:700;">${pickQty(row.quantityBase)} ${escHtml(row.baseUnit)}</td>
+        <td style="padding:10px 12px; text-align:center;"><span class="z-badge z-badge-neutral" style="font-size:12px;">Taken off stock</span></td>
+      </tr>`).join("") : '<tr><td colspan="5" style="padding:24px; text-align:center; color:var(--muted);">No wastage recorded yet.</td></tr>';
+  } catch (err) {
+    setText("#waste-kpi-value", "-"); setText("#waste-kpi-reason", "-"); setText("#waste-kpi-count", "-");
+    body.innerHTML = `<tr><td colspan="5" role="alert" style="padding:16px;">The wastage log could not be loaded. ${escHtml(err?.message || "")}</td></tr>`;
+  }
+}
+
+function showKpis(wrap, id, cards) {
+  const strip = wrap.querySelector(id);
+  if (!strip) return;
+  strip.innerHTML = cards.map(([label, value, note]) => `
+    <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
+      <div style="font-size:12px; font-weight:700; color:var(--muted);">${escHtml(label)}</div>
+      <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">${escHtml(value)}</div>
+      <div style="font-size:12px; color:var(--muted); margin-top:2px;">${escHtml(note || "")}</div>
+    </div>`).join("");
+}
+const istDay = (value) => new Date(value || Date.now()).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+const plusDays = (days) => istDay(Date.now() + days * 86400000);
+
+function showLoadError(container, what, err) {
+  if (!container) return;
+  container.innerHTML = `<div role="alert" class="z-card" style="padding:16px; border:1px solid var(--line); border-left:4px solid var(--danger); font-size:14px;">${what} could not be loaded. ${escHtml(err?.message || "")} Use Refresh or open this page again.</div>`;
 }
 
 async function loadInventoryOverview(wrap) {
@@ -428,7 +505,6 @@ async function renderStockLevelsTab(wrap) {
   await loadStockLevelsData(wrap, cafeId);
 }
 
-const DEFAULT_STOCK_ITEMS = [];
 
 async function loadStockLevelsData(wrap, cafeId) {
   const tableWrap = wrap.querySelector("#stock-levels-table-container");
@@ -437,19 +513,17 @@ async function loadStockLevelsData(wrap, cafeId) {
 
   const targetCafeId = cafeId || cachedCafes[0]?.cafeId || state.user?.primaryCafeId || "";
   let stockList = [];
-  let isOfflineFallback = false;
 
   try {
     const res = await apiGet(`/inventory/cafes/${targetCafeId}/stock`);
     if (res?.stock && Array.isArray(res.stock) && res.stock.length > 0) {
       stockList = res.stock;
     } else {
-      stockList = DEFAULT_STOCK_ITEMS;
+      stockList = [];
     }
   } catch (err) {
-    console.warn("Stock Levels API unavailable, falling back to local snapshot:", err);
-    stockList = DEFAULT_STOCK_ITEMS;
-    isOfflineFallback = true;
+    showLoadError(tableWrap, "Stock levels", err);
+    return;
   }
 
   if (activeCategoryFilter !== "ALL") {
@@ -464,15 +538,6 @@ async function loadStockLevelsData(wrap, cafeId) {
   }
 
   tableWrap.innerHTML = `
-    ${isOfflineFallback ? `
-      <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(180,83,9,0.08); border:1px solid rgba(180,83,9,0.2); border-radius:var(--radius-sm, 8px); padding:8px 14px; margin-bottom:14px; font-size:12px; color:var(--ink);">
-        <div style="display:flex; align-items:center; gap:6px;">
-          <span>⚡</span>
-          <span><strong>Offline Preview Mode:</strong> Showing verified stock ledger snapshot.</span>
-        </div>
-        <button id="btn-sync-live-stock" class="z-btn z-btn-ghost z-btn-xs" style="font-size:11px; font-weight:700; color:var(--bronze-600);">Retry Sync ↻</button>
-      </div>
-    ` : ''}
     <div style="overflow-x:auto;">
       <table class="z-data-table" style="width:100%; border-collapse:collapse; font-size:13px;">
         <thead>
@@ -616,7 +681,6 @@ async function renderGlobalItemsTab(wrap) {
   await loadGlobalItemsData(wrap);
 }
 
-const DEFAULT_GLOBAL_ITEMS = [];
 
 async function loadGlobalItemsData(wrap) {
   const container = wrap.querySelector("#global-items-table-container");
@@ -625,10 +689,10 @@ async function loadGlobalItemsData(wrap) {
   let items = [];
   try {
     const res = await apiGet("/inventory/items");
-    items = res?.items || DEFAULT_GLOBAL_ITEMS;
+    items = res?.items || [];
   } catch (err) {
-    console.warn("Global items API offline, using fallback catalogue:", err);
-    items = DEFAULT_GLOBAL_ITEMS;
+    showLoadError(container, "The item list", err);
+    return;
   }
 
   if (searchQuery.trim()) {
@@ -769,12 +833,12 @@ async function renderReplenishmentTab(wrap) {
   const sweepBtn = wrap.querySelector("#btn-run-replenishment-sweep");
   if (sweepBtn) {
     sweepBtn.addEventListener("click", async () => {
-      const targetCafe = selectedCafeFilter && selectedCafeFilter !== "ALL" ? selectedCafeFilter : (state.user?.primaryCafeId || "");
+      const targetCafe = selectedCafeFilter && selectedCafeFilter !== "ALL" ? selectedCafeFilter : (state.user?.role === "MASTER" ? "ALL" : (state.user?.primaryCafeId || state.user?.assignedCafeIds?.[0] || cachedCafes[0]?.cafeId || ""));
       sweepBtn.disabled = true;
       sweepBtn.innerHTML = `<span class="spinner" style="width:13px; height:13px;"></span> Evaluating...`;
       try {
         const res = await apiPost("/inventory/replenishment/evaluate", { cafeId: targetCafe });
-        showToast(`Replenishment sweep completed for ${targetCafe}!`, "success");
+        showToast(targetCafe === "ALL" ? "Stock needs checked for every café." : "Stock needs checked.", "success");
         await loadReplenishmentData(wrap);
       } catch (err) {
         showToast(`Sweep failed: ${err.message}`, "error");
@@ -817,8 +881,8 @@ async function loadReplenishmentData(wrap) {
     recs = Array.isArray(res?.recommendations) ? res.recommendations : [];
     loadedRecommendationsCache = recs;
   } catch (err) {
-    console.warn("Replenishment API offline, using cached or fallback:", err.message);
-    recs = loadedRecommendationsCache || [];
+    showLoadError(container, "Reorder suggestions", err);
+    return;
   }
 
   // Filter by search query
@@ -1040,13 +1104,14 @@ function showReplenishmentExplanationModal(rec) {
 
   openModal({
     title: `Replenishment Calculation: ${rec.itemSnapshot?.name || rec.itemId}`,
-    contentHtml,
-    actionsHtml: `<button class="z-btn z-btn-secondary z-btn-sm" onclick="document.querySelector('#global-modal')?.close()">Close</button>`,
+    body: contentHtml,
+    maxWidth: "640px",
+    showSave: false,
+    cancelLabel: "Close",
   });
 }
 
 // ── 5. Receipts & Put-Away ───────────────────────────────────────────────────
-const DEFAULT_RECENT_RECEIPTS = [];
 
 async function renderReceiptsTab(wrap) {
   await loadCafesList();
@@ -1062,25 +1127,7 @@ async function renderReceiptsTab(wrap) {
       })}
 
       <!-- STAT STRIP -->
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Today's Received Qty</div>
-          <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">0 <span style="font-size:13px; font-weight:600; color:var(--muted);">Units</span></div>
-          <div style="font-size:11.5px; color:#059669; font-weight:600; margin-top:2px;">● 0 Purchase Orders Cleared</div>
-        </div>
-
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Storage Bin Utilization</div>
-          <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">0.0% <span style="font-size:13px; font-weight:600; color:var(--muted);">Capacity</span></div>
-          <div style="font-size:11.5px; color:var(--bronze-600); font-weight:600; margin-top:2px;">Main Store • Cold Store • Bar Counter</div>
-        </div>
-
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">FEFO Lot Traceability</div>
-          <div style="font-size:22px; font-weight:800; color:#059669; font-family:var(--font-heading); margin-top:4px;">100% <span style="font-size:13px; font-weight:600; color:var(--muted);">Tagged</span></div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Zero untagged intake batches</div>
-        </div>
-      </div>
+      <div id="kpi-receipts" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;"></div>
 
       <!-- 2-COLUMN MAIN WORKSPACE -->
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:18px; align-items:start;">
@@ -1101,8 +1148,8 @@ async function renderReceiptsTab(wrap) {
                 </select>
               </div>
               <div>
-                <label class="z-form-label" style="font-size:12px; font-weight:700; color:var(--ink);">Item SKU / Code</label>
-                <input type="text" id="inp-receipt-item" name="itemId" class="z-input" placeholder="e.g. ITEM-1001" required style="width:100%; font-family:var(--font-mono); font-weight:600;">
+                <label class="z-form-label" style="font-size:12px; font-weight:700; color:var(--ink);">Item</label>
+                ${picker("item", { id: "inp-receipt-item", name: "itemId", required: true })}
               </div>
             </div>
 
@@ -1162,29 +1209,7 @@ async function renderReceiptsTab(wrap) {
                 </tr>
               </thead>
               <tbody id="tbody-recent-receipts">
-                ${DEFAULT_RECENT_RECEIPTS.length === 0 ? `
-                  <tr>
-                    <td colspan="5" style="padding:24px; text-align:center; color:var(--muted); font-size:12.5px;">
-                      No recent goods receipts recorded.
-                    </td>
-                  </tr>
-                ` : DEFAULT_RECENT_RECEIPTS.map((r) => `
-                  <tr style="border-bottom:1px solid var(--line);">
-                    <td style="padding:10px 12px;">
-                      <strong style="font-family:var(--font-mono); color:var(--bronze-600);">${r.grnId}</strong><br>
-                      <span style="font-size:11px; font-family:var(--font-mono); color:var(--muted);">${r.supplierLot}</span>
-                    </td>
-                    <td style="padding:10px 12px;">
-                      <strong style="color:var(--ink);">${r.itemName}</strong><br>
-                      <span style="font-size:11.5px; color:var(--muted); font-weight:600;">${r.cafeId}</span>
-                    </td>
-                    <td style="padding:10px 12px; font-size:12px; color:var(--muted);">${r.storageLocation}</td>
-                    <td style="padding:10px 12px; text-align:right; font-weight:700; font-family:var(--font-mono); color:#059669;">+${r.quantity} ${r.baseUnit}</td>
-                    <td style="padding:10px 12px; text-align:center;">
-                      <span class="z-badge z-badge-success" style="font-size:11px; font-weight:700;">✓ VERIFIED</span>
-                    </td>
-                  </tr>
-                `).join("")}
+                <tr><td colspan="5" style="padding:24px; text-align:center; color:var(--muted);">Loading...</td></tr>
               </tbody>
             </table>
           </div>
@@ -1207,6 +1232,8 @@ async function renderReceiptsTab(wrap) {
       if (inpLot) inpLot.value = lot;
     });
   });
+
+  loadRecentReceipts(wrap);
 
   const form = wrap.querySelector("#form-receive-goods");
   if (form) {
@@ -1235,34 +1262,13 @@ async function renderReceiptsTab(wrap) {
         return;
       }
 
-      // Add to live log table
-      const tbody = wrap.querySelector("#tbody-recent-receipts");
-      if (tbody) {
-        const newRow = document.createElement("tr");
-        newRow.style.borderBottom = "1px solid var(--line)";
-        newRow.innerHTML = `
-          <td style="padding:10px 12px;">
-            <strong style="font-family:var(--font-mono); color:var(--bronze-600);">GRN-${Date.now().toString().slice(-4)}</strong><br>
-            <span style="font-size:11px; font-family:var(--font-mono); color:var(--muted);">${supplierLot}</span>
-          </td>
-          <td style="padding:10px 12px;">
-            <strong style="color:var(--ink);">${itemId}</strong><br>
-            <span style="font-size:11.5px; color:var(--muted); font-weight:600;">${cafeId}</span>
-          </td>
-          <td style="padding:10px 12px; font-size:12px; color:var(--muted);">${storageLocation}</td>
-          <td style="padding:10px 12px; text-align:right; font-weight:700; font-family:var(--font-mono); color:#059669;">+${quantity} Units</td>
-          <td style="padding:10px 12px; text-align:center;">
-            <span class="z-badge z-badge-success" style="font-size:11px; font-weight:700;">✓ VERIFIED</span>
-          </td>
-        `;
-        tbody.prepend(newRow);
-      }
+      form.reset();
+      loadRecentReceipts(wrap);
     });
   }
 }
 
 // ── 6. Stock Movement Ledger ─────────────────────────────────────────────────
-const DEFAULT_MOVEMENTS = [];
 
 let movementCafeFilter = "ALL";
 let movementTypeFilter = "ALL";
@@ -1288,25 +1294,7 @@ async function renderMovementsTab(wrap) {
       })}
 
       <!-- STAT STRIP -->
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Today's Transactions</div>
-          <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">0 <span style="font-size:13px; font-weight:600; color:var(--muted);">Events</span></div>
-          <div style="font-size:11.5px; color:#059669; font-weight:600; margin-top:2px;">● 0 Inbound • 0 Outbound</div>
-        </div>
-
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Net Inflow Movement</div>
-          <div style="font-size:22px; font-weight:800; color:#059669; font-family:var(--font-heading); margin-top:4px;">0 <span style="font-size:13px; font-weight:600; color:var(--muted);">Units</span></div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Net stock movement balance</div>
-        </div>
-
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Ledger Invariance Integrity</div>
-          <div style="font-size:22px; font-weight:800; color:#059669; font-family:var(--font-heading); margin-top:4px;">100% <span style="font-size:13px; font-weight:600; color:var(--muted);">Audited</span></div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Zero negative drift violations</div>
-        </div>
-      </div>
+      <div id="kpi-movements" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;"></div>
 
       <div class="z-card" style="padding:18px;">
         <!-- TOOLBAR & FILTERS -->
@@ -1371,14 +1359,20 @@ async function loadMovementsData(wrap) {
   let movements = [];
   try {
     const res = await apiGet("/inventory/movements");
-    movements = res?.movements && res.movements.length > 0 ? res.movements : DEFAULT_MOVEMENTS;
+    movements = res.movements || [];
   } catch (err) {
-    console.warn("Movements API offline, using fallback movements ledger:", err);
-    movements = DEFAULT_MOVEMENTS;
+    showLoadError(container, "Stock movements", err);
+    return;
   }
 
   // Filter client-side
   let filtered = [...movements];
+  const today = movements.filter((m) => istDay(m.performedAt || m.createdAt) === istDay());
+  showKpis(wrap, "#kpi-movements", [
+    ["Stock movements today", today.length, movements.length >= 100 ? "From the latest 100 movements" : ""],
+    ["Stock in today", today.filter((m) => m.quantityBase > 0).length, "movements"],
+    ["Stock out today", today.filter((m) => m.quantityBase < 0).length, "movements"],
+  ]);
   if (movementCafeFilter !== "ALL") {
     filtered = filtered.filter((m) => m.cafeId === movementCafeFilter);
   }
@@ -1429,14 +1423,14 @@ async function loadMovementsData(wrap) {
                   m.movementType === "INTERNAL_TRANSFER" ? "z-badge-accent" :
                   m.movementType === "WASTAGE_EXPIRED" ? "z-badge-danger" : "z-badge-warning"
                 }" style="font-weight:700;">
-                  ${m.movementType}
+                  ${String(m.movementType || '').replace(/_/g, ' ').toLowerCase()}
                 </span>
               </td>
               <td style="padding:10px 12px; text-align:right; font-weight:700; font-family:var(--font-mono); color:${m.quantityBase > 0 ? "#059669" : "var(--danger)"};">
-                ${m.quantityBase > 0 ? "+" : ""}${m.quantityBase} ${m.unit || ''}
+                ${m.quantityBase > 0 ? "+" : ""}${pickQty(m.quantityBase)} ${m.baseUnit || m.unit || ''}
               </td>
-              <td style="padding:10px 12px; text-align:right; font-weight:700; font-family:var(--font-mono); color:var(--ink);">${m.balanceAfterBase} ${m.unit || ''}</td>
-              <td style="padding:10px 12px; font-size:12px; color:var(--muted);">${m.reason || '—'}</td>
+              <td style="padding:10px 12px; text-align:right; font-weight:700; font-family:var(--font-mono); color:var(--ink);">${pickQty(m.balanceAfterBase)} ${m.baseUnit || m.unit || ''}</td>
+              <td style="padding:10px 12px; font-size:12px; color:var(--muted);">${escHtml(m.reason || '—')}</td>
             </tr>
           `).join("")}
         </tbody>
@@ -1458,7 +1452,6 @@ async function loadMovementsData(wrap) {
 }
 
 // ── 7. Lots & FEFO Expiry ────────────────────────────────────────────────────
-const DEFAULT_LOTS = [];
 
 let lotsCafeFilter = "ALL";
 let lotsStatusFilter = "ALL";
@@ -1477,25 +1470,7 @@ async function renderLotsExpiryTab(wrap) {
       })}
 
       <!-- STAT STRIP -->
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Active Monitored Lots</div>
-          <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">0 <span style="font-size:13px; font-weight:600; color:var(--muted);">Batch Lots</span></div>
-          <div style="font-size:11.5px; color:#059669; font-weight:600; margin-top:2px;">● Full Supplier Traceability</div>
-        </div>
-
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Near Expiry Alert (&lt; 7 Days)</div>
-          <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">0 <span style="font-size:13px; font-weight:600; color:var(--muted);">Batch Lots</span></div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Zero near-expiry exposure risks</div>
-        </div>
-
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">FEFO Routing Status</div>
-          <div style="font-size:22px; font-weight:800; color:#059669; font-family:var(--font-heading); margin-top:4px;">ACTIVE</div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Oldest lots depleted first at POS</div>
-        </div>
-      </div>
+      <div id="kpi-lots" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;"></div>
 
       <div class="z-card" style="padding:18px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:12px;">
@@ -1547,13 +1522,19 @@ async function loadLotsData(wrap) {
   let lots = [];
   try {
     const res = await apiGet("/inventory/lots");
-    lots = res?.lots && res.lots.length > 0 ? res.lots : DEFAULT_LOTS;
+    lots = res.lots || [];
   } catch (err) {
-    console.warn("Lots API offline, using fallback lots dataset:", err);
-    lots = DEFAULT_LOTS;
+    showLoadError(container, "Batches", err);
+    return;
   }
 
   let filtered = [...lots];
+  const live = lots.filter((l) => l.status === "AVAILABLE" && l.quantityBase > 0);
+  showKpis(wrap, "#kpi-lots", [
+    ["Expired, still in stock", live.filter((l) => l.expiryDate < istDay()).length, "batches to check and throw away"],
+    ["Expiring in 7 days", live.filter((l) => l.expiryDate >= istDay() && l.expiryDate <= plusDays(7)).length, "batches to use first"],
+    ["Batches in stock", live.length, "Sales use the oldest expiry first"],
+  ]);
   if (lotsCafeFilter !== "ALL") {
     filtered = filtered.filter((l) => l.cafeId === lotsCafeFilter);
   }
@@ -1585,7 +1566,7 @@ async function loadLotsData(wrap) {
               </td>
               <td style="padding:10px 12px; font-size:12px; font-family:var(--font-mono); color:var(--muted);">${l.supplierLot || '—'}</td>
               <td style="padding:10px 12px; font-weight:600; color:var(--ink);">${l.expiryDate}</td>
-              <td style="padding:10px 12px; text-align:right; font-weight:700; font-family:var(--font-mono); color:#059669;">${l.quantityBase} ${l.unit || ''}</td>
+              <td style="padding:10px 12px; text-align:right; font-weight:700; font-family:var(--font-mono); color:#059669;">${pickQty(l.quantityBase)} ${l.baseUnit || l.unit || ''}</td>
               <td style="padding:10px 12px; text-align:center;">
                 <span class="z-badge ${l.status === "AVAILABLE" ? "z-badge-success" : l.status === "RECALL_HOLD" ? "z-badge-danger" : "z-badge-warning"}" style="font-weight:700;">
                   ${l.status}
@@ -1600,7 +1581,6 @@ async function loadLotsData(wrap) {
 }
 
 // ── 8. Inter-Café Transfers ──────────────────────────────────────────────────
-const DEFAULT_TRANSFERS = [];
 
 let transferStatusFilter = "ALL";
 
@@ -1623,25 +1603,7 @@ async function renderTransfersTab(wrap) {
       })}
 
       <!-- STAT STRIP -->
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Active In-Transit Stock</div>
-          <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">0 <span style="font-size:13px; font-weight:600; color:var(--muted);">Units In-Transit</span></div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">No active transit transfers</div>
-        </div>
-
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Pending Dispatch Requests</div>
-          <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">0 <span style="font-size:13px; font-weight:600; color:var(--muted);">Orders</span></div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">No dispatch orders pending</div>
-        </div>
-
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Transfer Invariance Audit</div>
-          <div style="font-size:22px; font-weight:800; color:#059669; font-family:var(--font-heading); margin-top:4px;">100% <span style="font-size:13px; font-weight:600; color:var(--muted);">Reconciled</span></div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Zero lost or orphan transit shipments</div>
-        </div>
-      </div>
+      <div id="kpi-transfers" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;"></div>
 
       <div class="z-card" style="padding:18px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:12px;">
@@ -1685,13 +1647,19 @@ async function loadTransfersData(wrap) {
   let transfers = [];
   try {
     const res = await apiGet("/inventory/transfers");
-    transfers = res?.transfers && res.transfers.length > 0 ? res.transfers : DEFAULT_TRANSFERS;
+    transfers = res.transfers || [];
   } catch (err) {
-    console.warn("Transfers API offline, using fallback transfer orders:", err);
-    transfers = DEFAULT_TRANSFERS;
+    showLoadError(container, "Transfers", err);
+    return;
   }
 
   let filtered = [...transfers];
+  const count = (...states) => transfers.filter((t) => states.includes(t.status)).length;
+  showKpis(wrap, "#kpi-transfers", [
+    ["Waiting to be sent", count("REQUESTED", "APPROVED"), "transfers"],
+    ["On the way", count("DISPATCHED", "IN_TRANSIT"), "transfers"],
+    ["Received", count("RECEIVED", "COMPLETED"), "transfers"],
+  ]);
   if (transferStatusFilter !== "ALL") {
     filtered = filtered.filter((t) => t.status === transferStatusFilter);
   }
@@ -1720,8 +1688,8 @@ async function loadTransfersData(wrap) {
                 <strong style="color:var(--ink);">${t.itemName || t.itemId}</strong><br>
                 <span style="font-size:11.5px; font-family:var(--font-mono); color:var(--muted);">${t.itemId}</span>
               </td>
-              <td style="padding:10px 12px; text-align:right; font-family:var(--font-mono);">${t.requestedQty} ${t.unit || ''}</td>
-              <td style="padding:10px 12px; text-align:right; font-weight:700; font-family:var(--font-mono); color:var(--ink);">${t.dispatchedQty ? `${t.dispatchedQty} ${t.unit || ''}` : '—'}</td>
+              <td style="padding:10px 12px; text-align:right; font-family:var(--font-mono);">${t.requestedQty} ${t.baseUnit || t.unit || ''}</td>
+              <td style="padding:10px 12px; text-align:right; font-weight:700; font-family:var(--font-mono); color:var(--ink);">${t.dispatchedQty ? `${t.dispatchedQty} ${t.baseUnit || t.unit || ''}` : '—'}</td>
               <td style="padding:10px 12px; text-align:center;">
                 <span class="z-badge ${t.status === "COMPLETED" ? "z-badge-success" : t.status === "IN_TRANSIT" ? "z-badge-accent" : "z-badge-warning"}" style="font-weight:700;">
                   ${t.status}
@@ -1745,11 +1713,6 @@ async function loadTransfersData(wrap) {
       try {
         await apiPost(`/inventory/transfers/${id}/dispatch`, {});
         showToast(`Transfer ${id} dispatched and marked in-transit.`, "success");
-        const item = DEFAULT_TRANSFERS.find((t) => t.transferId === id);
-        if (item) {
-          item.status = "IN_TRANSIT";
-          item.dispatchedQty = item.requestedQty;
-        }
         loadTransfersData(wrap);
       } catch (err) {
         showToast(err?.message || `Failed to dispatch transfer ${id}`, "coral");
@@ -1763,10 +1726,6 @@ async function loadTransfersData(wrap) {
       try {
         await apiPost(`/inventory/transfers/${id}/receive`, {});
         showToast(`Transfer ${id} received at destination café.`, "success");
-        const item = DEFAULT_TRANSFERS.find((t) => t.transferId === id);
-        if (item) {
-          item.status = "COMPLETED";
-        }
         loadTransfersData(wrap);
       } catch (err) {
         showToast(err?.message || `Failed to receive transfer ${id}`, "coral");
@@ -1776,7 +1735,6 @@ async function loadTransfersData(wrap) {
 }
 
 // ── 9. Reservations Tab ──────────────────────────────────────────────────────
-const DEFAULT_RESERVATIONS = [];
 
 async function renderReservationsTab(wrap) {
   wrap.innerHTML = `
@@ -1797,25 +1755,7 @@ async function renderReservationsTab(wrap) {
       })}
 
       <!-- STAT STRIP -->
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Active Demand Allocations</div>
-          <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">3 <span style="font-size:13px; font-weight:600; color:var(--muted);">Reservations</span></div>
-          <div style="font-size:11.5px; color:#059669; font-weight:600; margin-top:2px;">● Catering &amp; Institutional Events</div>
-        </div>
-
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Total Earmarked Stock</div>
-          <div style="font-size:22px; font-weight:800; color:var(--bronze-600); font-family:var(--font-heading); margin-top:4px;">23 <span style="font-size:13px; font-weight:600; color:var(--muted);">Units Locked</span></div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Protected from POS recipe depletion</div>
-        </div>
-
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Auto-Expiry Guard</div>
-          <div style="font-size:22px; font-weight:800; color:#059669; font-family:var(--font-heading); margin-top:4px;">ENABLED</div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Unclaimed holds auto-release at 48h</div>
-        </div>
-      </div>
+      <div id="kpi-reservations" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;"></div>
 
       <div class="z-card" style="padding:18px;">
         <div style="margin-bottom:14px;">
@@ -1843,11 +1783,18 @@ async function loadReservationsData(wrap) {
   let reservations = [];
   try {
     const res = await apiGet("/inventory/reservations");
-    reservations = res?.reservations && res.reservations.length > 0 ? res.reservations : DEFAULT_RESERVATIONS;
+    reservations = res.reservations || [];
   } catch (err) {
-    console.warn("Reservations API offline, using fallback reservations:", err);
-    reservations = DEFAULT_RESERVATIONS;
+    showLoadError(container, "Reservations", err);
+    return;
   }
+
+  const held = reservations.filter((r) => r.status === "ACTIVE");
+  showKpis(wrap, "#kpi-reservations", [
+    ["Active reservations", held.length, "Kept aside, not available for sale"],
+    ["Items kept aside", new Set(held.map((r) => r.itemId)).size, ""],
+    ["Released or used", reservations.length - held.length, ""],
+  ]);
 
   container.innerHTML = `
     <div style="overflow-x:auto;">
@@ -1873,7 +1820,7 @@ async function loadReservationsData(wrap) {
                 <span style="font-size:11.5px; color:var(--muted); font-weight:600;">${r.cafeId}</span>
               </td>
               <td style="padding:10px 12px; text-align:center;"><span class="z-badge z-badge-neutral" style="font-weight:700;">${r.reservationType}</span> ${r.demandReferenceId ? `<br><small style="color:var(--muted); font-family:var(--font-mono);">${r.demandReferenceId}</small>` : ''}</td>
-              <td style="padding:10px 12px; text-align:right; font-weight:700; font-family:var(--font-mono); color:#059669;">${r.reservedQty} ${r.unit || ''}</td>
+              <td style="padding:10px 12px; text-align:right; font-weight:700; font-family:var(--font-mono); color:#059669;">${r.reservedQty} ${r.baseUnit || r.unit || ''}</td>
               <td style="padding:10px 12px; font-size:12px; color:var(--muted);">${new Date(r.expiresAt).toLocaleDateString()}</td>
               <td style="padding:10px 12px; text-align:center;"><span class="z-badge ${r.status === "ACTIVE" ? "z-badge-success" : "z-badge-neutral"}" style="font-weight:700;">${r.status}</span></td>
               <td style="padding:10px 12px; text-align:right;">
@@ -1892,10 +1839,6 @@ async function loadReservationsData(wrap) {
       try {
         await apiPost(`/inventory/reservations/${id}/release`, {});
         showToast(`Reservation ${id} released. Available stock restored.`, "success");
-        const item = DEFAULT_RESERVATIONS.find((r) => r.reservationId === id);
-        if (item) {
-          item.status = "RELEASED";
-        }
         loadReservationsData(wrap);
       } catch (err) {
         showToast(err?.message || `Failed to release reservation ${id}`, "coral");
@@ -1905,7 +1848,6 @@ async function loadReservationsData(wrap) {
 }
 
 // ── 10. Cycle Counts & Stocktake ─────────────────────────────────────────────
-const DEFAULT_COUNTS = [];
 
 async function renderCountsTab(wrap) {
   wrap.innerHTML = `
@@ -1926,25 +1868,7 @@ async function renderCountsTab(wrap) {
       })}
 
       <!-- STAT STRIP -->
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Counts Pending Approval</div>
-          <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">0 <span style="font-size:13px; font-weight:600; color:var(--muted);">Batches</span></div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">No unreviewed stocktake batches</div>
-        </div>
-
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Items Audited (Current Period)</div>
-          <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">0 <span style="font-size:13px; font-weight:600; color:var(--muted);">SKUs</span></div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Awaiting cycle count execution</div>
-        </div>
-
-        <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Average Variance Rate</div>
-          <div style="font-size:22px; font-weight:800; color:#059669; font-family:var(--font-heading); margin-top:4px;">0.0% <span style="font-size:13px; font-weight:600; color:var(--muted);">Shrinkage</span></div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Well within statutory tolerance</div>
-        </div>
-      </div>
+      <div id="kpi-counts" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;"></div>
 
       <div class="z-card" style="padding:18px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:12px;">
@@ -1975,11 +1899,18 @@ async function loadCountsData(wrap) {
   let counts = [];
   try {
     const res = await apiGet("/inventory/counts");
-    counts = res?.counts && res.counts.length > 0 ? res.counts : DEFAULT_COUNTS;
+    counts = res.counts || [];
   } catch (err) {
-    console.warn("Counts API offline, using fallback cycle counts:", err);
-    counts = DEFAULT_COUNTS;
+    showLoadError(container, "Stock counts", err);
+    return;
   }
+
+  const month = istDay().slice(0, 7);
+  showKpis(wrap, "#kpi-counts", [
+    ["Waiting for approval", counts.filter((c) => c.status === "SUBMITTED").length, "stock counts"],
+    ["Waiting for a recount", counts.filter((c) => c.status === "RECOUNT_REQUIRED").length, "stock counts"],
+    ["Posted this month", counts.filter((c) => c.status === "POSTED" && istDay(c.createdAt).startsWith(month)).length, "stock counts"],
+  ]);
 
   container.innerHTML = `
     <div style="overflow-x:auto;">
@@ -2023,10 +1954,6 @@ async function loadCountsData(wrap) {
       try {
         await apiPost(`/inventory/counts/${id}/approve`, {});
         showToast(`Cycle count ${id} approved and stock ledger adjusted.`, "success");
-        const item = DEFAULT_COUNTS.find((c) => c.countId === id);
-        if (item) {
-          item.status = "POSTED";
-        }
         loadCountsData(wrap);
       } catch (err) {
         showToast(err?.message || `Failed to approve count ${id}`, "coral");
@@ -2036,7 +1963,6 @@ async function loadCountsData(wrap) {
 }
 
 // ── 11. Wastage & Adjustments ────────────────────────────────────────────────
-const DEFAULT_RECENT_WASTAGE = [];
 
 async function renderWastageTab(wrap) {
   await loadCafesList();
@@ -2054,21 +1980,19 @@ async function renderWastageTab(wrap) {
       <!-- STAT STRIP -->
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
         <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Current Spoilage Rate</div>
-          <div style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">0.00% <span style="font-size:13px; font-weight:600; color:var(--muted);">of Sales</span></div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">● Target &lt; 1.5%</div>
+          <div style="font-size:12px; font-weight:700; color:var(--muted);">Value written off</div>
+          <div id="waste-kpi-value" style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">...</div>
+          <div style="font-size:12px; color:var(--muted); margin-top:2px;">Last 30 days</div>
         </div>
-
         <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Primary Reason Code</div>
-          <div style="font-size:20px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">None Logged</div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">0 recorded incidents</div>
+          <div style="font-size:12px; font-weight:700; color:var(--muted);">Most common reason</div>
+          <div id="waste-kpi-reason" style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">...</div>
+          <div style="font-size:12px; color:var(--muted); margin-top:2px;">Last 30 days</div>
         </div>
-
         <div class="z-card" style="padding:14px 16px; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius-card, 12px); box-shadow:var(--shadow-xs);">
-          <div style="font-size:11.5px; font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.5px;">Double-Entry Ledger Status</div>
-          <div style="font-size:22px; font-weight:800; color:#059669; font-family:var(--font-heading); margin-top:4px;">BALANCED</div>
-          <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">Atomic COGS adjustments synced</div>
+          <div style="font-size:12px; font-weight:700; color:var(--muted);">Write-offs</div>
+          <div id="waste-kpi-count" style="font-size:22px; font-weight:800; color:var(--ink); font-family:var(--font-heading); margin-top:4px;">...</div>
+          <div style="font-size:12px; color:var(--muted); margin-top:2px;">Last 30 days</div>
         </div>
       </div>
 
@@ -2104,8 +2028,8 @@ async function renderWastageTab(wrap) {
                 </select>
               </div>
               <div>
-                <label class="z-form-label" style="font-size:12px; font-weight:700; color:var(--ink);">Item SKU / Code</label>
-                <input type="text" name="itemId" class="z-input" placeholder="e.g. ITEM-1001" required style="width:100%; font-family:var(--font-mono); font-weight:600;">
+                <label class="z-form-label" style="font-size:12px; font-weight:700; color:var(--ink);">Item</label>
+                ${picker("item", { name: "itemId", required: true })}
               </div>
             </div>
 
@@ -2162,25 +2086,7 @@ async function renderWastageTab(wrap) {
                 </tr>
               </thead>
               <tbody id="tbody-recent-wastage">
-                ${DEFAULT_RECENT_WASTAGE.map((w) => `
-                  <tr style="border-bottom:1px solid var(--line);">
-                    <td style="padding:10px 12px;">
-                      <strong style="font-family:var(--font-mono); color:var(--danger);">${w.writeoffId}</strong><br>
-                      <span style="font-size:11px; color:var(--muted);">${new Date(w.loggedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-                    </td>
-                    <td style="padding:10px 12px;">
-                      <strong style="color:var(--ink);">${w.itemName}</strong><br>
-                      <span style="font-size:11.5px; color:var(--muted); font-weight:600;">${w.cafeId}</span>
-                    </td>
-                    <td style="padding:10px 12px; text-align:center;">
-                      <span class="z-badge z-badge-warning" style="font-size:11px; font-weight:700;">${w.reasonCode}</span>
-                    </td>
-                    <td style="padding:10px 12px; text-align:right; font-weight:700; font-family:var(--font-mono); color:var(--danger);">${w.quantity} ${w.baseUnit}</td>
-                    <td style="padding:10px 12px; text-align:center;">
-                      <span class="z-badge z-badge-neutral" style="font-size:11px; font-weight:700;">DEDUCTED</span>
-                    </td>
-                  </tr>
-                `).join("")}
+                <tr><td colspan="5" style="padding:24px; text-align:center; color:var(--muted);">Loading...</td></tr>
               </tbody>
             </table>
           </div>
@@ -2200,6 +2106,8 @@ async function renderWastageTab(wrap) {
       if (sel) sel.value = reason;
     });
   });
+
+  loadRecentWastage(wrap);
 
   const form = wrap.querySelector("#form-log-wastage");
   if (form) {
@@ -2226,30 +2134,8 @@ async function renderWastageTab(wrap) {
         return;
       }
 
-      // Add to live wastage log
-      const tbody = wrap.querySelector("#tbody-recent-wastage");
-      if (tbody) {
-        const newRow = document.createElement("tr");
-        newRow.style.borderBottom = "1px solid var(--line)";
-        newRow.innerHTML = `
-          <td style="padding:10px 12px;">
-            <strong style="font-family:var(--font-mono); color:var(--danger);">WST-${Date.now().toString().slice(-4)}</strong><br>
-            <span style="font-size:11px; color:var(--muted);">Just now</span>
-          </td>
-          <td style="padding:10px 12px;">
-            <strong style="color:var(--ink);">${itemId}</strong><br>
-            <span style="font-size:11.5px; color:var(--muted); font-weight:600;">${cafeId}</span>
-          </td>
-          <td style="padding:10px 12px; text-align:center;">
-            <span class="z-badge z-badge-warning" style="font-size:11px; font-weight:700;">${reasonCode}</span>
-          </td>
-          <td style="padding:10px 12px; text-align:right; font-weight:700; font-family:var(--font-mono); color:var(--danger);">${quantity} Units</td>
-          <td style="padding:10px 12px; text-align:center;">
-            <span class="z-badge z-badge-neutral" style="font-size:11px; font-weight:700;">DEDUCTED</span>
-          </td>
-        `;
-        tbody.prepend(newRow);
-      }
+      form.reset();
+      loadRecentWastage(wrap);
     });
   }
 }
@@ -2284,7 +2170,6 @@ async function renderConsumptionVarianceTab(wrap) {
   await loadVarianceData(wrap);
 }
 
-const DEFAULT_VARIANCE = [];
 
 async function loadVarianceData(wrap) {
   const container = wrap.querySelector("#variance-table-container");
@@ -2293,10 +2178,10 @@ async function loadVarianceData(wrap) {
   let reports = [];
   try {
     const res = await apiGet("/inventory/consumption/variance");
-    reports = res?.varianceReport && res.varianceReport.length > 0 ? res.varianceReport : DEFAULT_VARIANCE;
+    reports = res.varianceReport || [];
   } catch (err) {
-    console.warn("Variance API offline, using fallback report:", err);
-    reports = DEFAULT_VARIANCE;
+    showLoadError(container, "The variance report", err);
+    return;
   }
 
   container.innerHTML = `
@@ -2326,7 +2211,7 @@ async function loadVarianceData(wrap) {
                 ${r.varianceQty > 0 ? "+" : ""}${r.varianceQty} ${r.baseUnit}
               </td>
               <td style="padding:10px 12px; text-align:right; font-weight:700; font-family:var(--font-mono); color:${r.variancePercent > 0 ? "var(--danger)" : "#059669"};">
-                ${r.variancePercent > 0 ? "+" : ""}${r.variancePercent}%
+                ${r.variancePercent === null ? "No sales use yet" : `${r.variancePercent > 0 ? "+" : ""}${r.variancePercent}%`}
               </td>
               <td style="padding:10px 12px; text-align:center;">
                 <span class="z-badge ${r.status === "NORMAL" ? "z-badge-success" : "z-badge-warning"}" style="font-weight:700;">
@@ -2377,7 +2262,6 @@ async function renderValuationTab(wrap) {
   await loadValuationData(wrap);
 }
 
-const DEFAULT_VALUATION = [];
 
 async function loadValuationData(wrap) {
   const container = wrap.querySelector("#valuation-table-container");
@@ -2386,10 +2270,10 @@ async function loadValuationData(wrap) {
   let rows = [];
   try {
     const res = await apiGet("/inventory/reports/valuation");
-    rows = res?.valuationRows && res.valuationRows.length > 0 ? res.valuationRows : DEFAULT_VALUATION;
+    rows = res.valuationRows || [];
   } catch (err) {
-    console.warn("Valuation API offline, using fallback valuation data:", err);
-    rows = DEFAULT_VALUATION;
+    showLoadError(container, "The stock value report", err);
+    return;
   }
 
   container.innerHTML = `
@@ -2475,7 +2359,6 @@ async function renderRecallsTab(wrap) {
   await loadRecallsData(wrap);
 }
 
-const DEFAULT_RECALLS = [];
 
 async function loadRecallsData(wrap) {
   const container = wrap.querySelector("#recalls-table-container");
@@ -2484,10 +2367,10 @@ async function loadRecallsData(wrap) {
   let recalls = [];
   try {
     const res = await apiGet("/inventory/recalls");
-    recalls = res?.data?.recalls || res?.recalls || DEFAULT_RECALLS;
+    recalls = res?.data?.recalls || res?.recalls || [];
   } catch (err) {
-    console.warn("Recalls API offline, using fallback recalls data:", err);
-    recalls = DEFAULT_RECALLS;
+    showLoadError(container, "Recalls", err);
+    return;
   }
 
   container.innerHTML = `
@@ -2503,7 +2386,7 @@ async function loadRecallsData(wrap) {
           </tr>
         </thead>
         <tbody>
-          ${recalls.length === 0 ? `<tr><td colspan="5" style="text-align:center; padding:24px; color:#059669; font-weight:600;">✓ Zero active food safety recalls. All inventory is safe for consumption.</td></tr>` : ''}
+          ${recalls.length === 0 ? `<tr><td colspan="5" style="text-align:center; padding:24px; color:#059669; font-weight:600;">No recalls recorded.</td></tr>` : ''}
           ${recalls.map((r) => `
             <tr style="border-bottom:1px solid var(--line);">
               <td style="padding:10px 12px; font-family:var(--font-mono); font-weight:700; color:var(--danger);">${r.recallId}</td>
@@ -2541,7 +2424,7 @@ async function renderIntegrityTab(wrap) {
       <div class="z-card" style="padding:18px;">
         <div style="margin-bottom:14px;">
           <h3 style="font-size:15.5px; font-weight:700; margin:0; color:var(--ink);">Inventory Integrity &amp; Sanity Audit</h3>
-          <p style="font-size:12.5px; color:var(--muted); margin:2px 0 0;">16-point automated verification for negative stock, orphan profiles, transfer leaks, and expired availability.</p>
+          <p style="font-size:12.5px; color:var(--muted); margin:2px 0 0;">Looks for stock below zero, transfers on the way for over 48 hours, expired batches still marked for sale, and counts waiting for a recount.</p>
         </div>
 
         <div id="integrity-table-container">
@@ -2565,13 +2448,8 @@ async function loadIntegrityData(wrap) {
   try {
     res = await apiGet("/inventory/integrity");
   } catch (err) {
-    console.warn("Integrity API offline, using verified audit state:", err);
-    res = {
-      status: "HEALTHY",
-      checksEvaluated: 16,
-      issuesFound: 0,
-      issues: [],
-    };
+    showLoadError(container, "The stock check", err);
+    return;
   }
 
   const issues = res?.issues || [];
@@ -2581,11 +2459,11 @@ async function loadIntegrityData(wrap) {
       <span class="z-badge ${res?.status === "HEALTHY" ? "z-badge-success" : res?.status === "CRITICAL" ? "z-badge-danger" : "z-badge-warning"}" style="font-size:12px; font-weight:700; padding:4px 10px;">
         SYSTEM STATUS: ${res?.status || "HEALTHY"}
       </span>
-      <span style="font-size:12.5px; color:var(--muted);">${res?.checksEvaluated || 16} checks evaluated • ${res?.issuesFound || 0} issues flagged</span>
+      <span style="font-size:12.5px; color:var(--muted);">${res?.checksEvaluated || 0} checks done • ${res?.issuesFound || 0} issues flagged</span>
     </div>
 
     <div style="display:flex; flex-direction:column; gap:8px;">
-      ${issues.length === 0 ? `<div class="z-card" style="padding:16px; background:var(--surface); border:1px solid var(--line); border-left:4px solid #059669; color:#059669; font-weight:600; font-size:13px;">✓ All 16 inventory integrity checks passed with zero discrepancies. Zero negative balances.</div>` : ''}
+      ${issues.length === 0 ? `<div class="z-card" style="padding:16px; background:var(--surface); border:1px solid var(--line); border-left:4px solid #059669; color:#059669; font-weight:600; font-size:13px;">✓ No problems found: no stock below zero, no late transfers, no expired batches still for sale, no counts waiting for a recount.</div>` : ''}
       ${issues.map((i) => `
         <div class="z-card" style="padding:12px 16px; background:var(--surface); border:1px solid var(--line); border-left:4px solid ${i.severity === "CRITICAL" ? "var(--danger)" : "var(--bronze-500)"};">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
@@ -2696,13 +2574,13 @@ async function openItem360Modal(itemId) {
               ${(data.recentMovements || []).slice(0, 8).map((m) => `
                 <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
                   <td style="padding:6px 8px;">${new Date(m.performedAt).toLocaleDateString()}</td>
-                  <td style="padding:6px 8px;"><span class="z-badge z-badge-dark" style="font-size:10.5px;">${m.movementType}</span></td>
+                  <td style="padding:6px 8px;"><span class="z-badge z-badge-dark" style="font-size:10.5px;">${String(m.movementType || '').replace(/_/g, ' ').toLowerCase()}</span></td>
                   <td style="padding:6px 8px;">${m.cafeId}</td>
                   <td style="padding:6px 8px; text-align:right; font-weight:700; color:${m.quantityBase > 0 ? "var(--color-accent-mint-bright)" : "var(--danger)"};">
                     ${m.quantityBase > 0 ? "+" : ""}${m.quantityBase}
                   </td>
                   <td style="padding:6px 8px; text-align:right; font-weight:700;">${m.balanceAfterBase}</td>
-                  <td style="padding:6px 8px; color:var(--muted);">${m.reason || '—'}</td>
+                  <td style="padding:6px 8px; color:var(--muted);">${escHtml(m.reason || '—')}</td>
                 </tr>
               `).join("")}
             </tbody>
@@ -2756,7 +2634,7 @@ function openAddGlobalItemModal(wrap) {
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
           <div>
             <label class="z-form-label" style="font-size:12px; font-weight:600;">Unit Cost (₹)</label>
-            <input type="number" name="unitCost" class="z-input" placeholder="₹" value="850" min="0">
+            <input type="number" name="unitCost" class="z-input" placeholder="0.00" min="0" step="0.01" required>
           </div>
           <div>
             <label class="z-form-label" style="font-size:12px; font-weight:600;">Shelf Life (Days)</label>
@@ -2818,8 +2696,8 @@ function openRecordMovementModal(wrap, defaultCafeId) {
             </select>
           </div>
           <div>
-            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item SKU / Code</label>
-            <input type="text" name="itemId" class="z-input" placeholder="e.g. ITEM-1001" required>
+            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item</label>
+            ${picker("item", { name: "itemId", required: true })}
           </div>
         </div>
 
@@ -2892,8 +2770,8 @@ function openInternalLocationMoveModal(wrap, defaultCafeId) {
             </select>
           </div>
           <div>
-            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item SKU / Code</label>
-            <input type="text" name="itemId" class="z-input" placeholder="e.g. ITEM-1001" required>
+            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item</label>
+            ${picker("item", { name: "itemId", required: true })}
           </div>
         </div>
 
@@ -2922,7 +2800,7 @@ function openInternalLocationMoveModal(wrap, defaultCafeId) {
           </div>
           <div>
             <label class="z-form-label" style="font-size:12px; font-weight:600;">Reason</label>
-            <input type="text" name="reason" class="z-input" value="Morning shift PAR replenishment">
+            <input type="text" name="reason" class="z-input" placeholder="e.g. Refill the bar">
           </div>
         </div>
 
@@ -2979,8 +2857,8 @@ function openCreateReservationModal(wrap) {
             </select>
           </div>
           <div>
-            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item SKU / Code</label>
-            <input type="text" name="itemId" class="z-input" placeholder="e.g. ITEM-1001" required>
+            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item</label>
+            ${picker("item", { name: "itemId", required: true })}
           </div>
         </div>
 
@@ -3061,8 +2939,8 @@ function openNewTransferModal(wrap) {
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
           <div>
-            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item SKU / Code</label>
-            <input type="text" name="itemId" class="z-input" placeholder="e.g. ITEM-1001" required>
+            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item</label>
+            ${picker("item", { name: "itemId", required: true })}
           </div>
           <div>
             <label class="z-form-label" style="font-size:12px; font-weight:600;">Transfer Quantity</label>
@@ -3215,8 +3093,8 @@ function openCreateRecallModal(wrap) {
       <h3 style="font-size:18px; font-weight:800; margin:0 0 16px; color:var(--danger);">Initiate Food Safety Recall &amp; Quarantine</h3>
       <form id="form-create-recall">
         <div style="margin-bottom:12px;">
-          <label class="z-form-label" style="font-size:12px; font-weight:600;">Item Code / SKU</label>
-          <input type="text" name="itemId" class="z-input" placeholder="e.g. ITEM-1001" required value="ITEM-1001">
+          <label class="z-form-label" style="font-size:12px; font-weight:600;">Item</label>
+          ${picker("item", { name: "itemId", required: true })}
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
@@ -3334,7 +3212,8 @@ async function loadDataQualityData(wrap, cafeId) {
     const url = `/inventory/data-quality${cafeId && cafeId !== "ALL" ? `?cafeId=${encodeURIComponent(cafeId)}` : ""}`;
     report = await apiGet(url);
   } catch (err) {
-    console.warn("Data Quality API offline:", err);
+    showLoadError(container, "The data check", err);
+    return;
   }
 
   const items = report?.items || [];

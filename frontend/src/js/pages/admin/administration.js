@@ -1927,16 +1927,22 @@ async function openCafeEditModal(root, cafeId) {
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;">
             <div class="z-form-group">
               <label class="z-form-label" style="font-size:12px;font-weight:700;">Manager Name</label>
-              <input type="text" id="edit-cafe-manager" class="z-input" value="${escHtml(cafe.managerName || '')}" />
+              <input type="text" id="edit-cafe-manager" class="z-input" value="${escHtml(cafe.contactProfile?.primaryContact?.name || '')}" />
             </div>
             <div class="z-form-group">
               <label class="z-form-label" style="font-size:12px;font-weight:700;">Phone</label>
-              <input type="text" id="edit-cafe-phone" class="z-input" value="${escHtml(cafe.phone || '')}" />
+              <input type="text" id="edit-cafe-phone" class="z-input" value="${escHtml(cafe.contactProfile?.primaryContact?.mobile || '')}" />
             </div>
           </div>
-          <div class="z-form-group" style="margin-bottom:18px;">
-            <label class="z-form-label" style="font-size:12px;font-weight:700;">Address</label>
-            <input type="text" id="edit-cafe-address" class="z-input" value="${escHtml(cafe.address || '')}" />
+          <div style="display:grid;grid-template-columns:3fr 1fr;gap:14px;margin-bottom:18px;">
+            <div class="z-form-group">
+              <label class="z-form-label" for="edit-cafe-address" style="font-size:12px;font-weight:700;">Address</label>
+              <input type="text" id="edit-cafe-address" class="z-input" maxlength="200" value="${escHtml(cafe.address?.street || '')}" />
+            </div>
+            <div class="z-form-group">
+              <label class="z-form-label" for="edit-cafe-pin" style="font-size:12px;font-weight:700;">PIN code</label>
+              <input type="text" id="edit-cafe-pin" class="z-input" maxlength="6" inputmode="numeric" pattern="[1-9][0-9]{5}" value="${escHtml(cafe.address?.pinCode || '')}" />
+            </div>
           </div>
 
           <!-- Geofence & Location for Attendance -->
@@ -1979,7 +1985,8 @@ async function openCafeEditModal(root, cafeId) {
     const city = mount.querySelector("#edit-cafe-city")?.value?.trim();
     const managerName = mount.querySelector("#edit-cafe-manager")?.value?.trim();
     const phone = mount.querySelector("#edit-cafe-phone")?.value?.trim();
-    const address = mount.querySelector("#edit-cafe-address")?.value?.trim();
+    const street = mount.querySelector("#edit-cafe-address")?.value?.trim();
+    const pinCode = mount.querySelector("#edit-cafe-pin")?.value?.trim();
     const latitude = mount.querySelector("#edit-cafe-lat")?.value?.trim();
     const longitude = mount.querySelector("#edit-cafe-lon")?.value?.trim();
     const geofenceRadius = mount.querySelector("#edit-cafe-geofence")?.value?.trim();
@@ -1990,13 +1997,14 @@ async function openCafeEditModal(root, cafeId) {
           name,
           displayName,
           status,
-          city,
-          managerName,
-          phone,
-          address,
+          "contactProfile.primaryContact.name": managerName,
+          "contactProfile.primaryContact.mobile": phone,
           reason: "Updated via Administration",
           address: {
             ...(cafe.address || {}),
+            street,
+            city,
+            pinCode,
             ...(latitude !== "" ? { latitude: parseFloat(latitude) } : {}),
             ...(longitude !== "" ? { longitude: parseFloat(longitude) } : {}),
             ...(geofenceRadius !== "" ? { geofenceRadiusMetres: parseFloat(geofenceRadius) } : {}),
@@ -2239,7 +2247,7 @@ function openUserMoreActionsModal(root, userId) {
             </button>
           ` : ''}
           <button class="z-btn z-btn-sm z-btn-ghost" id="action-toggle-status-user" style="justify-content:flex-start;text-align:left;padding:10px;" type="button">
-            🔄 <strong>Toggle Account Status (Active / Suspended)</strong>
+            ${user.accountStatus === "ACTIVE" ? "⏸ <strong>Suspend this account</strong>" : "✅ <strong>Activate this account, so they can sign in</strong>"}
           </button>
           ${!user.isPrimaryMaster ? `
             <button class="z-btn z-btn-sm z-btn-ghost" id="action-archive-user" style="justify-content:flex-start;text-align:left;padding:10px;color:var(--danger, #e53e3e);" type="button">
@@ -2735,16 +2743,12 @@ function openAddCafeWizard(root) {
 
 function openAddUserWizard(root) {
   try {
-    // Diagnostic: confirm the click handler is firing
-    _showToast("Opening user wizard...", "info");
-
     let mount = root.querySelector("#admin-modals-mount");
     if (!mount) {
       mount = document.createElement("div");
       mount.id = "admin-modals-mount";
       root.appendChild(mount);
     }
-    _showToast("Found mount element", "info");
 
     const isPrimary = Boolean(state.user?.isPrimaryMaster);
 
@@ -2803,10 +2807,15 @@ function openAddUserWizard(root) {
           <div class="z-form-group" style="margin-bottom:20px;">
             <label class="z-form-label" style="font-size:12px;font-weight:700;">Temporary Initial Password*</label>
             <div style="position:relative;">
-              <input type="password" id="user-wiz-password" class="z-input" placeholder="Min 8 characters" required style="padding-right:34px;" />
+              <input type="password" id="user-wiz-password" class="z-input" placeholder="At least 15 characters" minlength="15" required style="padding-right:34px;" />
               <button type="button" id="user-wiz-password-toggle" class="z-btn z-btn-xs z-btn-ghost" style="position:absolute;right:8px;top:8px;padding:4px 8px;font-size:11px;">👁️</button>
             </div>
           </div>
+
+          <label style="display:flex;gap:8px;align-items:center;font-size:12.5px;margin-bottom:16px;">
+            <input type="checkbox" id="user-wiz-activate" checked />
+            They can sign in straight away. They choose their own password the first time.
+          </label>
 
           <div style="display:flex;justify-content:flex-end;gap:10px;border-top:1px solid var(--line);padding-top:14px;">
             <button class="z-btn z-btn-sm z-btn-ghost" id="admin-cancel-user-wiz-btn" type="button">Cancel</button>
@@ -2817,7 +2826,6 @@ function openAddUserWizard(root) {
       </div>
     </div>
   `;
-    _showToast("Modal HTML set", "info");
 
   mount.querySelectorAll("#admin-close-user-wizard-btn, #admin-cancel-user-wiz-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -2856,7 +2864,6 @@ function openAddUserWizard(root) {
   roleSelect?.addEventListener("change", toggleRoleFields);
   // Do NOT call toggleRoleFields() on init — only on explicit user change.
   // The default role (OWNER) shows the café field and hides the vendor field by default.
-  _showToast("Role fields wired", "info");
 
   mount.querySelector("#admin-add-user-form")?.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -2881,8 +2888,16 @@ function openAddUserWizard(root) {
     }
 
     try {
-      await apiPost("/users", { body });
-      _showToast(`User "${fullName}" created successfully.`, "success");
+      const created = await apiPost("/users", { body });
+      const newUserId = created?.data?.user?.userId;
+      if (mount.querySelector("#user-wiz-activate")?.checked && newUserId) {
+        await apiPatch(`/users/${newUserId}/status`, {
+          body: { accountStatus: "ACTIVE", reason: "Activated when the account was created" },
+        });
+        _showToast(`${fullName} can now sign in with ${email}.`, "success");
+      } else {
+        _showToast(`${fullName} was added. Activate the account when they should start signing in.`, "success");
+      }
       mount.innerHTML = "";
       await loadAdminData(root);
     } catch (err) {
@@ -2902,7 +2917,6 @@ function openAddUserWizard(root) {
     });
   }
 
-    _showToast("Form submit wired", "info");
   } catch (err) {
     console.error("openAddUserWizard error:", err);
     _showToast("Failed to open user creation wizard.", "danger");

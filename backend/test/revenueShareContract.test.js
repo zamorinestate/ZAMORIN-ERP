@@ -34,7 +34,7 @@ const { RevenueSharePayment } = require('../src/models/RevenueSharePayment');
 const { RecoveryCharge } = require('../src/models/RecoveryCharge');
 const { SecurityDeposit } = require('../src/models/SecurityDeposit');
 const { RevenueShareDispute } = require('../src/models/RevenueShareDispute');
-const { APInvoice } = require('../src/models/APInvoice');
+const { Receivable } = require('../src/models/Receivable');
 
 describe('SCR-026: Revenue Share & Leased Outlet Master Contract Suite', () => {
   let app;
@@ -123,7 +123,9 @@ describe('SCR-026: Revenue Share & Leased Outlet Master Contract Suite', () => {
       lean: async () => inMemoryAgreements,
     });
     RevenueShareAgreement.findOne = (query) => {
-      const ag = inMemoryAgreements.find((item) => item.agreementId === query.agreementId);
+      const ag = inMemoryAgreements.find((item) =>
+        (!query.agreementId || item.agreementId === query.agreementId) &&
+        (!query.outletId || item.outletId === query.outletId));
       return { lean: async () => ag, then: (resolve) => resolve(ag) };
     };
     RevenueShareAgreement.create = async (doc) => {
@@ -273,10 +275,24 @@ describe('SCR-026: Revenue Share & Leased Outlet Master Contract Suite', () => {
     };
     RevenueShareDispute.countDocuments = async () => inMemoryDisputes.length;
 
-    APInvoice.create = async (doc) => {
+    // A settlement is money owed to the company, so it must become a receivable.
+    Receivable.findOne = (query) => ({
+      lean: async () => inMemoryInvoices.find((item) => item.receivableId === query.receivableId) || null,
+    });
+    Receivable.create = async (doc) => {
       inMemoryInvoices.push(doc);
       return doc;
     };
+    Receivable.updateOne = async () => ({ modifiedCount: 1 });
+  });
+
+  const outletWithAgreement = () => {
+    inMemoryOutlets.push({ outletId: 'LO-0001', cafeId: 'ZC-0001', name: 'Counter 1' });
+    inMemoryOperators.push({ operatorId: 'OPR-0001', legalName: 'Test Operator' });
+    inMemoryAgreements.push({ agreementId: 'RSA-0001', outletId: 'LO-0001', operatorId: 'OPR-0001', sharePercentage: 12, status: 'ACTIVE' });
+  };
+  const approvedSales = (extra = {}) => inMemorySubmissions.push({
+    submissionId: 'SS-0001', outletId: 'LO-0001', businessDate: '2026-08-10', grossSalesPaisa: 10000000, discountsPaisa: 1000000, status: 'CERTIFIED', ...extra,
   });
 
   beforeEach(() => {
@@ -489,6 +505,7 @@ describe('SCR-026: Revenue Share & Leased Outlet Master Contract Suite', () => {
 
   test('9. Sales submission and duplicate submission prevention', async () => {
     const authHeaders = { 'x-test-role': 'OWNER' };
+    outletWithAgreement();
 
     // Submit Sales
     const resSubmit = await simulateRequest('POST', '/api/v1/revenue-share/sales', authHeaders, {
@@ -512,6 +529,8 @@ describe('SCR-026: Revenue Share & Leased Outlet Master Contract Suite', () => {
 
   test('10. Settlement Simulation does NOT persist writes to database', async () => {
     const authHeaders = { 'x-test-role': 'MASTER', 'x-test-is-primary': 'true' };
+    outletWithAgreement();
+    approvedSales();
 
     const resSim = await simulateRequest('POST', '/api/v1/revenue-share/settlements/simulate', authHeaders, {
       outletId: 'LO-0001',
@@ -522,10 +541,14 @@ describe('SCR-026: Revenue Share & Leased Outlet Master Contract Suite', () => {
     assert.strictEqual(resSim.status, 200);
     assert.strictEqual(resSim.body.data.simulation.isSimulation, true);
     assert.strictEqual(inMemorySettlements.length, 0); // Proves zero DB writes
+    // 12% of (₹1,00,000 less ₹10,000 discounts), from the agreement's own rate.
+    assert.strictEqual(resSim.body.data.simulation.netPayablePaisa, 1080000);
   });
 
   test('11. Authoritative Settlement Creation and MASTER Approval posts to Finance', async () => {
     const authHeaders = { 'x-test-role': 'MASTER', 'x-test-is-primary': 'true' };
+    outletWithAgreement();
+    approvedSales();
 
     // Create Settlement Draft
     const resCreate = await simulateRequest('POST', '/api/v1/revenue-share/settlements', authHeaders, {
@@ -547,10 +570,46 @@ describe('SCR-026: Revenue Share & Leased Outlet Master Contract Suite', () => {
     assert.strictEqual(resApprove.body.data.settlement.status, 'APPROVED');
     assert.strictEqual(resApprove.body.data.settlement.financePosting.status, 'POSTED');
     assert.strictEqual(inMemoryInvoices.length, 1); // Confirms Finance record creation
+    assert.strictEqual(inMemoryInvoices[0].outstandingAmountPaisa, 1080000);
+    assert.strictEqual(inMemoryInvoices[0].accountId, 'OPR-0001');
+  });
+
+  test('11b. A settlement needs approved sales and an agreement', async () => {
+    const authHeaders = { 'x-test-role': 'OWNER' };
+    const body = { outletId: 'LO-0001', periodKey: '2026-08', periodStart: '2026-08-01', periodEnd: '2026-08-31' };
+    inMemoryOutlets.push({ outletId: 'LO-0001', cafeId: 'ZC-0001', name: 'Counter 1' });
+    const noAgreement = await simulateRequest('POST', '/api/v1/revenue-share/settlements', authHeaders, body);
+    assert.strictEqual(noAgreement.body.error.code, 'AGREEMENT_REQUIRED');
+
+    inMemoryOutlets = [];
+    outletWithAgreement();
+    const noSales = await simulateRequest('POST', '/api/v1/revenue-share/settlements', authHeaders, body);
+    assert.strictEqual(noSales.body.error.code, 'NO_APPROVED_SALES');
+
+    approvedSales({ status: 'SUBMITTED' });
+    const pending = await simulateRequest('POST', '/api/v1/revenue-share/settlements', authHeaders, body);
+    assert.strictEqual(pending.body.error.code, 'SALES_NOT_APPROVED');
+    assert.strictEqual(inMemorySettlements.length, 0);
+  });
+
+  test('13b. A payment clears the oldest unpaid settlement without being told to', async () => {
+    inMemorySettlements.push(
+      { settlementId: 'SET-0002', outletId: 'LO-0001', periodStart: '2026-08-01', balanceOutstandingPaisa: 400000 },
+      { settlementId: 'SET-0001', outletId: 'LO-0001', periodStart: '2026-07-01', balanceOutstandingPaisa: 300000 },
+    );
+    const res = await simulateRequest('POST', '/api/v1/revenue-share/payments', { 'x-test-role': 'OWNER' }, {
+      operatorId: 'OPR-0001', paymentDate: '2026-09-01', amountPaisa: 500000,
+    });
+    assert.deepStrictEqual(
+      res.body.data.payment.allocations.map((a) => [a.settlementId, a.allocatedPaisa]),
+      [['SET-0001', 300000], ['SET-0002', 200000]],
+    );
   });
 
   test('12. Double Approval Idempotency returns existing settlement without duplicate Finance entries', async () => {
     const authHeaders = { 'x-test-role': 'MASTER', 'x-test-is-primary': 'true' };
+    outletWithAgreement();
+    approvedSales();
 
     // Create Settlement
     await simulateRequest('POST', '/api/v1/revenue-share/settlements', authHeaders, {

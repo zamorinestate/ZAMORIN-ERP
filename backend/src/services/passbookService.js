@@ -15,9 +15,50 @@ const { PassbookStatementImport } = require('../models/PassbookStatementImport')
 const { PassbookReservation } = require('../models/PassbookReservation');
 const { PassbookMapping } = require('../models/PassbookMapping');
 const { SequenceCounter } = require('../models/SequenceCounter');
-const { AuditEvent } = require('../models/AuditEvent');
+const { recordAuditEvent } = require('./auditService');
 const { ZurfService } = require('./zurfService');
 const { ApiError } = require('../utils/ApiError');
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const daysApart = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / DAY_MS;
+const shiftDate = (date, days) => new Date(Date.parse(date) + days * DAY_MS).toISOString().slice(0, 10);
+
+const statementRowKey = (row) =>
+  [row.date, row.debitPaisa, row.creditPaisa, row.balancePaisa ?? '', row.reference, row.narration].join('|');
+
+function countKeys(rows) {
+  const counts = new Map();
+  for (const row of rows) counts.set(statementRowKey(row), (counts.get(statementRowKey(row)) || 0) + 1);
+  return counts;
+}
+
+/** Checks the lines sent by the browser. One bad line stops the import, so no money is silently left out. */
+function readStatementRows(input) {
+  if (!Array.isArray(input) || !input.length) {
+    throw new ApiError(400, 'STATEMENT_EMPTY', 'No payments were found in this statement.');
+  }
+  if (input.length > 5000) {
+    throw new ApiError(400, 'STATEMENT_TOO_LONG', 'A statement can hold at most 5,000 lines. Use a shorter period.');
+  }
+  return input.map((raw, index) => {
+    const debitPaisa = Math.round(Number(raw.debit || 0) * 100);
+    const creditPaisa = Math.round(Number(raw.credit || 0) * 100);
+    const validDate = /^\d{4}-\d{2}-\d{2}$/.test(raw.date) && !Number.isNaN(Date.parse(raw.date));
+    const oneAmount = (debitPaisa > 0) !== (creditPaisa > 0) && debitPaisa >= 0 && creditPaisa >= 0;
+    if (!validDate || !oneAmount) {
+      throw new ApiError(400, 'STATEMENT_LINE_UNREADABLE', `Line ${index + 1} of the statement has no clear date or amount.`);
+    }
+    return {
+      date: raw.date,
+      reference: String(raw.reference || '').trim().slice(0, 120),
+      narration: String(raw.narration || '').trim().slice(0, 500) || 'Bank entry',
+      debitPaisa,
+      creditPaisa,
+      balancePaisa: Number.isFinite(raw.balance) ? Math.round(raw.balance * 100) : null,
+      matchStatus: 'NO_MATCH',
+    };
+  });
+}
 
 class PassbookService {
   // ── ID GENERATION ──────────────────────────────────────────────────────────
@@ -50,17 +91,7 @@ class PassbookService {
     reason = null,
   }) {
     try {
-      const yearMonthDay = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-      const auditNum = await SequenceCounter.getNextNumber({
-        organisationId,
-        sequenceKey: 'AUDIT_EVENT',
-        prefix: `AE-${yearMonthDay}-`,
-        minimumDigits: 4,
-      });
-      const auditEventId = `AE-${yearMonthDay}-${String(auditNum).padStart(4, '0')}`;
-
-      await AuditEvent.create({
-        auditEventId,
+      await recordAuditEvent({
         organisationId,
         actorUserId: actorUserId || 'SYSTEM',
         actorRole: actorRole || 'SYSTEM',
@@ -69,11 +100,9 @@ class PassbookService {
         entityType,
         entityId,
         cafeId,
-        beforeState,
-        afterState,
-        reason,
-        result: 'SUCCESS',
-        riskClassification: action.includes('ADJUSTMENT') || action.includes('CLOSE') ? 'HIGH' : 'LOW',
+        before: beforeState,
+        after: afterState,
+        reason: reason || '',
       });
     } catch (e) {
       console.warn('Passbook audit logging non-blocking notice:', e.message);
@@ -681,52 +710,80 @@ class PassbookService {
 
   // ── 4. RECONCILIATION & STATEMENTS ─────────────────────────────────────────
 
+  /**
+   * Saves the lines of a bank statement and pairs them with the entries already in the book.
+   * The same file, or one whose dates overlap an earlier one, can be imported again safely:
+   * lines that were imported before are left out.
+   */
   static async commitStatementImport(data, auth) {
-    const org = auth.organisationId || 'ORG-ZAMORIN-01';
+    const org = auth.organisationId || 'ZAMORIN';
     const account = await PassbookAccount.findOne({ accountId: data.accountId, organisationId: org });
     if (!account) throw new ApiError(404, 'ACCOUNT_NOT_FOUND', 'Target passbook account not found.');
 
-    const fileHash = crypto.createHash('sha256').update(`${data.fileName}-${data.statementPeriodStart}-${data.statementPeriodEnd}-${Date.now()}`).digest('hex');
+    const allRows = readStatementRows(data.rows);
+    const dates = allRows.map((row) => row.date).sort();
+    const periodStart = dates[0];
+    const periodEnd = dates[dates.length - 1];
+
+    const earlier = await PassbookStatementImport.find({
+      organisationId: org,
+      accountId: account.accountId,
+      status: { $ne: 'CANCELLED' },
+      statementPeriodStart: { $lte: periodEnd },
+      statementPeriodEnd: { $gte: periodStart },
+    }).lean();
+    const seen = countKeys(earlier.flatMap((statement) => statement.rows));
+    const rows = allRows.filter((row) => {
+      const key = statementRowKey(row);
+      if (!seen.get(key)) return true;
+      seen.set(key, seen.get(key) - 1);
+      return false;
+    });
+    if (!rows.length) {
+      throw new ApiError(409, 'STATEMENT_ALREADY_IMPORTED', 'Every line in this statement was already imported.');
+    }
+
     const sessionId = await this.generateId(org, 'STM', 'PASSBOOK_STATEMENT_IMPORT');
+    rows.forEach((row, index) => {
+      row.rowId = `${sessionId}-${index + 1}`;
+      row.rowNumber = index + 1;
+    });
+    const matches = await this.matchStatementRows({ org, accountId: account.accountId, rows, periodStart, periodEnd });
 
-    const openingPaisa = Math.round(Number(data.openingBalance || 0) * 100);
     const closingPaisa = Math.round(Number(data.closingBalance || 0) * 100);
-
-    const rows = Array.isArray(data.rows) ? data.rows.map((r, idx) => ({
-      rowId: `ROW-${idx + 1}`,
-      rowNumber: idx + 1,
-      date: r.date || new Date().toISOString().slice(0, 10),
-      valueDate: r.valueDate || r.date,
-      reference: r.reference || '',
-      narration: r.narration || 'Statement entry',
-      debitPaisa: Math.round(Number(r.debit || 0) * 100),
-      creditPaisa: Math.round(Number(r.credit || 0) * 100),
-      balancePaisa: r.balance !== undefined ? Math.round(Number(r.balance) * 100) : null,
-      matchStatus: 'NO_MATCH',
-    })) : [];
-
     const statementImport = await PassbookStatementImport.create({
       importSessionId: sessionId,
       organisationId: org,
       accountId: account.accountId,
-      fileName: data.fileName || 'statement.csv',
-      fileSize: Number(data.fileSize || 1024),
-      fileHash,
-      fileType: data.fileType || 'CSV',
-      profileId: data.profileId || 'STANDARD',
-      statementPeriodStart: data.statementPeriodStart || new Date().toISOString().slice(0, 10),
-      statementPeriodEnd: data.statementPeriodEnd || new Date().toISOString().slice(0, 10),
-      openingBalancePaisa: openingPaisa,
+      fileName: String(data.fileName || 'statement').slice(0, 200),
+      fileSize: Number(data.fileSize) || 0,
+      fileHash: crypto.createHash('sha256').update(JSON.stringify(allRows.map(statementRowKey))).digest('hex'),
+      fileType: data.fileType === 'XLSX' ? 'XLSX' : 'CSV',
+      statementPeriodStart: periodStart,
+      statementPeriodEnd: periodEnd,
+      openingBalancePaisa: Math.round(Number(data.openingBalance || 0) * 100),
       closingBalancePaisa: closingPaisa,
       rowCount: rows.length,
+      matchedRowCount: matches.length,
+      unmatchedRowCount: rows.length - matches.length,
       rows,
       status: 'COMMITTED',
       importedBy: auth.userId || 'PRIMARY_MASTER',
     });
 
-    account.verifiedStatementBalancePaisa = closingPaisa;
-    account.lastStatementDate = statementImport.statementPeriodEnd;
-    await account.save();
+    for (const { row, transactionId } of matches) {
+      await PassbookTransaction.updateOne(
+        { organisationId: org, transactionId },
+        { $set: { reconciliationStatus: 'MATCHED', reconciledStatementRowId: row.rowId } }
+      );
+    }
+
+    // An older statement must not overwrite the balance from a newer one.
+    if (!account.lastStatementDate || periodEnd >= account.lastStatementDate) {
+      account.verifiedStatementBalancePaisa = closingPaisa;
+      account.lastStatementDate = periodEnd;
+      await account.save();
+    }
 
     await this.logAudit({
       organisationId: org,
@@ -734,11 +791,94 @@ class PassbookService {
       actorRole: auth.role,
       action: 'STATEMENT_IMPORTED',
       entityType: 'PASSBOOK_STATEMENT_IMPORT',
-      entityId: statementImport.importSessionId,
-      afterState: statementImport.toObject(),
+      entityId: sessionId,
+      afterState: { accountId: account.accountId, periodStart, periodEnd, rowCount: rows.length, matched: matches.length },
     });
 
-    return statementImport;
+    return { ...statementImport.toObject(), skippedRowCount: allRows.length - rows.length };
+  }
+
+  /** Pairs each line with the book entry of the same amount and direction closest in date (at most 3 days apart). */
+  static async matchStatementRows({ org, accountId, rows, periodStart, periodEnd }) {
+    const open = await PassbookTransaction.find({
+      organisationId: org,
+      accountId,
+      status: 'POSTED',
+      type: { $nin: ['OPENING_BALANCE', 'BALANCE_ADJUSTMENT'] },
+      reconciliationStatus: 'UNRECONCILED',
+      postingDate: { $gte: shiftDate(periodStart, -3), $lte: shiftDate(periodEnd, 3) },
+    }).lean();
+
+    const matches = [];
+    for (const row of rows) {
+      const amount = row.creditPaisa || row.debitPaisa;
+      const direction = row.creditPaisa ? 'CREDIT' : 'DEBIT';
+      const text = `${row.reference} ${row.narration}`.toUpperCase();
+      const candidates = open
+        .filter((txn) => txn.amountPaisa === amount && txn.direction === direction && daysApart(txn.postingDate, row.date) <= 3)
+        .map((txn) => ({
+          txn,
+          sameReference: txn.externalReference.length >= 6 && text.includes(txn.externalReference.toUpperCase()),
+          days: daysApart(txn.postingDate, row.date),
+        }))
+        .sort((x, y) => y.sameReference - x.sameReference || x.days - y.days);
+      const best = candidates[0];
+      if (!best) continue;
+      open.splice(open.indexOf(best.txn), 1);
+      row.matchStatus = best.sameReference ? 'EXACT_MATCH' : 'HIGH_CONFIDENCE';
+      row.matchedTxnId = best.txn.transactionId;
+      row.matchConfidence = best.sameReference ? 100 : 90 - best.days * 10;
+      matches.push({ row, transactionId: best.txn.transactionId });
+    }
+    return matches;
+  }
+
+  static async listStatementImports(organisationId, { accountId } = {}) {
+    const filter = { organisationId: organisationId || 'ZAMORIN' };
+    if (accountId) filter.accountId = accountId;
+    return PassbookStatementImport.find(filter).sort({ statementPeriodEnd: -1, createdAt: -1 }).limit(24).lean();
+  }
+
+  /** Writes a bank line that is missing from the book into the book, already paired with the line. */
+  static async addStatementRowToBook(importSessionId, rowId, data, auth) {
+    const org = auth.organisationId || 'ZAMORIN';
+    const taken = { organisationId: org, importSessionId, rows: { $elemMatch: { rowId, matchStatus: 'NO_MATCH' } } };
+    const statement = await PassbookStatementImport.findOneAndUpdate(taken, {
+      $set: { 'rows.$.matchStatus': 'MANUALLY_MATCHED' },
+      $inc: { matchedRowCount: 1, unmatchedRowCount: -1 },
+    }).lean();
+    if (!statement) throw new ApiError(409, 'ROW_NOT_OPEN', 'This bank line was not found or is already in the book.');
+
+    const row = statement.rows.find((item) => item.rowId === rowId);
+    const thisRow = { organisationId: org, importSessionId, 'rows.rowId': rowId };
+    try {
+      const transaction = await this.postTransaction({
+        accountId: statement.accountId,
+        direction: row.creditPaisa ? 'CREDIT' : 'DEBIT',
+        amount: (row.creditPaisa || row.debitPaisa) / 100,
+        businessDate: row.date,
+        postingDate: row.date,
+        externalReference: row.reference,
+        narration: row.narration,
+        category: data.category,
+        economicCafeId: data.cafeId,
+        sourceType: 'STATEMENT_IMPORT',
+        sourceId: rowId,
+      }, auth);
+      transaction.reconciliationStatus = 'MATCHED';
+      transaction.reconciledStatementRowId = rowId;
+      await transaction.save();
+      await PassbookStatementImport.updateOne(thisRow, {
+        $set: { 'rows.$.matchedTxnId': transaction.transactionId, 'rows.$.matchConfidence': 100 },
+      });
+      return transaction;
+    } catch (err) {
+      await PassbookStatementImport.updateOne(thisRow, {
+        $set: { 'rows.$.matchStatus': 'NO_MATCH' },
+        $inc: { matchedRowCount: -1, unmatchedRowCount: 1 },
+      });
+      throw err;
+    }
   }
 
   static async confirmBalance(reconciliationId, data, auth) {

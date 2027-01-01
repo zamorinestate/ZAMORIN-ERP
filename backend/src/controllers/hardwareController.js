@@ -323,7 +323,12 @@ const generatePrepStickyLabel = asyncHandler(async (req, res) => {
  */
 const submitShiftChecklist = asyncHandler(async (req, res) => {
   const { shiftType, checklistItems, supervisorNotes, cafeId } = req.body;
-  const targetCafeId = cafeId || req.auth.primaryCafeId || req.auth.cafeId || 'ZC-0001';
+  const own = (req.auth.assignedCafeIds || []).map((id) => String(id).trim().toUpperCase());
+  const targetCafeId = String(cafeId || req.auth.primaryCafeId || own[0] || '').trim().toUpperCase();
+  if (!targetCafeId) throw new ApiError(400, 'CAFE_ID_REQUIRED', 'Choose a café first.');
+  if (req.auth.role !== 'MASTER' && !own.includes(targetCafeId)) {
+    throw new ApiError(403, 'CAFE_ACCESS_DENIED', 'You do not have access to this café.');
+  }
   const result = await RetailScaleAndPrepLabelService.submitShiftChecklist({
     organisationId: req.auth.organisationId,
     cafeId: targetCafeId,

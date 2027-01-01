@@ -5,7 +5,7 @@
  *
  * Canonical system & operations communication configuration for Zamorin Cafe ERP.
  * Manages the business operations mailbox: zamorinestatepvtltd.erp@gmail.com
- * and primary master contact: pradeeshk331@gmail.com (MU-0001).
+ * and the primary master contact (MU-0001).
  */
 
 const mongoose = require('mongoose');
@@ -41,7 +41,7 @@ const systemCommunicationSettingsSchema = new mongoose.Schema(
       trim: true,
       lowercase: true,
       maxlength: 200,
-      default: 'pradeeshk331@gmail.com',
+      default: 'zamorinestatepvtltd.erp@gmail.com',
     },
 
     identityType: {

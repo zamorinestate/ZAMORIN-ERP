@@ -16,7 +16,7 @@ const { RevenueSharePayment } = require('../models/RevenueSharePayment');
 const { RecoveryCharge } = require('../models/RecoveryCharge');
 const { SecurityDeposit } = require('../models/SecurityDeposit');
 const { RevenueShareDispute } = require('../models/RevenueShareDispute');
-const { APInvoice } = require('../models/APInvoice');
+const { Receivable } = require('../models/Receivable');
 const {
   computeEligibleRevenue,
   computeBaseShare,
@@ -25,6 +25,121 @@ const {
 const { asyncHandler } = require('../utils/asyncHandler');
 const { ApiError } = require('../utils/ApiError');
 const { CompanyIdentityService } = require('../services/companyIdentityService');
+
+const APPROVED_SALES = ['APPROVED', 'CERTIFIED', 'LOCKED'];
+const BILLED_SETTLEMENTS = ['APPROVED', 'POSTED', 'PARTIALLY_PAID', 'PAID'];
+
+async function requireOutlet(request, outletId) {
+  const outlet = await LeasedOutlet.findOne({
+    organisationId: request.auth.organisationId,
+    outletId: String(outletId).trim().toUpperCase(),
+  }).lean();
+  if (!outlet) {
+    throw new ApiError(404, 'OUTLET_NOT_FOUND', `Leased outlet ${outletId} was not found.`);
+  }
+  const authorizedCafes = getOwnerAuthorizedCafes(request);
+  if (authorizedCafes && !authorizedCafes.includes(outlet.cafeId)) {
+    throw new ApiError(403, 'CROSS_CAFE_RESOURCE_DENIED', 'You do not have access to this café.');
+  }
+  return outlet;
+}
+
+async function requireAgreement(organisationId, outlet) {
+  const agreement = await RevenueShareAgreement.findOne({
+    organisationId,
+    outletId: outlet.outletId,
+    status: 'ACTIVE',
+  }).lean();
+  if (!agreement) {
+    throw new ApiError(409, 'AGREEMENT_REQUIRED', `${outlet.name} has no active agreement. Add the agreement first.`);
+  }
+  return agreement;
+}
+
+/** The rate written in the agreement, used when no separate rate rule exists. */
+function ruleFromAgreement(agreement) {
+  const rule = {
+    calculationBasis: 'GROSS_SALES',
+    percentage: agreement.sharePercentage || 0,
+    fixedAmountPaisa: agreement.fixedFeePaisa || 0,
+    minimumGuaranteePaisa: agreement.minimumGuaranteeMonthlyPaisa || 0,
+    maximumCapPaisa: agreement.maximumCapMonthlyPaisa || 0,
+  };
+  if (rule.minimumGuaranteePaisa) rule.calculationMethod = 'PERCENTAGE_WITH_MINIMUM_GUARANTEE';
+  else if (rule.fixedAmountPaisa && rule.percentage) rule.calculationMethod = 'FIXED_PLUS_PERCENTAGE';
+  else if (rule.fixedAmountPaisa) rule.calculationMethod = 'FIXED_AMOUNT_ONLY';
+  else if (rule.maximumCapPaisa) rule.calculationMethod = 'PERCENTAGE_WITH_MAXIMUM_CAP';
+  else rule.calculationMethod = 'PERCENTAGE_ONLY';
+  return rule;
+}
+
+/**
+ * One calculation for both the trial run and the saved settlement, so the two
+ * always agree. Only approved sales count, and a missing rate is an error.
+ */
+async function calculatePeriod({ request, outletId, periodStart, periodEnd, rateRuleId }) {
+  const { organisationId } = request.auth;
+  const outlet = await requireOutlet(request, outletId);
+  const agreement = await requireAgreement(organisationId, outlet);
+
+  const reported = await SalesSubmission.find({
+    organisationId,
+    outletId: outlet.outletId,
+    businessDate: { $gte: periodStart, $lte: periodEnd },
+  }).lean();
+  const submissions = reported.filter((s) => APPROVED_SALES.includes(s.status));
+  const pendingCount = reported.filter((s) => !APPROVED_SALES.includes(s.status) && s.status !== 'SUPERSEDED').length;
+
+  let rule = null;
+  if (rateRuleId) {
+    rule = await RevenueShareRateRule.findOne({ organisationId, rateRuleId: rateRuleId.toUpperCase() }).lean();
+  } else {
+    rule = await RevenueShareRateRule.findOne({
+      organisationId,
+      outletId: outlet.outletId,
+      status: 'ACTIVE',
+      effectiveFrom: { $lte: periodEnd },
+    }).lean();
+  }
+  rule = rule || ruleFromAgreement(agreement);
+
+  const charges = (
+    await RecoveryCharge.find({
+      organisationId,
+      outletId: outlet.outletId,
+      status: 'PENDING_BILLING',
+      periodKey: { $gte: periodStart.slice(0, 7), $lte: periodEnd.slice(0, 7) },
+    }).lean()
+  );
+  const chargesOf = (...types) =>
+    charges.filter((c) => types.includes(c.utilityType)).reduce((sum, c) => sum + (c.amountPaisa || 0), 0);
+  const sumOf = (field) => submissions.reduce((sum, s) => sum + (s[field] || 0), 0);
+
+  const calculation = computeSettlementTotal({
+    salesInput: {
+      grossSalesPaisa: sumOf('grossSalesPaisa'),
+      discountsPaisa: sumOf('discountsPaisa'),
+      cancellationsPaisa: sumOf('cancellationsPaisa'),
+      refundsPaisa: sumOf('refundsPaisa'),
+      gstPaisa: sumOf('gstPaisa'),
+      excludedTransactionsPaisa: sumOf('excludedTransactionsPaisa'),
+      creditSalesPaisa: sumOf('creditSalesPaisa'),
+      creditCollectionsPaisa: sumOf('creditCollectionsPaisa'),
+      costOfGoodsSoldPaisa: sumOf('costOfGoodsSoldPaisa'),
+      operatingExpensesPaisa: sumOf('operatingExpensesPaisa'),
+      creditSalesTreatment: rule.creditSalesTreatment || 'SALES_BASIS',
+    },
+    rateRule: rule,
+    recoveries: {
+      electricityPaisa: chargesOf('ELECTRICITY'),
+      waterPaisa: chargesOf('WATER'),
+      gasPaisa: chargesOf('GAS'),
+      camMaintenancePaisa: chargesOf('CAM_COMMON_AREA', 'MAINTENANCE', 'CLEANING', 'WASTE'),
+    },
+  });
+
+  return { outlet, agreement, rule, charges, submissions, pendingCount, calculation, totalGrossPaisa: sumOf('grossSalesPaisa') };
+}
 
 function getOwnerAuthorizedCafes(request) {
   const { role, assignedCafeIds, cafeId } = request.auth;
@@ -71,11 +186,12 @@ const getOverview = asyncHandler(async (request, response) => {
   const activeAgreementsCount = agreements.filter((a) => a.status === 'ACTIVE').length;
 
   const totalGrossSalesPaisa = submissions.reduce((sum, s) => sum + (s.grossSalesPaisa || 0), 0);
-  const totalRevenueShareEarnedPaisa = settlements.reduce((sum, s) => sum + (s.netPayablePaisa || 0), 0);
+  const billed = settlements.filter((s) => BILLED_SETTLEMENTS.includes(s.status));
+  const totalRevenueShareEarnedPaisa = billed.reduce((sum, s) => sum + (s.netPayablePaisa || 0), 0);
   const totalPaidPaisa = payments
-    .filter((p) => p.status === 'VERIFIED' || p.status === 'ALLOCATED')
+    .filter((p) => !['REVERSED', 'RETURNED'].includes(p.status))
     .reduce((sum, p) => sum + (p.amountPaisa || 0), 0);
-  const totalOutstandingPaisa = Math.max(0, totalRevenueShareEarnedPaisa - totalPaidPaisa);
+  const totalOutstandingPaisa = billed.reduce((sum, s) => sum + (s.balanceOutstandingPaisa || 0), 0);
 
   const missingSalesCount = submissions.filter((s) => s.status === 'SUBMITTED' || s.status === 'VALIDATION_REQUIRED').length;
   const pendingApprovalsCount = settlements.filter((s) => s.status === 'CALCULATED' || s.status === 'APPROVAL_PENDING').length;
@@ -95,7 +211,7 @@ const getOverview = asyncHandler(async (request, response) => {
         missingSalesCount,
         pendingApprovalsCount,
         openDisputesCount,
-        collectionRatePercent: totalRevenueShareEarnedPaisa > 0 ? Math.round((totalPaidPaisa / totalRevenueShareEarnedPaisa) * 100) : 100,
+        collectionRatePercent: totalRevenueShareEarnedPaisa > 0 ? Math.round(((totalRevenueShareEarnedPaisa - totalOutstandingPaisa) / totalRevenueShareEarnedPaisa) * 100) : null,
         securityDepositsHeldPaisa: deposits.reduce((sum, d) => sum + (d.heldBalancePaisa || 0), 0),
       },
       recentSettlements: settlements.slice(-5).reverse(),
@@ -286,6 +402,23 @@ const createAgreement = asyncHandler(async (request, response) => {
     throw new ApiError(403, 'CROSS_CAFE_RESOURCE_DENIED', 'You do not have access to this café.');
   }
 
+  const operator = await RevenueShareOperator.findOne({ organisationId, operatorId: operatorId.toUpperCase() }).lean();
+  if (!operator) {
+    throw new ApiError(404, 'OPERATOR_NOT_FOUND', `Operator ${operatorId} was not found.`);
+  }
+  if (expiryDate <= commencementDate) {
+    throw new ApiError(400, 'INVALID_DATES', 'The expiry date must be after the start date.');
+  }
+  const activeAgreement = await RevenueShareAgreement.findOne({
+    organisationId,
+    outletId: outlet.outletId,
+    status: 'ACTIVE',
+  }).lean();
+  if (activeAgreement) {
+    throw new ApiError(409, 'AGREEMENT_EXISTS', `${outlet.name} already has active agreement ${activeAgreement.agreementId}.`);
+  }
+  const resolvedPartner = partnerName || operator.tradeName || operator.legalName;
+
   const count = await RevenueShareAgreement.countDocuments({ organisationId });
   const agreementId = `RSA-${String(count + 1).padStart(4, '0')}`;
 
@@ -295,7 +428,7 @@ const createAgreement = asyncHandler(async (request, response) => {
     cafeId: outlet.cafeId,
     outletId: outletId.toUpperCase(),
     operatorId: operatorId.toUpperCase(),
-    partnerName: partnerName || operatorId,
+    partnerName: resolvedPartner,
     commencementDate,
     effectiveFrom: commencementDate,
     expiryDate,
@@ -324,7 +457,7 @@ const createAgreement = asyncHandler(async (request, response) => {
       $push: {
         occupancyHistory: {
           operatorId: operatorId.toUpperCase(),
-          operatorNameSnapshot: partnerName,
+          operatorNameSnapshot: resolvedPartner,
           agreementId,
           commencementDate,
         },
@@ -367,9 +500,7 @@ const listRateRules = asyncHandler(async (request, response) => {
 const createRateRule = asyncHandler(async (request, response) => {
   const { organisationId, userId } = request.auth;
   const {
-    agreementId,
     outletId,
-    operatorId,
     ruleName,
     calculationMethod,
     calculationBasis,
@@ -384,9 +515,11 @@ const createRateRule = asyncHandler(async (request, response) => {
     changeReason,
   } = request.body;
 
-  if (!agreementId || !outletId || !effectiveFrom || !calculationMethod) {
-    throw new ApiError(400, 'MISSING_FIELDS', 'Agreement, Outlet, Calculation Method, and Effective From date are required.');
+  if (!outletId || !effectiveFrom || !calculationMethod) {
+    throw new ApiError(400, 'MISSING_FIELDS', 'Outlet, Calculation Method, and Effective From date are required.');
   }
+  const outlet = await requireOutlet(request, outletId);
+  const agreement = await requireAgreement(organisationId, outlet);
 
   // Pre-check for overlapping active rules
   const existingOverlap = await RevenueShareRateRule.findOne({
@@ -411,9 +544,9 @@ const createRateRule = asyncHandler(async (request, response) => {
   const rateRule = await RevenueShareRateRule.create({
     rateRuleId,
     organisationId,
-    agreementId: agreementId.toUpperCase(),
-    outletId: outletId.toUpperCase(),
-    operatorId: operatorId ? operatorId.toUpperCase() : 'OPR-0001',
+    agreementId: agreement.agreementId,
+    outletId: outlet.outletId,
+    operatorId: agreement.operatorId,
     ruleName: ruleName || `${calculationMethod} - ${effectiveFrom}`,
     calculationMethod,
     calculationBasis: calculationBasis || 'GROSS_SALES',
@@ -463,8 +596,6 @@ const submitSales = asyncHandler(async (request, response) => {
   const { organisationId, userId } = request.auth;
   const {
     outletId,
-    operatorId,
-    agreementId,
     businessDate,
     grossSalesPaisa,
     discountsPaisa,
@@ -487,12 +618,9 @@ const submitSales = asyncHandler(async (request, response) => {
     throw new ApiError(400, 'MISSING_FIELDS', 'Outlet ID and Business Date are required.');
   }
 
-  const outlet = await LeasedOutlet.findOne({ organisationId, outletId: outletId.toUpperCase() }).lean();
-  const cafeId = outlet?.cafeId || 'ZC-0001';
-  const authorizedCafes = getOwnerAuthorizedCafes(request);
-  if (authorizedCafes && !authorizedCafes.includes(cafeId)) {
-    throw new ApiError(403, 'CROSS_CAFE_RESOURCE_DENIED', 'You do not have access to this café.');
-  }
+  const outlet = await requireOutlet(request, outletId);
+  const { cafeId } = outlet;
+  const agreement = await requireAgreement(organisationId, outlet);
 
   // Duplicate protection check
   const existing = await SalesSubmission.findOne({
@@ -530,8 +658,8 @@ const submitSales = asyncHandler(async (request, response) => {
     organisationId,
     cafeId,
     outletId: outletId.toUpperCase(),
-    operatorId: operatorId ? operatorId.toUpperCase() : 'OPR-0001',
-    agreementId: agreementId ? agreementId.toUpperCase() : 'RSA-0001',
+    operatorId: agreement.operatorId,
+    agreementId: agreement.agreementId,
     businessDate,
     source: source || 'MANUAL',
     isZeroSalesDeclaration: Boolean(isZeroSalesDeclaration),
@@ -595,93 +723,25 @@ const approveSalesSubmission = asyncHandler(async (request, response) => {
 // ── 7. Settlement Simulation & Calculations ─────────────────────────────────
 
 const simulateSettlement = asyncHandler(async (request, response) => {
-  const { organisationId } = request.auth;
   const { outletId, periodStart, periodEnd, rateRuleId } = request.body;
 
   if (!outletId || !periodStart || !periodEnd) {
     throw new ApiError(400, 'MISSING_FIELDS', 'Outlet ID, Period Start, and Period End are required.');
   }
 
-  const outlet = await LeasedOutlet.findOne({ organisationId, outletId: outletId.toUpperCase() }).lean();
-  const cafeId = outlet?.cafeId || 'ZC-0001';
-  const authorizedCafes = getOwnerAuthorizedCafes(request);
-  if (authorizedCafes && !authorizedCafes.includes(cafeId)) {
-    throw new ApiError(403, 'CROSS_CAFE_RESOURCE_DENIED', 'You do not have access to this café.');
-  }
-
-  // Aggregate submissions in period
-  const submissions = await SalesSubmission.find({
-    organisationId,
-    outletId: outletId.toUpperCase(),
-    businessDate: { $gte: periodStart, $lte: periodEnd },
-  }).lean();
-
-  const totalGrossPaisa = submissions.reduce((sum, s) => sum + (s.grossSalesPaisa || 0), 0);
-  const totalDiscountsPaisa = submissions.reduce((sum, s) => sum + (s.discountsPaisa || 0), 0);
-  const totalCancellationsPaisa = submissions.reduce((sum, s) => sum + (s.cancellationsPaisa || 0), 0);
-  const totalRefundsPaisa = submissions.reduce((sum, s) => sum + (s.refundsPaisa || 0), 0);
-  const totalGstPaisa = submissions.reduce((sum, s) => sum + (s.gstPaisa || 0), 0);
-  const totalCogsPaisa = submissions.reduce((sum, s) => sum + (s.costOfGoodsSoldPaisa || 0), 0);
-  const totalOpexPaisa = submissions.reduce((sum, s) => sum + (s.operatingExpensesPaisa || 0), 0);
-
-  // Fetch applicable rate rule
-  let rule = null;
-  if (rateRuleId) {
-    rule = await RevenueShareRateRule.findOne({ organisationId, rateRuleId: rateRuleId.toUpperCase() }).lean();
-  }
-  if (!rule) {
-    rule = await RevenueShareRateRule.findOne({
-      organisationId,
-      outletId: outletId.toUpperCase(),
-      status: 'ACTIVE',
-    }).lean();
-  }
-
-  if (!rule) {
-    rule = {
-      calculationMethod: 'PERCENTAGE_ONLY',
-      calculationBasis: 'GROSS_SALES',
-      percentage: 10,
-    };
-  }
-
-  // Fetch recoveries for period
-  const recoveries = await RecoveryCharge.find({
-    organisationId,
-    outletId: outletId.toUpperCase(),
-  }).lean();
-
-  const electricityPaisa = recoveries.filter((r) => r.utilityType === 'ELECTRICITY').reduce((sum, r) => sum + (r.amountPaisa || 0), 0);
-  const waterPaisa = recoveries.filter((r) => r.utilityType === 'WATER').reduce((sum, r) => sum + (r.amountPaisa || 0), 0);
-
-  const simulationResult = computeSettlementTotal({
-    salesInput: {
-      grossSalesPaisa: totalGrossPaisa,
-      discountsPaisa: totalDiscountsPaisa,
-      cancellationsPaisa: totalCancellationsPaisa,
-      refundsPaisa: totalRefundsPaisa,
-      gstPaisa: totalGstPaisa,
-      costOfGoodsSoldPaisa: totalCogsPaisa,
-      operatingExpensesPaisa: totalOpexPaisa,
-      creditSalesTreatment: rule.creditSalesTreatment || 'SALES_BASIS',
-    },
-    rateRule: rule,
-    recoveries: {
-      electricityPaisa,
-      waterPaisa,
-    },
-  });
+  const result = await calculatePeriod({ request, outletId, periodStart, periodEnd, rateRuleId });
 
   return response.status(200).json({
     success: true,
     data: {
       simulation: {
-        outletId,
+        outletId: result.outlet.outletId,
         periodStart,
         periodEnd,
-        submissionCount: submissions.length,
-        totalGrossSalesPaisa: totalGrossPaisa,
-        ...simulationResult,
+        submissionCount: result.submissions.length,
+        pendingSubmissionCount: result.pendingCount,
+        totalGrossSalesPaisa: result.totalGrossPaisa,
+        ...result.calculation,
         isSimulation: true,
       },
     },
@@ -712,8 +772,6 @@ const createSettlement = asyncHandler(async (request, response) => {
   const { organisationId, userId } = request.auth;
   const {
     outletId,
-    operatorId,
-    agreementId,
     rateRuleId,
     periodKey,
     periodStart,
@@ -723,16 +781,6 @@ const createSettlement = asyncHandler(async (request, response) => {
 
   if (!outletId || !periodKey || !periodStart || !periodEnd) {
     throw new ApiError(400, 'MISSING_FIELDS', 'Outlet ID, Period Key, Period Start, and Period End are required.');
-  }
-
-  const outlet = await LeasedOutlet.findOne({
-    organisationId,
-    outletId: outletId.toUpperCase(),
-  }).lean();
-  const cafeId = outlet?.cafeId || 'ZC-0001';
-  const authorizedCafes = getOwnerAuthorizedCafes(request);
-  if (authorizedCafes && !authorizedCafes.includes(cafeId)) {
-    throw new ApiError(403, 'CROSS_CAFE_RESOURCE_DENIED', 'You do not have access to this café.');
   }
 
   const existing = await RevenueShareSettlement.findOne({
@@ -745,27 +793,15 @@ const createSettlement = asyncHandler(async (request, response) => {
     throw new ApiError(409, 'SETTLEMENT_ALREADY_EXISTS', `Settlement for outlet ${outletId} on period ${periodKey} already exists (${existing.settlementId}).`);
   }
 
-  // Aggregate sales in period
-  const submissions = await SalesSubmission.find({
-    organisationId,
-    outletId: outletId.toUpperCase(),
-    businessDate: { $gte: periodStart, $lte: periodEnd },
-  }).lean();
+  const { outlet, agreement, rule, charges, submissions, pendingCount, calculation, totalGrossPaisa } =
+    await calculatePeriod({ request, outletId, periodStart, periodEnd, rateRuleId });
 
-  const totalGrossPaisa = submissions.reduce((sum, s) => sum + (s.grossSalesPaisa || 0), 0);
-
-  let rule = await RevenueShareRateRule.findOne({ organisationId, rateRuleId: rateRuleId ? rateRuleId.toUpperCase() : '' }).lean();
-  if (!rule) {
-    rule = await RevenueShareRateRule.findOne({ organisationId, outletId: outletId.toUpperCase(), status: 'ACTIVE' }).lean();
+  if (pendingCount > 0) {
+    throw new ApiError(409, 'SALES_NOT_APPROVED', `${pendingCount} sales ${pendingCount === 1 ? 'report is' : 'reports are'} still waiting for approval in this period.`);
   }
-  if (!rule) {
-    rule = { calculationMethod: 'PERCENTAGE_ONLY', calculationBasis: 'GROSS_SALES', percentage: 10 };
+  if (submissions.length === 0) {
+    throw new ApiError(409, 'NO_APPROVED_SALES', 'There are no approved sales reports in this period.');
   }
-
-  const calculation = computeSettlementTotal({
-    salesInput: { grossSalesPaisa: totalGrossPaisa, creditSalesTreatment: 'SALES_BASIS' },
-    rateRule: rule,
-  });
 
   const count = await RevenueShareSettlement.countDocuments({ organisationId });
   const settlementId = `SET-${String(count + 1).padStart(4, '0')}`;
@@ -773,11 +809,11 @@ const createSettlement = asyncHandler(async (request, response) => {
   const settlement = await RevenueShareSettlement.create({
     settlementId,
     organisationId,
-    cafeId,
-    outletId: outletId.toUpperCase(),
-    operatorId: operatorId ? operatorId.toUpperCase() : 'OPR-0001',
-    agreementId: agreementId ? agreementId.toUpperCase() : 'RSA-0001',
-    rateRuleId: rule.rateRuleId || 'RR-0001',
+    cafeId: outlet.cafeId,
+    outletId: outlet.outletId,
+    operatorId: agreement.operatorId,
+    agreementId: agreement.agreementId,
+    rateRuleId: rule.rateRuleId || agreement.agreementId,
     periodKey,
     periodStart,
     periodEnd,
@@ -803,6 +839,13 @@ const createSettlement = asyncHandler(async (request, response) => {
     calculationBreakdown: calculation.calculationBreakdown,
     createdByUserId: userId,
   });
+
+  if (charges.length) {
+    await RecoveryCharge.updateMany(
+      { organisationId, recoveryId: { $in: charges.map((c) => c.recoveryId) } },
+      { $set: { status: 'BILLED_IN_SETTLEMENT', settlementId } }
+    );
+  }
 
   return response.status(201).json({
     success: true,
@@ -831,7 +874,7 @@ const approveSettlement = asyncHandler(async (request, response) => {
   }
 
   // Idempotency check
-  if (settlement.status === 'APPROVED' || settlement.status === 'POSTED') {
+  if (BILLED_SETTLEMENTS.includes(settlement.status)) {
     return response.status(200).json({
       success: true,
       message: 'Settlement is already approved and posted to Finance.',
@@ -839,22 +882,32 @@ const approveSettlement = asyncHandler(async (request, response) => {
     });
   }
 
-  const postingKey = `FPOST-${settlement.settlementId}-${Date.now()}`;
-
-  // Authoritatively create / link Finance AR entry
-  const invoiceDoc = await APInvoice.create({
-    invoiceId: `INV-RS-${settlement.settlementId}`,
-    organisationId,
-    cafeId: settlement.cafeId,
-    vendorId: settlement.operatorId,
-    supplierInvoiceNumber: `RS-${settlement.periodKey}-${settlement.outletId}`,
-    invoiceDate: new Date(),
-    subtotalPaisa: settlement.netPayablePaisa,
-    totalPaisa: settlement.netPayablePaisa,
-    status: 'APPROVED',
-    notes: `Revenue Share Settlement ${settlement.settlementId} for ${settlement.periodKey}`,
-    threeWayMatch: { matchStatus: 'MATCHED' },
-  }).catch(() => null);
+  // The operator owes this money to the company, so it is a receivable.
+  const receivableId = `AR-RS-${settlement.settlementId}`;
+  if (settlement.netPayablePaisa > 0) {
+    const operator = await RevenueShareOperator.findOne({
+      organisationId,
+      operatorId: settlement.operatorId,
+    }).lean();
+    const already = await Receivable.findOne({ organisationId, receivableId }).lean();
+    if (!already) {
+      const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+      await Receivable.create({
+        receivableId,
+        organisationId,
+        cafeId: settlement.cafeId,
+        accountId: settlement.operatorId,
+        customerName: operator?.legalName || settlement.operatorId,
+        invoiceNumber: settlement.settlementId,
+        departmentName: `Revenue share ${settlement.periodKey}`,
+        originalAmountPaisa: settlement.netPayablePaisa,
+        outstandingAmountPaisa: settlement.netPayablePaisa,
+        issueDate: today,
+        dueDate: settlement.dueDate && settlement.dueDate > today ? settlement.dueDate : today,
+        status: 'OUTSTANDING',
+      });
+    }
+  }
 
   settlement.status = 'APPROVED';
   settlement.approvedByUserId = userId;
@@ -862,9 +915,9 @@ const approveSettlement = asyncHandler(async (request, response) => {
   settlement.approvalNotes = notes || 'Authoritatively approved by Primary Master / Owner.';
   settlement.financePosting = {
     status: 'POSTED',
-    financeInvoiceId: invoiceDoc ? invoiceDoc.invoiceId : `AR-${settlement.settlementId}`,
+    financeInvoiceId: settlement.netPayablePaisa > 0 ? receivableId : '',
     postedAt: new Date(),
-    idempotencyKey: postingKey,
+    idempotencyKey: `FPOST-${settlement.settlementId}`,
   };
 
   await settlement.save();
@@ -886,7 +939,7 @@ const listPayments = asyncHandler(async (request, response) => {
 
 const recordPayment = asyncHandler(async (request, response) => {
   const { organisationId, userId } = request.auth;
-  const { operatorId, paymentDate, paymentMode, amountPaisa, transactionReferenceUtr, receiptFileUrl, allocations } = request.body;
+  const { operatorId, paymentDate, paymentMode, amountPaisa, transactionReferenceUtr, receiptFileUrl } = request.body;
 
   if (!operatorId || !paymentDate || !amountPaisa) {
     throw new ApiError(400, 'MISSING_FIELDS', 'Operator ID, Payment Date, and Amount are required.');
@@ -895,21 +948,51 @@ const recordPayment = asyncHandler(async (request, response) => {
   const count = await RevenueSharePayment.countDocuments({ organisationId });
   const paymentId = `RSP-${String(count + 1).padStart(4, '0')}`;
 
-  const allocatedPaisa = (allocations || []).reduce((sum, a) => sum + (a.allocatedPaisa || 0), 0);
-  const unallocatedPaisa = Math.max(0, amountPaisa - allocatedPaisa);
+  const amount = Number(amountPaisa);
+  if (!Number.isSafeInteger(amount) || amount <= 0) {
+    throw new ApiError(400, 'INVALID_AMOUNT', 'The payment must be more than zero.');
+  }
+  const cleanOperatorId = operatorId.toUpperCase();
+
+  // Unless told otherwise, a payment clears the oldest unpaid settlements first.
+  let allocations = Array.isArray(request.body.allocations) ? request.body.allocations : null;
+  if (!allocations) {
+    const open = (
+      await RevenueShareSettlement.find({
+        organisationId,
+        operatorId: cleanOperatorId,
+        status: { $in: ['APPROVED', 'POSTED', 'PARTIALLY_PAID'] },
+        balanceOutstandingPaisa: { $gt: 0 },
+      }).lean()
+    ).sort((a, b) => String(a.periodStart).localeCompare(String(b.periodStart)));
+    let left = amount;
+    allocations = [];
+    for (const settlement of open) {
+      if (left <= 0) break;
+      const allocatedPaisa = Math.min(left, settlement.balanceOutstandingPaisa);
+      allocations.push({ settlementId: settlement.settlementId, outletId: settlement.outletId, allocatedPaisa });
+      left -= allocatedPaisa;
+    }
+  }
+
+  const allocatedPaisa = allocations.reduce((sum, a) => sum + (a.allocatedPaisa || 0), 0);
+  if (allocatedPaisa > amount) {
+    throw new ApiError(400, 'OVER_ALLOCATED', 'More was allocated than was paid.');
+  }
+  const unallocatedPaisa = amount - allocatedPaisa;
 
   const payment = await RevenueSharePayment.create({
     paymentId,
     organisationId,
-    operatorId: operatorId.toUpperCase(),
+    operatorId: cleanOperatorId,
     paymentDate,
     paymentMode: paymentMode || 'BANK_TRANSFER_NEFT_RTGS',
-    amountPaisa,
+    amountPaisa: amount,
     allocatedAmountPaisa: allocatedPaisa,
     unallocatedAmountPaisa: unallocatedPaisa,
     transactionReferenceUtr: transactionReferenceUtr || '',
-    status: allocatedPaisa === amountPaisa ? 'ALLOCATED' : 'ENTERED',
-    allocations: allocations || [],
+    status: allocatedPaisa === amount ? 'ALLOCATED' : allocatedPaisa > 0 ? 'PARTIALLY_ALLOCATED' : 'VERIFIED',
+    allocations,
     enteredByUserId: userId,
     verifiedByUserId: userId, // Default verified on entry by Primary Master
     verifiedAt: new Date(),
@@ -917,18 +1000,33 @@ const recordPayment = asyncHandler(async (request, response) => {
   });
 
   // Apply allocations to settlements
-  if (allocations && allocations.length) {
-    for (const alloc of allocations) {
-      await RevenueShareSettlement.updateOne(
-        { organisationId, settlementId: alloc.settlementId },
+  for (const alloc of allocations) {
+    await RevenueShareSettlement.updateOne(
+      { organisationId, settlementId: alloc.settlementId },
+      [
         {
-          $inc: {
-            paidAmountPaisa: alloc.allocatedPaisa,
-            balanceOutstandingPaisa: -alloc.allocatedPaisa,
+          $set: {
+            paidAmountPaisa: { $add: [{ $ifNull: ['$paidAmountPaisa', 0] }, alloc.allocatedPaisa] },
+            balanceOutstandingPaisa: { $max: [0, { $subtract: ['$balanceOutstandingPaisa', alloc.allocatedPaisa] }] },
           },
-        }
-      );
-    }
+        },
+        { $set: { status: { $cond: [{ $lte: ['$balanceOutstandingPaisa', 0] }, 'PAID', 'PARTIALLY_PAID'] } } },
+      ],
+      { updatePipeline: true }
+    );
+    await Receivable.updateOne(
+      { organisationId, receivableId: `AR-RS-${alloc.settlementId}` },
+      [
+        {
+          $set: {
+            collectedAmountPaisa: { $add: ['$collectedAmountPaisa', alloc.allocatedPaisa] },
+            outstandingAmountPaisa: { $max: [0, { $subtract: ['$outstandingAmountPaisa', alloc.allocatedPaisa] }] },
+          },
+        },
+        { $set: { status: { $cond: [{ $lte: ['$outstandingAmountPaisa', 0] }, 'COLLECTED', 'PARTIALLY_COLLECTED'] } } },
+      ],
+      { updatePipeline: true }
+    );
   }
 
   return response.status(201).json({
@@ -1008,15 +1106,20 @@ const listRecoveries = asyncHandler(async (request, response) => {
 
 const recordMeterReading = asyncHandler(async (request, response) => {
   const { organisationId, userId } = request.auth;
-  const { outletId, operatorId, agreementId, periodKey, utilityType, previousReading, currentReading, unitRatePaisa } = request.body;
+  const { outletId, periodKey, utilityType, previousReading, currentReading, unitRatePaisa } = request.body;
 
   if (!outletId || !periodKey || currentReading === undefined) {
     throw new ApiError(400, 'MISSING_FIELDS', 'Outlet ID, Period Key, and Current Reading are required.');
   }
 
+  if (!(Number(unitRatePaisa) > 0)) {
+    throw new ApiError(400, 'RATE_REQUIRED', 'Enter the price per unit.');
+  }
+  const outlet = await requireOutlet(request, outletId);
+  const agreement = await requireAgreement(organisationId, outlet);
   const units = Math.max(0, currentReading - (previousReading || 0));
-  const rate = unitRatePaisa || 1200; // default ₹12/unit (1200 paise)
-  const amountPaisa = units * rate;
+  const rate = Number(unitRatePaisa);
+  const amountPaisa = Math.round(units * rate);
 
   const count = await RecoveryCharge.countDocuments({ organisationId });
   const recoveryId = `REC-${String(count + 1).padStart(4, '0')}`;
@@ -1024,9 +1127,9 @@ const recordMeterReading = asyncHandler(async (request, response) => {
   const recovery = await RecoveryCharge.create({
     recoveryId,
     organisationId,
-    outletId: outletId.toUpperCase(),
-    operatorId: operatorId ? operatorId.toUpperCase() : 'OPR-0001',
-    agreementId: agreementId ? agreementId.toUpperCase() : 'RSA-0001',
+    outletId: outlet.outletId,
+    operatorId: agreement.operatorId,
+    agreementId: agreement.agreementId,
     periodKey,
     utilityType: utilityType || 'ELECTRICITY',
     previousReading: previousReading || 0,
@@ -1055,7 +1158,7 @@ const getDepositLedger = asyncHandler(async (request, response) => {
 
 const recordDepositTransaction = asyncHandler(async (request, response) => {
   const { organisationId, userId } = request.auth;
-  const { agreementId, outletId, operatorId, transactionType, amountPaisa, reason, referenceDoc } = request.body;
+  const { agreementId, transactionType, amountPaisa, reason, referenceDoc } = request.body;
 
   if (!agreementId || !amountPaisa || !transactionType) {
     throw new ApiError(400, 'MISSING_FIELDS', 'Agreement ID, Amount, and Transaction Type are required.');
@@ -1065,12 +1168,16 @@ const recordDepositTransaction = asyncHandler(async (request, response) => {
 
   if (!deposit) {
     const count = await SecurityDeposit.countDocuments({ organisationId });
+    const agreement = await RevenueShareAgreement.findOne({ organisationId, agreementId: agreementId.toUpperCase() }).lean();
+    if (!agreement) {
+      throw new ApiError(404, 'AGREEMENT_NOT_FOUND', `Agreement ${agreementId} was not found.`);
+    }
     deposit = new SecurityDeposit({
       depositId: `DEP-${String(count + 1).padStart(4, '0')}`,
       organisationId,
       agreementId: agreementId.toUpperCase(),
-      outletId: outletId ? outletId.toUpperCase() : 'LO-0001',
-      operatorId: operatorId ? operatorId.toUpperCase() : 'OPR-0001',
+      outletId: agreement.outletId,
+      operatorId: agreement.operatorId,
       requiredAmountPaisa: amountPaisa,
       heldBalancePaisa: 0,
       status: 'REQUIRED',
@@ -1117,7 +1224,7 @@ const recordDepositTransaction = asyncHandler(async (request, response) => {
  */
 const createSecurityDeposit = asyncHandler(async (request, response) => {
   const { organisationId, userId } = request.auth;
-  const { operatorId, heldBalancePaisa, requiredAmountPaisa } = request.body || {};
+  const { operatorId, heldBalancePaisa, requiredAmountPaisa, notes } = request.body || {};
 
   if (!operatorId || heldBalancePaisa === undefined) {
     throw new ApiError(400, 'MISSING_FIELDS', 'operatorId and heldBalancePaisa are required.');
@@ -1143,13 +1250,13 @@ const createSecurityDeposit = asyncHandler(async (request, response) => {
   let deposit = await SecurityDeposit.findOne({ organisationId, agreementId: agreement.agreementId });
 
   if (deposit) {
-    deposit.heldBalancePaisa = held;
-    deposit.requiredAmountPaisa = required;
+    deposit.heldBalancePaisa += held;
+    deposit.requiredAmountPaisa = Math.max(deposit.requiredAmountPaisa || 0, deposit.heldBalancePaisa);
     deposit.status = 'HELD_ACTIVE';
     deposit.ledgerTransactions.push({
       transactionType: 'TOP_UP',
       amountPaisa: held,
-      balanceAfterPaisa: held,
+      balanceAfterPaisa: deposit.heldBalancePaisa,
       authorizedByUserId: userId,
       reason: 'Recorded from Revenue Share deposits screen',
     });
@@ -1164,6 +1271,7 @@ const createSecurityDeposit = asyncHandler(async (request, response) => {
       agreementId: agreement.agreementId,
       requiredAmountPaisa: required,
       heldBalancePaisa: held,
+      notes: notes || '',
       status: 'HELD_ACTIVE',
       ledgerTransactions: [
         {
@@ -1257,11 +1365,14 @@ const listDisputes = asyncHandler(async (request, response) => {
 
 const createDispute = asyncHandler(async (request, response) => {
   const { organisationId, userId } = request.auth;
-  const { outletId, operatorId, agreementId, settlementId, caseType, totalAmountPaisa, disputedAmountPaisa, reason, cureDeadline } = request.body;
+  const { outletId, settlementId, caseType, totalAmountPaisa, disputedAmountPaisa, reason, cureDeadline } = request.body;
 
   if (!outletId || !disputedAmountPaisa || !reason) {
     throw new ApiError(400, 'MISSING_FIELDS', 'Outlet ID, Disputed Amount, and Reason are required.');
   }
+
+  const outlet = await requireOutlet(request, outletId);
+  const agreement = await requireAgreement(organisationId, outlet);
 
   const count = await RevenueShareDispute.countDocuments({ organisationId });
   const disputeId = `DSP-${String(count + 1).padStart(4, '0')}`;
@@ -1272,9 +1383,9 @@ const createDispute = asyncHandler(async (request, response) => {
   const dispute = await RevenueShareDispute.create({
     disputeId,
     organisationId,
-    outletId: outletId.toUpperCase(),
-    operatorId: operatorId ? operatorId.toUpperCase() : 'OPR-0001',
-    agreementId: agreementId ? agreementId.toUpperCase() : 'RSA-0001',
+    outletId: outlet.outletId,
+    operatorId: agreement.operatorId,
+    agreementId: agreement.agreementId,
     settlementId: settlementId ? settlementId.toUpperCase() : null,
     caseType: caseType || 'SETTLEMENT_CALCULATION',
     totalAmountPaisa: total,
@@ -1349,7 +1460,7 @@ const exportZurfPdf = asyncHandler(async (request, response) => {
       generatedAt: new Date().toISOString(),
       generatedByUserId: userId,
       organisation: {
-        legalName: 'Zamorin Specialty Coffee Private Limited',
+        legalName: companyBranding.legalName || '',
         gstin: companyBranding.gstin,
         pan: companyBranding.pan,
       },

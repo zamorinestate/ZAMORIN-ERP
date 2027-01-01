@@ -389,7 +389,7 @@ export function renderCafePerformanceCardsHtml(cafes = []) {
                   ${c.badge === "TOP" ? `<span title="Top Performing Location" style="font-size:12px;">🏆</span>` : ""}
                   ${c.badge === "BOTTOM" && cafes.length > 2 ? `<span title="Underperforming Location" style="font-size:12px;">⚠️</span>` : ""}
                 </div>
-                <span style="font-size:12px;color:var(--muted);">${c.cafeId} · ${c.city}</span>
+                <span style="font-size:12px;color:var(--muted);">${[c.cafeId, c.city].filter(Boolean).join(" · ")}</span>
               </div>
               ${healthBadges[c.health] || healthBadges.HEALTHY}
             </div>
@@ -842,7 +842,7 @@ export function renderMasterDashboard({ roleLabel = "Master Administrator" } = {
             <span style="font-size:18px;">⚖️</span>
             <div>
               <h2 style="font-size:15px;font-weight:700;margin:0;color:var(--ink);">
-                Executive Action-Needed: Statutory GST &amp; Section 194-O TDS Compliance (A090)
+                Executive Action-Needed: Statutory GST &amp; Section 194-O TDS Compliance
               </h2>
               <p style="font-size:11.5px;color:var(--muted);margin:0;">
                 E-Commerce Operator withholding audit, missing HSN/SAC menu items, and statutory withholding liabilities.

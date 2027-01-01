@@ -265,7 +265,7 @@ advanceShippingNoticeSchema.index(
 
 advanceShippingNoticeSchema.index(
   { organisationId: 1, vendorId: 1, vendorReference: 1 },
-  { unique: true, sparse: true, name: 'org_vendor_vendorRef_unique' }
+  { unique: true, partialFilterExpression: { vendorReference: { $type: 'string', $gt: '' } }, name: 'org_vendor_vendorRef_unique_v2' }
 );
 
 advanceShippingNoticeSchema.index(

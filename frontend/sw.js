@@ -2,7 +2,7 @@
 // ZAMORIN CAFÉ ERP — SERVICE WORKER (PWA & OFFLINE KIOSK ENGINE)
 // =============================================================================
 
-const CACHE_VERSION = 'zamorin-pwa-v2.9.0-v4.0.1-tailwind-1.0.4-cachebust-20270101-cafeops';
+const CACHE_VERSION = 'zamorin-pwa-v2.9.0-v4.0.1-tailwind-1.0.4-cachebust-20270102-connected';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 

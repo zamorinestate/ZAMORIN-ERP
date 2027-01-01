@@ -37,6 +37,7 @@ describe('Customer segment creation (SCR-023-lite)', () => {
       fullName: 'Cafe Admin',
       role: 'CAFE_ADMIN',
       accountStatus: 'ACTIVE',
+      mustChangePassword: false,
       assignedCafeIds: ['ZC-CAF-01'],
       primaryCafeId: 'ZC-CAF-01',
       passwordHash: await authService.hashPassword('SegPass12345!Secure', { minLength: 15 }),

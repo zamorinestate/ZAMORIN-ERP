@@ -1,5 +1,6 @@
 'use strict';
 
+const { ApiError } = require('../utils/ApiError');
 const crypto = require('node:crypto');
 const { DeviceRegistration } = require('../models/DeviceRegistration');
 const { DeviceSecurityEvent } = require('../models/DeviceSecurityEvent');
@@ -187,6 +188,14 @@ class DeviceTrustService {
    */
   async startEnrollment({ organisationId, deviceId, deviceName, publicSigningKey, requestedCafeId, correlationId }) {
     const enrollmentCode = `ENR-${crypto.randomBytes(3).toString('hex').toUpperCase()}-${requestedCafeId || 'GEN'}`;
+    // Anyone can ask, so asking must never undo a device that is in use or was shut out
+    const existing = await DeviceRegistration.findOne({ deviceId }).select('status').lean();
+    if (existing && ['ACTIVE', 'REVOKED', 'LOST', 'RETIRED'].includes(existing.status)) {
+      throw new ApiError(409, 'DEVICE_ALREADY_REGISTERED', existing.status === 'ACTIVE'
+        ? 'This device is already approved.'
+        : 'This device was shut out and cannot ask again.');
+    }
+
     const enrollmentExpiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 minutes TTL
 
     let thumbprint = null;

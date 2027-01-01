@@ -43,6 +43,7 @@ const {
   getCycleCount,
   submitCycleCount,
   approveCycleCount,
+  listWastage,
   recordWastage,
   recordBatchProduction,
   listBatchProductions,
@@ -346,6 +347,12 @@ router.post(
 );
 
 // 10. Wastage & Adjustments
+router.get(
+  '/wastage',
+  authorize('INVENTORY_READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),
+  listWastage
+);
+
 router.post(
   '/wastage',
   authorize('INVENTORY_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }),

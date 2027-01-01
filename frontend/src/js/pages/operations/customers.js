@@ -263,7 +263,7 @@ function renderOverviewSubpanel() {
           <h3 style="font-size:15px; font-weight:700; margin:0 0 2px; color:var(--ink);">Multi-Café Guest Footfall &amp; Rewards</h3>
           <p style="font-size:12px; color:var(--muted); margin:0;">Real-time loyalty distribution across registered outlets</p>
         </div>
-        ${isCafeOps ? `<span class="z-badge info" style="font-size:11px;">Scaped to ${userCafe}</span>` : ""}
+        ${isCafeOps ? `<span class="z-badge info" style="font-size:11px;">Limited to ${userCafe}</span>` : ""}
       </div>
 
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:16px;">
@@ -366,7 +366,7 @@ function renderDirectorySubpanel() {
                       <button class="z-btn z-btn-ghost view-cust-360-btn" data-cust="${c.customerId}" type="button" style="font-size:12px; padding:4px 10px;">
                         Customer 360
                       </button>
-                      <button class="z-btn z-btn-ghost view-wallet-btn" data-cust="${c.customerId}" type="button" style="font-size:12px; padding:4px 10px; color:var(--color-accent-amber); font-weight:700;" title="View Stored-Value Wallet Balance Breakdown & Top-Up (F234 / A061)">
+                      <button class="z-btn z-btn-ghost view-wallet-btn" data-cust="${c.customerId}" type="button" style="font-size:12px; padding:4px 10px; color:var(--color-accent-amber); font-weight:700;" title="View Stored-Value Wallet Balance Breakdown & Top-Up">
                         👛 Wallet
                       </button>
                       <button class="z-btn z-btn-ghost adjust-points-btn" data-cust="${c.customerId}" type="button" style="font-size:12px; padding:4px 10px;">
@@ -818,7 +818,7 @@ function openCustomer360Modal(cust, root) {
 
       <div style="display:flex; justify-content:space-between; align-items:center; border-top:1px solid var(--border-subtle); padding-top:14px;">
         <button class="z-btn z-btn-secondary" id="c360-view-wallet-btn" type="button" style="color:var(--color-accent-amber); font-weight:700;">
-          👛 Manage Wallet (F234)
+          👛 Manage Wallet
         </button>
         <button class="z-btn z-btn-primary" id="c360-close-btn" type="button">Close</button>
       </div>
@@ -853,7 +853,7 @@ async function openCustomerWalletModal(cust, root) {
     <div style="max-width:580px; margin:0 auto; padding:6px 0;">
       <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:14px; border-bottom:1px solid var(--border-subtle); padding-bottom:10px;">
         <div>
-          <h3 style="font-size:18px; font-weight:800; margin:0; color:var(--ink);">Customer Stored-Value Wallet (F234 / A061)</h3>
+          <h3 style="font-size:18px; font-weight:800; margin:0; color:var(--ink);">Customer Stored-Value Wallet</h3>
           <div style="font-size:12px; color:var(--muted); font-family:var(--font-mono);">${escapeHtml(cust.name)} · ${escapeHtml(cust.phone)}</div>
         </div>
         <span class="z-badge" style="background:var(--color-accent-amber); color:#000; font-weight:700;">STORED VALUE</span>
@@ -1086,7 +1086,7 @@ function openCreateRewardModal(root) {
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
         <div class="z-form-group">
           <label class="z-form-label">Points Required*</label>
-          <input type="number" id="rew-points" class="z-input" placeholder="150" value="150" required>
+          <input type="number" id="rew-points" class="z-input" placeholder="150" required>
         </div>
         <div class="z-form-group">
           <label class="z-form-label">Reward Category</label>
@@ -1149,7 +1149,7 @@ function openCreateSegmentModal(root) {
         </div>
         <div class="z-form-group">
           <label class="z-form-label">Minimum Spend (₹)</label>
-          <input type="number" id="seg-spend" class="z-input" value="2500">
+          <input placeholder="e.g. 2500" type="number" id="seg-spend" class="z-input">
         </div>
       </div>
 

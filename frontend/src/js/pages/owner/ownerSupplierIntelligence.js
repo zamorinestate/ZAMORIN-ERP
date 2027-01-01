@@ -204,7 +204,7 @@ function renderSupplier360Section(container) {
   container.innerHTML = `
     <div style="background:var(--surface-card,#1e293b);padding:20px;border-radius:12px;border:1px solid var(--border-color,#334155);margin-bottom:20px;">
       <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;">
-        <input id="osi-360-input-vendor" type="text" class="z-input" placeholder="Enter Vendor ID (e.g. VEN-0001 or Name)" style="flex:1;min-width:250px;background:rgba(0,0,0,0.2);color:#fff;border:1px solid var(--border-color,#334155);padding:8px 12px;border-radius:8px;font-size:13px;" value="${selectedVendorId}">
+        <input id="osi-360-input-vendor" data-pick="vendor" autocomplete="off" type="text" class="z-input" placeholder="Start typing or pick from the list" style="flex:1;min-width:250px;background:rgba(0,0,0,0.2);color:#fff;border:1px solid var(--border-color,#334155);padding:8px 12px;border-radius:8px;font-size:13px;" value="${selectedVendorId}">
         <button id="osi-360-btn-fetch" class="z-btn z-btn-primary" style="padding:8px 18px;background:var(--gold-500,#96733a);color:#fff;border:none;border-radius:8px;font-weight:700;font-size:13px;">
           Fetch 360° Dossier
         </button>
@@ -402,7 +402,7 @@ function openCreateActionPlanModal() {
       </div>
       <div>
         <label style="font-size:12px;font-weight:700;color:#fff;">Vendor ID *</label>
-        <input id="osi-modal-vendor-id" type="text" class="z-input" placeholder="e.g. VEN-0001" style="width:100%;padding:8px;background:rgba(0,0,0,0.3);color:#fff;border:1px solid #475569;border-radius:6px;">
+        <input id="osi-modal-vendor-id" data-pick="vendor" autocomplete="off" type="text" class="z-input" placeholder="Start typing or pick from the list" style="width:100%;padding:8px;background:rgba(0,0,0,0.3);color:#fff;border:1px solid #475569;border-radius:6px;">
       </div>
       <div>
         <label style="font-size:12px;font-weight:700;color:#fff;">Title *</label>

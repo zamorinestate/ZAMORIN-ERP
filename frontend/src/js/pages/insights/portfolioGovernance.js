@@ -11,9 +11,12 @@
 // =============================================================================
 
 import { apiGet, apiPost } from '../../apiClient.js';
-import { showToast, skeleton } from '../../components.js';
+import { closeModal, openModal, showToast } from '../../components.js';
 import { state } from '../../state.js';
 import { icon } from '../../icons.js';
+
+const escapeHtml = (v) =>
+  String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 let activeTab = 'decisions';
 let selectedCafe = 'ALL';
@@ -44,7 +47,7 @@ export function renderPortfolioGovernance() {
         <div>
           <div style="display:inline-flex;align-items:center;gap:6px;padding:4px 10px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.3);border-radius:20px;font-size:11px;font-weight:700;color:#10b981;letter-spacing:0.5px;margin-bottom:8px;">
             <span style="width:6px;height:6px;border-radius:50%;background:#10b981;"></span>
-            GOVERNANCE, PORTFOLIO & DECISION FOLLOW-THROUGH · PACKAGE P18
+            DECISIONS, BUDGETS AND RISKS
           </div>
           <h1 style="font-size:24px;font-weight:800;color:var(--text-primary,var(--ink,#0f172a));margin:0 0 4px 0;letter-spacing:-0.5px;">
             Portfolio Governance & Decision Follow-Through
@@ -221,7 +224,7 @@ function renderDecisionsTab() {
               <tr style="border-bottom:1px solid var(--border-color,var(--line,#e2e8f0));">
                 <td style="padding:12px 16px;font-weight:700;color:#3b82f6;">${d.decisionId}</td>
                 <td style="padding:12px 16px;color:var(--text-primary,var(--ink,#0f172a));font-weight:600;">
-                  ${d.title}
+                  ${escapeHtml(d.title)}
                   ${d.financialImpactEstimateRupees ? `<span style="font-size:11px;color:#10b981;margin-left:6px;">(₹${Number(d.financialImpactEstimateRupees).toLocaleString('en-IN')})</span>` : ''}
                 </td>
                 <td style="padding:12px 16px;color:var(--text-muted,var(--mute,#64748b));">${d.responsiblePersonUserId || 'Executive'}</td>
@@ -390,7 +393,7 @@ function renderScenariosTab() {
 
           <div>
             <label style="font-size:12px;color:var(--text-muted,var(--mute,#64748b));display:block;margin-bottom:4px;">Scenario Title</label>
-            <input id="p18-scn-name" type="text" class="z-input" value="Q4 Festive Expansion +15%" style="width:100%;padding:8px 10px;background:var(--surface-2,#f8fafc);border:1px solid var(--border-color,var(--line,#e2e8f0));color:var(--text-primary,var(--ink,#0f172a));border-radius:6px;font-size:13px;" />
+            <input placeholder="e.g. Q4 Festive Expansion +15%" id="p18-scn-name" type="text" class="z-input" style="width:100%;padding:8px 10px;background:var(--surface-2,#f8fafc);border:1px solid var(--border-color,var(--line,#e2e8f0));color:var(--text-primary,var(--ink,#0f172a));border-radius:6px;font-size:13px;" />
           </div>
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
@@ -515,6 +518,48 @@ function renderRiskTrainingTab() {
   `;
 }
 
+function openProposeDecision(onSaved) {
+  openModal({
+    title: 'Propose a decision',
+    saveLabel: 'Send proposal',
+    body: `
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <label>What should be decided?<input id="dec-title" class="z-input" maxlength="160" /></label>
+        <label>Why?<textarea id="dec-why" class="z-input" rows="3" maxlength="2000"></textarea></label>
+        <label>Café<select id="dec-cafe" class="z-input"><option value="">All cafés</option>${(state.cafes || []).map((c) => `<option value="${escapeHtml(c.cafeId)}">${escapeHtml(c.name || c.cafeId)}</option>`).join('')}</select></label>
+        <label>Who will carry it out?<input id="dec-person" class="z-input" data-pick="user" placeholder="Type a name" /></label>
+        <label>Expected cost or gain (₹)<input id="dec-amount" class="z-input" type="number" min="0" step="1" /></label>
+        <label>Review on<input id="dec-date" class="z-input" type="date" /></label>
+        <p style="font-size:12px;color:var(--muted);margin:0;">Someone other than the person who proposes it must approve it.</p>
+      </div>`,
+    onSave: async () => {
+      const value = (id) => document.getElementById(id)?.value.trim() || '';
+      if (!value('dec-title') || !value('dec-why') || !value('dec-person')) {
+        showToast('Enter the decision, the reason and the person who will carry it out.', 'error');
+        return false;
+      }
+      try {
+        await apiPost('/portfolio-governance/decisions', {
+          title: value('dec-title'),
+          issueDescription: value('dec-title'),
+          rationale: value('dec-why'),
+          affectedCafes: value('dec-cafe') ? [value('dec-cafe')] : [],
+          responsiblePersonUserId: value('dec-person'),
+          financialImpactEstimateRupees: Number(value('dec-amount')) || 0,
+          plannedReviewDate: value('dec-date') || undefined,
+        });
+      } catch (err) {
+        showToast(err.message || 'The proposal was not saved.', 'error');
+        return false;
+      }
+      closeModal();
+      showToast('Decision proposed.', 'success');
+      await onSaved();
+      return true;
+    },
+  });
+}
+
 export function initPortfolioGovernance() {
   const container = document.querySelector('.portfolio-governance-workspace');
   if (!container) return;
@@ -526,10 +571,12 @@ export function initPortfolioGovernance() {
       if (res?.success && res?.data) {
         cachedOverview = res.data;
         updateView();
+        return true;
       }
     } catch (err) {
       showToast(err.message || 'Failed to fetch portfolio governance overview', 'error');
     }
+    return false;
   }
 
   function updateView() {
@@ -642,8 +689,13 @@ export function initPortfolioGovernance() {
   // Refresh button
   const refreshBtn = document.getElementById('p18-refresh-btn');
   if (refreshBtn) {
-    refreshBtn.onclick = () => loadData();
+    refreshBtn.onclick = async () => {
+      if (await loadData()) showToast('Overview updated.', 'success');
+    };
   }
+
+  const proposeBtn = document.getElementById('p18-propose-decision-btn');
+  if (proposeBtn) proposeBtn.onclick = () => openProposeDecision(loadData);
 
   // Initial load
   loadData();

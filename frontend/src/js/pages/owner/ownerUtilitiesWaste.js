@@ -210,7 +210,7 @@ function openUcoModal() {
       </div>
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Total Polar Compounds (TPC %) *</label>
-        <input type="number" step="0.1" id="uco-tpc" value="26.5" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
+        <input placeholder="e.g. 26.5" type="number" step="0.1" id="uco-tpc" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
       </div>
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Authorized Collector Name</label>
@@ -258,11 +258,11 @@ function openReadingModal() {
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div>
           <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Start Reading *</label>
-          <input type="number" id="rdg-start" value="1000" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
+          <input placeholder="e.g. 1000" type="number" id="rdg-start" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
         </div>
         <div>
           <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">End Reading *</label>
-          <input type="number" id="rdg-end" value="1250" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
+          <input placeholder="e.g. 1250" type="number" id="rdg-end" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
         </div>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:10px;margin-top:10px;">

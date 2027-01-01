@@ -165,9 +165,10 @@ class AggregatorIntakeService {
     const taxPaisa = Math.max(0, Number(payload.pricing?.taxPaisa) || 0);
     const netPayablePaisa = Math.max(0, Number(payload.pricing?.netPayablePaisa) || (grossAmountPaisa - discountPaisa + packagingFeePaisa + taxPaisa));
 
-    const commissionPaisa = Math.max(0, Number(payload.payoutExpected?.commissionPaisa) || Math.round(netPayablePaisa * 0.18));
-    const platformFeesPaisa = Math.max(0, Number(payload.payoutExpected?.platformFeesPaisa) || 500);
-    const taxWithheldPaisa = Math.max(0, Number(payload.payoutExpected?.taxWithheldPaisa) || Math.round(commissionPaisa * 0.18));
+    // Deductions are only what the app or its statement told us. They are never guessed.
+    const commissionPaisa = Math.max(0, Number(payload.payoutExpected?.commissionPaisa) || 0);
+    const platformFeesPaisa = Math.max(0, Number(payload.payoutExpected?.platformFeesPaisa) || 0);
+    const taxWithheldPaisa = Math.max(0, Number(payload.payoutExpected?.taxWithheldPaisa) || 0);
     const netPayoutPaisa = netPayablePaisa - commissionPaisa - platformFeesPaisa - taxWithheldPaisa;
 
     const aggregatorOrderId = `AGG-${normProvider.slice(0, 3)}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
@@ -408,6 +409,9 @@ class AggregatorIntakeService {
       }
     }
 
+    // A full pause also stops the café's own web orders, which is the part this app controls
+    if (normProvider === 'ALL') config.set('directWeb.pausedUntil', pausedUntil || new Date('9999-12-31'));
+
     config.markModified('aggregators');
     await config.save();
 
@@ -468,6 +472,8 @@ class AggregatorIntakeService {
         config.aggregators[p].pauseReason = null;
       }
     }
+
+    if (normProvider === 'ALL') config.set('directWeb.pausedUntil', null);
 
     config.markModified('aggregators');
     await config.save();

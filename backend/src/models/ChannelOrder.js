@@ -20,6 +20,7 @@ const ORDER_CHANNELS = [
   'TABLE_SERVICE',
   'QR_ORDER',
   'DIRECT_WEB',
+  'PHONE',
   'AGGREGATOR',
 ];
 
@@ -132,11 +133,15 @@ const channelOrderSchema = new mongoose.Schema(
       default: 'TAKEAWAY',
       index: true,
     },
+    // When the guest wants it, for orders placed ahead of time
+    scheduledFor: { type: Date, default: null },
     tableNumber: {
       type: String,
       trim: true,
       default: null,
     },
+    // The round of the table this kitchen order belongs to
+    tableRoundId: { type: String, default: null },
     tableSessionId: {
       type: String,
       trim: true,
@@ -281,7 +286,7 @@ channelOrderSchema.index({ organisationId: 1, cafeId: 1, status: 1, receivedAt: 
 channelOrderSchema.index({ organisationId: 1, cafeId: 1, channel: 1, status: 1 });
 channelOrderSchema.index(
   { organisationId: 1, cafeId: 1, idempotencyKey: 1 },
-  { unique: true, sparse: true }
+  { unique: true, partialFilterExpression: { idempotencyKey: { $type: 'string', $gt: '' } }, name: 'org_cafe_idempotency_v2' }
 );
 
 const ChannelOrder =

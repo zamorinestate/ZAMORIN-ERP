@@ -27,6 +27,8 @@ const {
   getInstitutionalAccountStatement,
   updateInstitutionalCreditLimit,
   listMarketplaceSettlements,
+  createMarketplaceSettlement,
+  approveAPInvoice,
   reconcileMarketplaceSettlement,
   listBankAccounts,
   createBankAccount,
@@ -53,6 +55,7 @@ const {
   getDailyPayoutSummary,
   getAdvanceDepositBySlip,
   getEInvoicePayloadHandler,
+  saveEInvoiceRegistration,
   getEWayBillPayloadHandler,
 } = require('../controllers/financeController');
 
@@ -137,6 +140,12 @@ router.post(
   createAPInvoice
 );
 
+router.post(
+  '/ap/invoices/:invoiceId/approve',
+  authorize('FINANCE:WRITE', { allowedRoles: ['MASTER'] }),
+  approveAPInvoice
+);
+
 // 6. Payment Proposals & Runs
 router.get(
   '/payments/runs',
@@ -206,6 +215,12 @@ router.put(
 );
 
 // 8. Marketplace Settlements
+router.post(
+  '/marketplaces/settlements',
+  authorize('FINANCE:WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }),
+  createMarketplaceSettlement
+);
+
 router.get(
   '/marketplaces/settlements',
   authorize('FINANCE:READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),
@@ -349,6 +364,12 @@ router.get(
   '/invoices/:id/einvoice-json',
   authorize('FINANCE:READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),
   getEInvoicePayloadHandler
+);
+
+router.post(
+  '/invoices/:id/einvoice-registration',
+  authorize('FINANCE:WRITE', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),
+  saveEInvoiceRegistration
 );
 
 router.post(

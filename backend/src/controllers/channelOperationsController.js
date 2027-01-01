@@ -21,6 +21,7 @@ const { FrontServiceTools } = require('../services/frontServiceTools');
 const { AggregatorIntakeService } = require('../services/aggregatorIntakeService');
 const { AggregatorPayoutReconciliationService } = require('../services/aggregatorPayoutReconciliationService');
 const { ChannelOrder } = require('../models/ChannelOrder');
+const { findCafeForGuest, getChannelMenu, tableOrderNumber } = require('../services/channelPricingService');
 const { OnlineChannelConfig } = require('../models/OnlineChannelConfig');
 const { DiningTable } = require('../models/DiningTable');
 const { ApiError } = require('../utils/ApiError');
@@ -28,6 +29,17 @@ const { ExternalDiningSyncService } = require('../services/externalDiningSyncSer
 const { WhatsAppOrderingBotService } = require('../services/whatsAppOrderingBotService');
 const { ThirdPartyLogisticsService } = require('../services/thirdPartyLogisticsService');
 const { CrossBorderStatutoryService } = require('../services/crossBorderStatutoryService');
+
+/** Managers may only use their own cafés. */
+function assertCafeAccess(req, cafeId) {
+  if (!cafeId) throw new ApiError(400, 'CAFE_ID_REQUIRED', 'Choose a café first.');
+  if (['MASTER', 'OWNER'].includes(req.auth.role)) return;
+  const own = [req.auth.primaryCafeId, ...(req.auth.assignedCafeIds || [])].map((id) => String(id || '').toUpperCase());
+  if (!own.includes(cafeId)) {
+    throw new ApiError(403, 'CROSS_CAFE_RESOURCE_DENIED', 'You do not have access to this café.');
+  }
+}
+
 
 // ── Tables & Sessions ──
 
@@ -102,13 +114,16 @@ async function openTableSessionHandler(req, res, next) {
 
 async function closeTableSessionHandler(req, res, next) {
   try {
-    const { sessionId, paymentMethod, tenders, cashierUserId, cafeId } = req.body || {};
+    const { sessionId, tableId, paymentMethod, paymentReference, tenders, registerSessionId, discountPaisa, cafeId } = req.body || {};
     const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
     const result = await TableService.closeTableSessionAndBill({
       sessionId,
+      tableId,
       paymentMethod,
+      paymentReference,
       tenders,
-      cashierUserId,
+      registerSessionId,
+      discountPaisa,
       cafeId: targetCafeId,
       organisationId: req.auth.organisationId,
       authContext: req.auth,
@@ -121,10 +136,11 @@ async function closeTableSessionHandler(req, res, next) {
 
 async function closeTableSessionOnlyHandler(req, res, next) {
   try {
-    const { sessionId, cafeId } = req.body || {};
+    const { sessionId, tableId, cafeId } = req.body || {};
     const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
     const result = await TableService.closeTableSession({
       sessionId,
+      tableId,
       cafeId: targetCafeId,
       organisationId: req.auth.organisationId,
       authContext: req.auth,
@@ -148,7 +164,7 @@ async function fireKOTHandler(req, res, next) {
       throw new ApiError(400, 'LINE_ITEMS_REQUIRED', 'At least one line item is required.');
     }
 
-    const session = await TableService.addItemsToSession({
+    const { session, round } = await TableService.addItemsToSession({
       tableId,
       cafeId: targetCafeId,
       organisationId: req.auth.organisationId,
@@ -156,49 +172,24 @@ async function fireKOTHandler(req, res, next) {
       authContext: req.auth,
     });
 
-    // Mirror this tableside captain KOT into the ChannelOrder feed so it
-    // surfaces on the Live Channel Orders Feed (consistent with QR table orders,
-    // which already create ChannelOrder records in qrOrderingService).
+    // The kitchen sees waiter orders in the same live list as QR orders
     const channelOrderId = `ORD-KOT-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const roundNumber = session.roundsCount || 1;
-    const orderNumber = `#KOT-${session.tableNumber || tableId.slice(-4)}-R${roundNumber}`;
-    const channelLineItems = normalizedLineItems.map((it) => {
-      const qty = Number(it.quantity || it.qty || 1);
-      const unit = Number(it.unitPricePaisa || it.pricePaisa || 0);
-      const lineSubtotalPaisa = qty * unit;
-      const taxRatePercent = 5;
-      const taxAmountPaisa = Math.floor(lineSubtotalPaisa * (taxRatePercent / 100));
-      const cgstPaisa = Math.floor(taxAmountPaisa / 2);
-      const sgstPaisa = taxAmountPaisa - cgstPaisa;
-      return {
-        menuItemId: it.itemId || it.menuItemId || '',
-        itemNameSnapshot: it.itemNameSnapshot || it.name || 'Item',
-        quantity: qty,
-        unitPricePaisa: unit,
-        lineSubtotalPaisa,
-        taxRatePercent,
-        cgstPaisa,
-        sgstPaisa,
-        lineTotalPaisa: lineSubtotalPaisa + taxAmountPaisa,
-        modifiers: {},
-      };
-    });
-    const totalPaisa = channelLineItems.reduce((s, it) => s + it.lineTotalPaisa, 0);
     await ChannelOrder.create({
       orderId: channelOrderId,
-      orderNumber,
+      orderNumber: tableOrderNumber(session.tableNumber, round.roundNumber),
       organisationId: req.auth.organisationId,
       cafeId: targetCafeId,
       channel: 'TABLE_SERVICE',
       fulfilmentMode: 'DINE_IN',
       tableNumber: session.tableNumber,
       tableSessionId: session.sessionId,
-      customer: { name: 'Walk-in Customer', phone: '' },
-      lineItems: channelLineItems,
+      tableRoundId: round.roundId,
+      customer: { name: session.customerName || 'Guest', phone: '' },
+      lineItems: round.lineItems,
       pricing: {
-        subtotalPaisa: totalPaisa,
-        taxPaisa: 0,
-        totalPaisa,
+        subtotalPaisa: round.roundSubtotalPaisa,
+        taxPaisa: round.roundTaxPaisa,
+        totalPaisa: round.roundTotalPaisa,
       },
       paymentState: 'PENDING',
       status: 'ACCEPTED',
@@ -219,6 +210,8 @@ async function fireKOTHandler(req, res, next) {
         sessionId: session.sessionId,
         tableNumber: session.tableNumber,
         roundsAdded: normalizedLineItems.length,
+        roundNumber: round.roundNumber,
+        roundTotalPaisa: round.roundTotalPaisa,
         cumulativeTotalPaisa: session.cumulativeTotalPaisa || 0,
       },
     });
@@ -597,12 +590,7 @@ async function getChannelConfigHandler(req, res, next) {
       cafeId,
     }).lean();
 
-    if (!config) {
-      config = await OnlineChannelConfig.create({
-        organisationId: req.auth.organisationId,
-        cafeId,
-      });
-    }
+    if (!config) config = new OnlineChannelConfig({ organisationId: req.auth.organisationId, cafeId }).toObject();
 
     return res.status(200).json({ success: true, data: config });
   } catch (err) {
@@ -610,15 +598,41 @@ async function getChannelConfigHandler(req, res, next) {
   }
 }
 
+/** Only settings that exist may be saved; the café they belong to can never be changed here. */
+function channelConfigUpdate(body = {}) {
+  const update = {};
+  const flag = (path, value) => { if (typeof value === 'boolean') update[path] = value; };
+  const money = (path, value) => {
+    if (value === undefined) return;
+    const amount = Number(value);
+    if (!Number.isInteger(amount) || amount < 0 || amount > 10000000) {
+      throw new ApiError(400, 'INVALID_AMOUNT', 'Enter a fee of zero or more.');
+    }
+    update[path] = amount;
+  };
+  flag('qrOrdering.isEnabled', body.qrOrderingEnabled ?? body.qrOrdering?.isEnabled);
+  flag('directWeb.isEnabled', body.webOrderingEnabled ?? body.directWeb?.isEnabled);
+  money('directWeb.packagingFeePaisa', body.packagingFeePaisa ?? body.directWeb?.packagingFeePaisa);
+  money('directWeb.deliveryFeePaisa', body.deliveryFeePaisa ?? body.directWeb?.deliveryFeePaisa);
+  money('directWeb.minimumOrderPaisa', body.minimumOrderPaisa ?? body.directWeb?.minimumOrderPaisa);
+  for (const key of ['brandRankings', 'unassignedCourierTimeoutMinutes', 'paymentGatedKitchenDispatch', 'mandatoryTenderSelection', 'tipCalculationBase']) {
+    if (body[key] !== undefined) update[key] = body[key];
+  }
+  return update;
+}
+
 async function updateChannelConfigHandler(req, res, next) {
   try {
     const cafeId = (req.body.cafeId || req.auth.primaryCafeId || 'ZC-0001').trim().toUpperCase();
-    const update = req.body.config || req.body;
+    const update = channelConfigUpdate(req.body.config || req.body);
+    if (Object.keys(update).length === 0) {
+      throw new ApiError(400, 'NOTHING_TO_SAVE', 'No channel settings were sent.');
+    }
 
     const config = await OnlineChannelConfig.findOneAndUpdate(
       { organisationId: req.auth.organisationId, cafeId },
       { $set: update },
-      { new: true, upsert: true }
+      { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true }
     );
 
     return res.status(200).json({ success: true, data: config });
@@ -830,7 +844,7 @@ async function publicGetWebMenuHandler(req, res, next) {
     const { cafeId } = req.params;
     const menu = await DirectOrderingService.getWebMenu({
       cafeId,
-      organisationId: req.query.organisationId || 'ORG-ZAMORIN',
+      organisationId: req.query.organisationId || null,
     });
     return res.status(200).json({ success: true, data: menu });
   } catch (err) {
@@ -838,36 +852,119 @@ async function publicGetWebMenuHandler(req, res, next) {
   }
 }
 
+const GUEST_FULFILMENT_MODES = ['TAKEAWAY', 'DELIVERY', 'SCHEDULED_PICKUP'];
+
 async function publicSubmitDirectOrderHandler(req, res, next) {
   try {
-    const {
-      cafeId,
-      channel,
-      fulfilmentMode,
-      customer,
-      lineItems,
-      items, // alias accepted from captain app / POS frontend
-      paymentMethod,
-      paymentReference,
-      idempotencyKey,
-      tableNumber,
-      organisationId = req.auth?.organisationId || 'ZAMORIN',
-    } = req.body || {};
-
+    const { cafeId, fulfilmentMode = 'TAKEAWAY', customer, lineItems, items, paymentMethod, idempotencyKey, scheduledFor, organisationId } = req.body || {};
+    if (!GUEST_FULFILMENT_MODES.includes(fulfilmentMode)) {
+      throw new ApiError(400, 'SCAN_TABLE_CODE', 'To order at a table, scan the QR code on the table.');
+    }
     const order = await DirectOrderingService.submitDirectWebOrder({
       cafeId,
-      channel,
       fulfilmentMode,
       customer,
       lineItems,
       items,
       paymentMethod,
-      paymentReference,
       idempotencyKey,
-      tableNumber,
+      scheduledFor,
       organisationId,
     });
     return res.status(201).json({ success: true, data: order });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** The menu with this café's prices, for staff who take orders by phone or at the table. */
+async function getStaffMenuHandler(req, res, next) {
+  try {
+    const cafeId = String(req.query.cafeId || req.auth.primaryCafeId || '').trim().toUpperCase();
+    assertCafeAccess(req, cafeId);
+    const modes = String(req.query.mode || '').toUpperCase() === 'DINE_IN' ? ['DINE_IN'] : ['TAKEAWAY', 'DELIVERY'];
+    const menu = await DirectOrderingService.getWebMenu({ cafeId, organisationId: req.auth.organisationId, modes });
+    return res.status(200).json({ success: true, data: menu });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** A phone order, typed in by staff while the customer is on the line. */
+async function createPhoneOrderHandler(req, res, next) {
+  try {
+    const { cafeId, fulfilmentMode = 'TAKEAWAY', customer, lineItems, idempotencyKey, scheduledFor } = req.body || {};
+    const targetCafeId = String(cafeId || req.auth.primaryCafeId || '').trim().toUpperCase();
+    assertCafeAccess(req, targetCafeId);
+    if (!GUEST_FULFILMENT_MODES.includes(fulfilmentMode)) {
+      throw new ApiError(400, 'INVALID_FULFILMENT', 'A phone order is for takeaway or delivery.');
+    }
+    const order = await DirectOrderingService.submitDirectWebOrder({
+      cafeId: targetCafeId,
+      channel: 'PHONE',
+      fulfilmentMode,
+      customer,
+      lineItems,
+      idempotencyKey,
+      scheduledFor,
+      organisationId: req.auth.organisationId,
+      authContext: req.auth,
+    });
+    return res.status(201).json({ success: true, data: order });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** What this caller ordered before, by phone number, from real orders. */
+async function getCallerHistoryHandler(req, res, next) {
+  try {
+    const phone = String(req.query.phone || '').replace(/[^0-9]/g, '').slice(-10);
+    if (phone.length < 10) throw new ApiError(400, 'INVALID_PHONE', 'Enter a 10 digit phone number.');
+    const cafeScope = ['MASTER', 'OWNER'].includes(req.auth.role) ? {} : { cafeId: { $in: req.auth.assignedCafeIds || [] } };
+    const orders = await ChannelOrder.find({
+      organisationId: req.auth.organisationId,
+      ...cafeScope,
+      'customer.phone': { $in: [phone, `91${phone}`] },
+    })
+      .sort({ receivedAt: -1 })
+      .limit(5)
+      .select('orderNumber cafeId receivedAt status customer lineItems.itemNameSnapshot lineItems.quantity pricing.totalPaisa')
+      .lean();
+    return res.status(200).json({
+      success: true,
+      data: {
+        customer: orders[0]?.customer || null,
+        orders: orders.map((order) => ({
+          orderNumber: order.orderNumber,
+          cafeId: order.cafeId,
+          receivedAt: order.receivedAt,
+          status: order.status,
+          totalPaisa: order.pricing?.totalPaisa || 0,
+          items: (order.lineItems || []).map((li) => `${li.quantity} × ${li.itemNameSnapshot}`),
+        })),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
+/** Takes the payment for a web or phone order and makes its bill. */
+async function settleOrderHandler(req, res, next) {
+  try {
+    const { cafeId, paymentMethod, paymentReference, tenders, registerSessionId } = req.body || {};
+    const result = await DirectOrderingService.settleOrder({
+      orderId: req.params.orderId,
+      cafeId: cafeId || req.auth.primaryCafeId || '',
+      organisationId: req.auth.organisationId,
+      authContext: req.auth,
+      paymentMethod,
+      paymentReference,
+      tenders,
+      registerSessionId,
+    });
+    return res.status(200).json({ success: true, data: result });
   } catch (err) {
     next(err);
   }
@@ -886,9 +983,10 @@ async function publicGetOrderStatusHandler(req, res, next) {
 async function publicGetPickupDisplayHandler(req, res, next) {
   try {
     const { cafeId } = req.params;
+    const cafe = await findCafeForGuest(cafeId, req.query.organisationId);
     const display = await FrontServiceTools.getPublicPickupStatusDisplay({
       cafeId,
-      organisationId: req.query.organisationId || 'ORG-ZAMORIN',
+      organisationId: cafe.organisationId,
     });
     return res.status(200).json({ success: true, data: display });
   } catch (err) {
@@ -1096,11 +1194,9 @@ async function calculateDeliveryFeeHandler(req, res, next) {
       cafeId: normCafeId,
     }).lean();
 
-    const tiers = config?.directWeb?.localityDistanceTiers || [
-      { zoneName: 'Zone 1 (Cyberpark)', maxDistanceKm: 3, feePaisa: 3000 },
-      { zoneName: 'Zone 2 (Hi-Lite)', maxDistanceKm: 7, feePaisa: 5000 },
-      { zoneName: 'Zone 3 (Outskirts)', maxDistanceKm: 15, feePaisa: 8000 },
-    ];
+    const tiers = [...(config?.directWeb?.localityDistanceTiers || [])].sort((a, b) => a.maxDistanceKm - b.maxDistanceKm);
+    // Until the café sets up distance zones, its one delivery fee applies everywhere
+    const flatFee = { zoneName: 'Delivery', maxDistanceKm: null, feePaisa: config?.directWeb?.deliveryFeePaisa ?? 0 };
 
     let matchedTier = null;
     if (localityZone) {
@@ -1111,7 +1207,7 @@ async function calculateDeliveryFeeHandler(req, res, next) {
       const dist = Number(distanceKm);
       matchedTier = tiers.find((t) => dist <= t.maxDistanceKm) || tiers[tiers.length - 1];
     }
-    if (!matchedTier) matchedTier = tiers[0];
+    if (!matchedTier) matchedTier = tiers[0] || flatFee;
 
     return res.status(200).json({
       success: true,
@@ -1136,11 +1232,7 @@ async function getBrandRankingHandler(req, res, next) {
       cafeId,
     }).lean();
 
-    const rankings = config?.brandRankings || [
-      { brandId: 'BRAND-MAIN', brandName: 'Zamorin Café Estate', priorityRank: 1 },
-      { brandId: 'BRAND-ROASTERY', brandName: 'Zamorin Artisan Roastery', priorityRank: 2 },
-      { brandId: 'BRAND-BAKERY', brandName: 'Malabar Bakehouse', priorityRank: 3 },
-    ];
+    const rankings = config?.brandRankings || [];
 
     return res.status(200).json({ success: true, data: rankings });
   } catch (err) {
@@ -1172,23 +1264,20 @@ async function whatsAppDispatchHandler(req, res, next) {
     const { driverPhone, driverName } = req.body || {};
 
     const order = await ChannelOrder.findOne({
-      $or: [{ orderId }, { orderReference: orderId }],
-      organisationId: req.auth?.organisationId || 'ORG-ZAMORIN',
-    }).lean() || {
-      orderId,
-      customerName: req.body.customerName || 'Guest Patron',
-      customerPhone: req.body.customerPhone || '9876543210',
-      deliveryAddress: req.body.deliveryAddress || 'Cyberpark Building A, Kozhikode',
-      totalPaisa: req.body.totalPaisa || 45000,
-    };
+      $or: [{ orderId }, { orderNumber: orderId }],
+      organisationId: req.auth.organisationId,
+    }).lean();
+    if (!order) throw new ApiError(404, 'ORDER_NOT_FOUND', `Order ${orderId} not found.`);
 
-    const cleanDriverPhone = String(driverPhone || '919876543210').replace(/[^0-9]/g, '');
-    const cleanCustPhone = order.customerPhone || '';
-    const address = order.deliveryAddress || 'Calicut';
+    const driverDigits = String(driverPhone || '').replace(/[^0-9]/g, '');
+    if (driverDigits.length < 10) throw new ApiError(400, 'DRIVER_PHONE_REQUIRED', "Enter the rider's phone number.");
+    const cleanDriverPhone = driverDigits.length === 10 ? `91${driverDigits}` : driverDigits;
+    const cleanCustPhone = order.customer?.phone || '';
+    const address = order.customer?.deliveryAddress || '';
     const mapsLink = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`;
-    const billAmt = ((order.totalPaisa || 0) / 100).toFixed(2);
+    const billAmt = ((order.pricing?.totalPaisa || 0) / 100).toFixed(2);
 
-    const message = `*ZAMORIN CAFÉ DISPATCH ALERT (A077)*\nOrder #${order.orderId || orderId}\nCustomer: ${order.customerName} (${cleanCustPhone})\nAddress: ${address}\nAmount: ₹${billAmt}\nMaps Pin: ${mapsLink}`;
+    const message = `*Delivery order*\nOrder ${order.orderNumber}\nCustomer: ${order.customer?.name || 'Guest'} (${cleanCustPhone})\nAddress: ${address}\nAmount: ₹${billAmt}\nMaps Pin: ${mapsLink}`;
     const clickToChatUrl = `https://wa.me/${cleanDriverPhone}?text=${encodeURIComponent(message)}`;
 
     return res.status(200).json({
@@ -1318,40 +1407,34 @@ async function requestBillHandler(req, res, next) {
 // ── Benchmark F287–F291: Digital Menu Board Signage TV Studio ──
 async function getMenuBoardSlidesHandler(req, res, next) {
   try {
-    const cafeId = (req.query.cafeId || req.auth?.primaryCafeId || 'ZC-0001').trim().toUpperCase();
-    const pairingCode = req.query.pairingCode || 'TV-ZAMORIN-2026';
+    const cafeId = String(req.query.cafeId || req.auth?.primaryCafeId || '').trim().toUpperCase();
+    assertCafeAccess(req, cafeId);
+    const pairingCode = req.query.pairingCode || null;
 
-    const slides = [
-      {
-        slideId: 'SLIDE-01',
-        title: 'Estate Specialty Brews',
-        category: 'COFFEE',
-        imageUrl: 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb',
-        specials: [
-          { name: 'Monsooned Malabar Pour Over', priceRupees: 280, tag: 'Chef Choice' },
-          { name: 'Wayanad Cardamom Cold Brew', priceRupees: 240, tag: 'Signature' },
-        ],
-        rotationSeconds: 15,
-      },
-      {
-        slideId: 'SLIDE-02',
-        title: 'Fresh Malabar Artisanal Bakes',
-        category: 'BAKERY',
-        imageUrl: 'https://images.unsplash.com/photo-1509440159596-0249088772ff',
-        specials: [
-          { name: 'Almond & Cardamom Frangipane Tart', priceRupees: 310, tag: 'Fresh Baked' },
-          { name: 'Spiced Jaggery Sourdough Bun', priceRupees: 180, tag: 'Bestseller' },
-        ],
-        rotationSeconds: 15,
-      },
-    ];
+    // One slide for each dish on sale now, from the café's own dine-in menu
+    const categories = await getChannelMenu({
+      cafeId,
+      organisationId: req.auth.organisationId,
+      modes: ['DINE_IN'],
+    });
+    const slides = Object.entries(categories)
+      .flatMap(([category, items]) => items.filter((item) => !item.isSoldOut).map((item) => ({
+        slideId: item.menuItemId,
+        category,
+        title: item.name,
+        subtitle: item.description || '',
+        imageUrl: item.imageUrl || null,
+        pricePaisa: item.pricePaisa,
+        displayDurationSeconds: 10,
+      })))
+      .slice(0, 60);
 
     return res.status(200).json({
       success: true,
       data: {
         cafeId,
         pairingCode,
-        isPaired: true,
+        isPaired: Boolean(pairingCode),
         transitionEffect: 'CROSSFADE',
         totalSlides: slides.length,
         slides,
@@ -1427,16 +1510,16 @@ async function dispatchReceiptWhatsAppHandler(req, res, next) {
  */
 async function getEmergencyOnlineOrdersHandler(req, res, next) {
   try {
-    const organisationId = req.auth?.organisationId || 'ORG-ZAMORIN';
-    const cafeId = req.query.cafeId || req.auth?.cafeId || 'ZC-0001';
-    const { ChannelOrder } = require('../models/ChannelOrder');
-
+    const cafeId = String(req.query.cafeId || req.auth.primaryCafeId || '').trim().toUpperCase();
+    if (!cafeId && !['MASTER', 'OWNER'].includes(req.auth.role)) {
+      throw new ApiError(400, 'CAFE_ID_REQUIRED', 'Choose a café first.');
+    }
     const orders = await ChannelOrder.find({
-      organisationId,
-      cafeId: cafeId.toUpperCase(),
-      status: { $in: ['PLACED', 'PAYMENT_CONFIRMED'] },
+      organisationId: req.auth.organisationId,
+      ...(cafeId ? { cafeId } : {}),
+      status: 'RECEIVED',
     })
-      .sort({ placedAt: -1 })
+      .sort({ receivedAt: 1 })
       .limit(50)
       .lean();
 
@@ -1455,8 +1538,8 @@ async function decideEmergencyOnlineOrderHandler(req, res, next) {
   try {
     const { orderId } = req.params;
     const { decision, reason } = req.body;
-    const organisationId = req.auth?.organisationId || 'ORG-ZAMORIN';
-    const cafeId = req.body.cafeId || req.query.cafeId || req.auth?.cafeId || 'ZC-0001';
+    const { organisationId } = req.auth;
+    const cafeId = req.body.cafeId || req.query.cafeId || req.auth.primaryCafeId;
 
     const status = String(decision || 'ACCEPTED').toUpperCase() === 'REJECT' ? 'CANCELLED' : 'ACCEPTED';
     const updated = await DirectOrderingService.updateOrderStatus({
@@ -1541,6 +1624,10 @@ module.exports = {
   publicVerifyChallengeHandler,
   publicGetWebMenuHandler,
   publicSubmitDirectOrderHandler,
+  getStaffMenuHandler,
+  createPhoneOrderHandler,
+  getCallerHistoryHandler,
+  settleOrderHandler,
   publicGetOrderStatusHandler,
   publicGetPickupDisplayHandler,
   publicAggregatorWebhookHandler,

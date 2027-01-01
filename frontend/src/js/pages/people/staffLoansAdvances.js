@@ -46,6 +46,11 @@ function amount(paise) {
   return money.format(paise / 100);
 }
 
+function monthName(period) {
+  const [year, month] = String(period || "").split("-").map(Number);
+  return month ? new Date(Date.UTC(year, month - 1, 1)).toLocaleDateString("en-IN", { month: "long", year: "numeric", timeZone: "UTC" }) : "—";
+}
+
 function when(v) {
   if (!v) return "—";
   const d = new Date(v);
@@ -68,7 +73,7 @@ const DEV_FIXTURE = {
     activeLoansCount: 0,
     totalOutstandingPaise: 0,
     nextPayrollDeductionPaise: 0,
-    nextDeductionDate: "—",
+    nextDeductionPeriod: null,
     totalRepaidPaise: 0,
     activeAdvancesCount: 0,
   },
@@ -155,19 +160,19 @@ function renderTopKPIs(kpis) {
       <div class="z-card" style="padding:16px; background:var(--bg-surface-1); border-radius:var(--radius-md); border:1px solid var(--border-subtle); border-left:3px solid var(--color-accent-mint);">
         <div style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.04em;">NEXT PAYROLL DEDUCTION</div>
         <div style="font-size:22px; font-weight:800; color:var(--color-accent-mint); margin-top:4px;">${amount(k.nextPayrollDeductionPaise)}</div>
-        <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">Due on ${k.nextDeductionDate || '—'}</div>
+        <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">${k.nextDeductionPeriod ? `From ${monthName(k.nextDeductionPeriod)} pay` : "Nothing due"}</div>
       </div>
 
       <div class="z-card" style="padding:16px; background:var(--bg-surface-1); border-radius:var(--radius-md); border:1px solid var(--border-subtle); border-left:3px solid var(--text-primary);">
-        <div style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.04em;">TOTAL REPAID YTD</div>
+        <div style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.04em;">TOTAL REPAID</div>
         <div style="font-size:22px; font-weight:800; color:var(--text-primary); margin-top:4px;">${amount(k.totalRepaidPaise)}</div>
         <div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">Principal recovered via payroll</div>
       </div>
 
       <div class="z-card" style="padding:16px; background:var(--bg-surface-1); border-radius:var(--radius-md); border:1px solid var(--border-subtle); border-left:3px solid var(--brand-gold);">
-        <div style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.04em;">ACTIVE REQUESTS</div>
-        <div style="font-size:22px; font-weight:800; color:var(--text-primary); margin-top:4px;">${k.activeAdvancesCount || 0} <span style="font-size:13px; font-weight:500; color:var(--text-muted);">pending</span></div>
-        <div style="font-size:11.5px; color:var(--brand-gold); margin-top:2px;">${k.activeAdvancesCount > 0 ? 'Salary Advance under review' : 'No pending requests'}</div>
+        <div style="font-size:11px; font-weight:700; color:var(--text-muted); text-transform:uppercase; letter-spacing:0.04em;">SALARY ADVANCES OPEN</div>
+        <div style="font-size:22px; font-weight:800; color:var(--text-primary); margin-top:4px;">${k.activeAdvancesCount || 0}</div>
+        <div style="font-size:11.5px; color:var(--brand-gold); margin-top:2px;">${k.activeAdvancesCount > 0 ? 'Being taken back from pay' : 'None open'}</div>
       </div>
     </div>
   `;
@@ -416,12 +421,11 @@ function renderRepaymentsTab(data) {
               <th style="padding:8px;">Scheduled</th>
               <th style="padding:8px;">Actual Recovered</th>
               <th style="padding:8px;">Status</th>
-              <th style="padding:8px;">Outstanding After</th>
-              <th style="padding:8px; text-align:right;">Payslip Link</th>
+              <th style="padding:8px;">Left After</th>
             </tr>
           </thead>
           <tbody>
-            ${renderRepaymentRows()}
+            ${renderRepaymentRows(data?.schedules || [])}
           </tbody>
         </table>
       </div>
@@ -429,27 +433,20 @@ function renderRepaymentsTab(data) {
   `;
 }
 
-function renderRepaymentRows() {
-  const rows = [
-    { num: 1, period: "Jun 2026", scheduled: 500000, actual: 500000, status: "PAID", balance: 5500000, payslip: "PAY-2026-06" },
-    { num: 2, period: "Jul 2026", scheduled: 500000, actual: 500000, status: "PAID", balance: 5000000, payslip: "PAY-2026-07" },
-    { num: 3, period: "Aug 2026", scheduled: 500000, actual: 500000, status: "SCHEDULED", balance: 4500000, payslip: "—" },
-    { num: 4, period: "Sep 2026", scheduled: 500000, actual: 0, status: "UPCOMING", balance: 4000000, payslip: "—" },
-  ];
+const SCHEDULE_LABEL = { PAID: "Paid", PARTIALLY_PAID: "Partly paid", DEFERRED: "Moved", PAUSED: "Paused", ARREARS: "Overdue", CANCELLED: "Cancelled" };
 
+function renderRepaymentRows(rows) {
+  if (!rows.length) {
+    return `<tr><td colspan="6" style="padding:28px; text-align:center; color:var(--text-muted);">No instalments yet. They appear once a loan or advance is paid out.</td></tr>`;
+  }
   return rows.map((r) => `
     <tr style="border-bottom:1px solid var(--border-subtle);">
-      <td style="padding:10px 8px; font-weight:700; color:var(--text-primary);">${r.num}</td>
-      <td style="padding:10px 8px; color:var(--text-primary); font-weight:600;">${r.period}</td>
-      <td style="padding:10px 8px; font-family:monospace; color:var(--text-secondary);">${amount(r.scheduled)}</td>
-      <td style="padding:10px 8px; font-family:monospace; font-weight:700; color:${r.actual ? "var(--color-accent-mint)" : "var(--text-muted);"}">${amount(r.actual)}</td>
-      <td style="padding:10px 8px;">
-        <span class="z-badge ${r.status === "PAID" ? "z-badge-mint" : "z-badge-gold"}" style="font-size:10px;">${r.status}</span>
-      </td>
-      <td style="padding:10px 8px; font-family:monospace; font-weight:700; color:var(--brand-gold);">${amount(r.balance)}</td>
-      <td style="padding:10px 8px; text-align:right;">
-        ${r.payslip !== "—" ? `<button class="z-btn z-btn-xs z-btn-ghost" style="color:var(--brand-gold);">View Payslip</button>` : `<span style="color:var(--text-muted);">—</span>`}
-      </td>
+      <td style="padding:10px 8px; font-weight:700; color:var(--text-primary);">${r.instalmentNumber} <span style="font-weight:400; font-size:11px; color:var(--text-muted);">${esc(r.loanAdvanceId)}</span></td>
+      <td style="padding:10px 8px; color:var(--text-primary); font-weight:600;">${monthName(r.duePayrollPeriod)}</td>
+      <td style="padding:10px 8px; color:var(--text-secondary);">${amount(r.expectedTotalPaise)}</td>
+      <td style="padding:10px 8px; font-weight:700; color:${r.actualPaidPaise ? "var(--color-accent-mint)" : "var(--text-muted)"};">${amount(r.actualPaidPaise)}</td>
+      <td style="padding:10px 8px;"><span class="z-badge ${r.status === "PAID" ? "z-badge-mint" : "z-badge-gold"}" style="font-size:10px;">${SCHEDULE_LABEL[r.status] || "Upcoming"}</span></td>
+      <td style="padding:10px 8px; font-weight:700; color:var(--brand-gold);">${amount(r.balanceAfterPaise)}</td>
     </tr>
   `).join("");
 }
@@ -803,7 +800,7 @@ function openRequestLoanModal(onSuccess) {
 
           <div>
             <label style="font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">Requested Amount (₹) *</label>
-            <input type="number" id="rlmodal-amount" class="z-input" value="40000" min="5000" max="100000" step="5000" style="width:100%;" />
+            <input placeholder="e.g. 40000" type="number" id="rlmodal-amount" class="z-input" min="5000" max="100000" step="5000" style="width:100%;" />
           </div>
 
           <div>
@@ -891,8 +888,8 @@ function openRequestAdvanceModal(onSuccess) {
         <div style="display:flex; flex-direction:column; gap:14px; font-size:12.5px;">
           <div>
             <label style="font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">Requested Advance Amount (₹) *</label>
-            <input type="number" id="ramodal-amount" class="z-input" value="15000" min="1000" max="25000" step="1000" style="width:100%;" />
-            <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">Maximum eligible advance: ₹25,000.00 (50% of monthly salary)</div>
+            <input placeholder="e.g. 15000" type="number" id="ramodal-amount" class="z-input" min="1000" max="25000" step="1000" style="width:100%;" />
+            
           </div>
 
           <div>
@@ -901,7 +898,7 @@ function openRequestAdvanceModal(onSuccess) {
           </div>
 
           <div style="padding:10px 12px; background:var(--bg-surface-2); border-radius:var(--radius-sm); font-size:12px; color:var(--brand-gold);">
-            ⚠️ Note: Salary advances are recovered in full from the upcoming payroll run (31 Aug 2026).
+            ⚠️ Note: Salary advances are taken back in full from your next pay.
           </div>
 
           <div class="flex justify-end gap-sm" style="margin-top:8px;">

@@ -72,104 +72,6 @@ function readOnlyBadge() {
   </span>`;
 }
 
-function isDevOrLocalhost() {
-  return Boolean(
-    state.user?.isDevPreview ||
-    state.auth?.user?.isDevPreview ||
-    (typeof location !== "undefined" && (location.hostname === "localhost" || location.hostname === "127.0.0.1"))
-  );
-}
-
-// ─── High-Fidelity Canonical Fixtures (for Dev Preview / Localhost) ───────────
-const CANONICAL_FIXTURES = {
-  profile: {
-    vendorId: "VENDOR-DEMO-001",
-    legalBusinessName: "Malabar Roasters & Plantation Supplies Pvt Ltd",
-    tradeName: "Demo Supplier Co.",
-    vendorCategory: "Coffee & Beverage Raw Ingredients",
-    supplierType: "DIRECT_MANUFACTURER",
-    status: "ACTIVE / VERIFIED",
-    gstin: "32AAECM1234F1Z8",
-    panMasked: "AAECM••••F",
-    fssaiLicenseNumber: "10020042001984",
-    paymentTerms: "NET_30",
-    registeredOfficeAddress: "7th Mile Road, Vengara P.O., Malappuram, Kerala 676301",
-    bankDetails: {
-      bankName: "HDFC Bank",
-      accountHolderName: "Malabar Roasters & Plantation Supplies Pvt Ltd",
-      accountNumberMasked: "•••• •••• •••• 8842",
-      ifscCode: "HDFC0000184",
-      branchName: "Calicut Main Branch",
-    },
-    primaryContact: {
-      name: "Rajesh Varma",
-      phone: "+91 98470 12345",
-      email: "supply@demoroasters.test",
-      designation: "Key Account Lead - HoReCa",
-    },
-    supportContact: {
-      role: "Café Central Procurement Desk",
-      phone: "+91 94470 12345",
-      email: "procurement@zamorin.test",
-      helpNotice: "To update tax registration, banking, or contact credentials, contact Central Operations via verified corporate email.",
-    },
-  },
-
-  dashboard: {
-    totalIssuedOrdersCount: 14,
-    pendingDeliveriesCount: 2,
-    completedOrdersCount: 12,
-    totalIssuedValuePaisa: 48520000,
-    pendingDeliveryValuePaisa: 3845000,
-    lastOrderDate: new Date(Date.now() - 86400000 * 2).toISOString(),
-    recentOrders: [
-      { purchaseOrderId: "PO-2026-0042", cafeId: "KOZHIKODE-BEACH", orderDate: new Date(Date.now() - 86400000 * 2).toISOString(), status: "ORDERED", totalPaisa: 2450000 },
-      { purchaseOrderId: "PO-2026-0039", cafeId: "CALICUT-CYBERPARK", orderDate: new Date(Date.now() - 86400000 * 5).toISOString(), status: "DISPATCHED", totalPaisa: 1395000 },
-      { purchaseOrderId: "PO-2026-0035", cafeId: "MALABAR-MALL", orderDate: new Date(Date.now() - 86400000 * 9).toISOString(), status: "RECEIVED", totalPaisa: 4120000 },
-      { purchaseOrderId: "PO-2026-0028", cafeId: "WAYANAD-ROAD", orderDate: new Date(Date.now() - 86400000 * 14).toISOString(), status: "RECEIVED", totalPaisa: 3875000 },
-      { purchaseOrderId: "PO-2026-0021", cafeId: "KOZHIKODE-BEACH", orderDate: new Date(Date.now() - 86400000 * 21).toISOString(), status: "CLOSED", totalPaisa: 5210000 },
-    ],
-  },
-
-  orders: [
-    { purchaseOrderId: "PO-2026-0042", cafeId: "KOZHIKODE-BEACH", orderDate: new Date(Date.now() - 86400000 * 2).toISOString(), expectedDeliveryDate: new Date(Date.now() + 86400000 * 3).toISOString(), status: "ORDERED", totalPaisa: 2450000, itemCount: 4 },
-    { purchaseOrderId: "PO-2026-0039", cafeId: "CALICUT-CYBERPARK", orderDate: new Date(Date.now() - 86400000 * 5).toISOString(), expectedDeliveryDate: new Date(Date.now() + 86400000 * 1).toISOString(), status: "DISPATCHED", totalPaisa: 1395000, itemCount: 2 },
-    { purchaseOrderId: "PO-2026-0035", cafeId: "MALABAR-MALL", orderDate: new Date(Date.now() - 86400000 * 9).toISOString(), expectedDeliveryDate: new Date(Date.now() - 86400000 * 6).toISOString(), status: "RECEIVED", totalPaisa: 4120000, itemCount: 6 },
-    { purchaseOrderId: "PO-2026-0028", cafeId: "WAYANAD-ROAD", orderDate: new Date(Date.now() - 86400000 * 14).toISOString(), expectedDeliveryDate: new Date(Date.now() - 86400000 * 11).toISOString(), status: "RECEIVED", totalPaisa: 3875000, itemCount: 5 },
-    { purchaseOrderId: "PO-2026-0021", cafeId: "KOZHIKODE-BEACH", orderDate: new Date(Date.now() - 86400000 * 21).toISOString(), expectedDeliveryDate: new Date(Date.now() - 86400000 * 18).toISOString(), status: "CLOSED", totalPaisa: 5210000, itemCount: 7 },
-  ],
-
-  deliveries: [
-    { grnId: "GRN-2026-089", purchaseOrderId: "PO-2026-0035", cafeId: "MALABAR-MALL", receivedAt: new Date(Date.now() - 86400000 * 6).toISOString(), status: "VERIFIED_PHYSICAL_RECEIPT", itemCount: 6 },
-    { grnId: "GRN-2026-074", purchaseOrderId: "PO-2026-0028", cafeId: "WAYANAD-ROAD", receivedAt: new Date(Date.now() - 86400000 * 11).toISOString(), status: "VERIFIED_PHYSICAL_RECEIPT", itemCount: 5 },
-    { grnId: "GRN-2026-052", purchaseOrderId: "PO-2026-0021", cafeId: "KOZHIKODE-BEACH", receivedAt: new Date(Date.now() - 86400000 * 18).toISOString(), status: "VERIFIED_PHYSICAL_RECEIPT", itemCount: 7 },
-  ],
-
-  statements: [
-    { entryId: "VLE-2026-019", postingDate: new Date(Date.now() - 86400000 * 3).toISOString(), transactionType: "BANK_PAYMENT_SETTLEMENT", documentReference: "UTR-HDFC-9912049", amountPaisa: 4120000, runningBalancePaisa: 3845000, status: "SETTLED" },
-    { entryId: "VLE-2026-016", postingDate: new Date(Date.now() - 86400000 * 7).toISOString(), transactionType: "PURCHASE_INVOICE_POSTED", documentReference: "INV-MR-4402", amountPaisa: 4120000, runningBalancePaisa: 7965000, status: "POSTED" },
-    { entryId: "VLE-2026-012", postingDate: new Date(Date.now() - 86400000 * 12).toISOString(), transactionType: "BANK_PAYMENT_SETTLEMENT", documentReference: "UTR-HDFC-8830114", amountPaisa: 3875000, runningBalancePaisa: 3845000, status: "SETTLED" },
-    { entryId: "VLE-2026-009", postingDate: new Date(Date.now() - 86400000 * 15).toISOString(), transactionType: "PURCHASE_INVOICE_POSTED", documentReference: "INV-MR-4389", amountPaisa: 3875000, runningBalancePaisa: 7720000, status: "POSTED" },
-  ],
-
-  sampleOrderDetails: {
-    purchaseOrderId: "PO-2026-0042",
-    cafeId: "KOZHIKODE-BEACH",
-    orderDate: new Date(Date.now() - 86400000 * 2).toISOString(),
-    expectedDeliveryDate: new Date(Date.now() + 86400000 * 3).toISOString(),
-    paymentTerms: "NET_30",
-    status: "ORDERED",
-    subtotalPaisa: 2333333,
-    taxPaisa: 116667,
-    totalPaisa: 2450000,
-    clarificationNotice: "Official Zamorin Café Enterprise Order. Delivery dock hours: 07:00 AM - 11:30 AM. Batch certificates and temperature logs must accompany cold-chain supplies.",
-    lineItems: [
-      { itemName: "Malabar Single Origin Arabica Beans", supplierItemCode: "BEANS-MSO-01", packSize: "5 KG BAG", quantityOrdered: 8, unitPricePaisa: 195000, gstPercent: 5, lineTotalPaisa: 1638000 },
-      { itemName: "Organic Barista Oat Milk", supplierItemCode: "DAIRY-OAT-01", packSize: "12x1L CTN", quantityOrdered: 4, unitPricePaisa: 125000, gstPercent: 5, lineTotalPaisa: 525000 },
-      { itemName: "Classic Filter Chicory Roast", supplierItemCode: "BEANS-CFR-02", packSize: "2 KG PACK", quantityOrdered: 5, unitPricePaisa: 55000, gstPercent: 5, lineTotalPaisa: 287000 },
-    ],
-  },
-};
 
 // ─── Section Definition ───────────────────────────────────────────────────────
 const SECTION_TITLES = {
@@ -763,8 +665,8 @@ export function renderVendorPortal(activeRoute = "vendor-orders", subroute = "")
   const title = SECTION_TITLES[normalizedRoute] || "Vendor Portal";
   const description = SECTION_DESCRIPTIONS[normalizedRoute] || "Zamorin Café Enterprise Vendor Workspace.";
   const panelFn = SECTION_CONTENT[normalizedRoute] || renderOrdersContent;
-  const vendorName = state.user?.name || "Demo Supplier Co.";
-  const vendorId = state.user?.vendorId || "VENDOR-DEMO-001";
+  const vendorName = state.user?.name || "Supplier";
+  const vendorId = state.user?.vendorId || "";
 
   const tabs = [
     { route: "vendor-dashboard", label: "Overview" },
@@ -783,7 +685,7 @@ ${VENDOR_PORTAL_CSS}
       <div class="vp-header-identity">
         <div class="vp-header-icon-box">🏢</div>
         <div>
-          <div class="vp-header-kicker">Zamorin Supplier Workspace · Fifth Window</div>
+          <div class="vp-header-kicker">Supplier workspace</div>
           <h1 class="vp-header-title">${title}</h1>
         </div>
       </div>
@@ -814,8 +716,8 @@ ${VENDOR_PORTAL_CSS}
   <div class="vp-notice" role="note" aria-label="Portal Security Notice">
     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>
     <div>
-      <strong>Strict Read-Only Enterprise Invariant:</strong>
-      All records shown in this window are official certifications released by Zamorin Café ERP. Mutation, cashiering, and inventory adjustments are strictly restricted to Central Operations. Inquiries: <a href="mailto:procurement@zamorin.test">procurement@zamorin.test</a>.
+      <strong>View only.</strong>
+      These are the café's own records of your orders, deliveries and payments. To change anything, contact the café that placed the order.
     </div>
   </div>
 
@@ -875,17 +777,10 @@ async function _loadDashboard(container) {
     const res = await apiGet("/vendor-portal/dashboard");
     if (res?.data) d = res.data;
   } catch (err) {
-    if (isDevOrLocalhost()) {
-      d = CANONICAL_FIXTURES.dashboard;
-    } else {
-      if (loadEl) loadEl.outerHTML = `<div class="vp-error">Failed to load supplier overview: ${err?.message || "Authenticated session required"}</div>`;
-      return;
-    }
+    if (loadEl) loadEl.outerHTML = `<div class="vp-error">Failed to load supplier overview: ${err?.message || "Authenticated session required"}</div>`;
+    return;
   }
 
-  if (!d && isDevOrLocalhost()) {
-    d = CANONICAL_FIXTURES.dashboard;
-  }
 
   loadEl?.remove();
   if (dataEl && d) {
@@ -982,31 +877,14 @@ async function _loadOrders(container, { page = 1, status = "ALL", search = "" } 
       pagination = res.pagination || {};
     }
   } catch (err) {
-    if (isDevOrLocalhost()) {
-      let filtered = [...CANONICAL_FIXTURES.orders];
-      if (status && status !== "ALL") {
-        filtered = filtered.filter(o => o.status === status);
-      }
-      if (search) {
-        const q = search.toLowerCase();
-        filtered = filtered.filter(o => o.purchaseOrderId.toLowerCase().includes(q) || o.cafeId.toLowerCase().includes(q));
-      }
-      orders = filtered;
-      pagination = { total: filtered.length };
-    } else {
-      if (loadEl) loadEl.hidden = true;
-      if (dataEl) {
-        dataEl.hidden = false;
-        dataEl.innerHTML = `<div class="vp-error">Failed to load orders: ${err?.message || "Authenticated session required"}</div>`;
-      }
-      return;
+    if (loadEl) loadEl.hidden = true;
+    if (dataEl) {
+      dataEl.hidden = false;
+      dataEl.innerHTML = `<div class="vp-error">Failed to load orders: ${err?.message || "Authenticated session required"}</div>`;
     }
+    return;
   }
 
-  if (orders === null && isDevOrLocalhost()) {
-    orders = CANONICAL_FIXTURES.orders;
-    pagination = { total: orders.length };
-  }
 
   if (loadEl) loadEl.hidden = true;
   if (dataEl && orders) {
@@ -1091,20 +969,8 @@ async function _openOrderModal(container, purchaseOrderId) {
   try {
     const res = await apiGet(`/vendor-portal/orders/${encodeURIComponent(purchaseOrderId)}`);
     if (res?.data) o = res.data;
-  } catch (err) {
-    if (isDevOrLocalhost()) {
-      o = {
-        ...CANONICAL_FIXTURES.sampleOrderDetails,
-        purchaseOrderId,
-      };
-    }
-  }
-
-  if (!o && isDevOrLocalhost()) {
-    o = {
-      ...CANONICAL_FIXTURES.sampleOrderDetails,
-      purchaseOrderId,
-    };
+  } catch {
+    o = null;
   }
 
   if (o) {
@@ -1177,16 +1043,8 @@ async function _loadDeliveries(container) {
     const res = await apiGet("/vendor-portal/deliveries");
     if (Array.isArray(res?.data)) deliveries = res.data;
   } catch (err) {
-    if (isDevOrLocalhost()) {
-      deliveries = CANONICAL_FIXTURES.deliveries;
-    } else {
-      if (loadEl) loadEl.outerHTML = `<div class="vp-error">Failed to load deliveries: ${err?.message || "Authenticated session required"}</div>`;
-      return;
-    }
-  }
-
-  if (!deliveries && isDevOrLocalhost()) {
-    deliveries = CANONICAL_FIXTURES.deliveries;
+    if (loadEl) loadEl.outerHTML = `<div class="vp-error">Failed to load deliveries: ${err?.message || "Authenticated session required"}</div>`;
+    return;
   }
 
   if (loadEl) loadEl.hidden = true;
@@ -1235,19 +1093,10 @@ async function _loadStatements(container) {
       notice = res.readOnlyNotice;
     }
   } catch (err) {
-    if (isDevOrLocalhost()) {
-      entries = CANONICAL_FIXTURES.statements;
-      notice = "Official financial ledger maintained by Enterprise Accounts Payable.";
-    } else {
-      if (loadEl) loadEl.outerHTML = `<div class="vp-error">Failed to load statements: ${err?.message || "Authenticated session required"}</div>`;
-      return;
-    }
+    if (loadEl) loadEl.outerHTML = `<div class="vp-error">Failed to load statements: ${err?.message || "Authenticated session required"}</div>`;
+    return;
   }
 
-  if (!entries && isDevOrLocalhost()) {
-    entries = CANONICAL_FIXTURES.statements;
-    notice = "Official financial ledger maintained by Enterprise Accounts Payable.";
-  }
 
   if (loadEl) loadEl.hidden = true;
   if (dataEl && entries) {
@@ -1291,17 +1140,10 @@ async function _loadProfile(container) {
     const res = await apiGet("/vendor-portal/profile");
     if (res?.data) p = res.data;
   } catch (err) {
-    if (isDevOrLocalhost()) {
-      p = CANONICAL_FIXTURES.profile;
-    } else {
-      if (loadEl) loadEl.outerHTML = `<div class="vp-error">Failed to load business profile: ${err?.message || "Authenticated session required"}</div>`;
-      return;
-    }
+    if (loadEl) loadEl.outerHTML = `<div class="vp-error">Failed to load business profile: ${err?.message || "Authenticated session required"}</div>`;
+    return;
   }
 
-  if (!p && isDevOrLocalhost()) {
-    p = CANONICAL_FIXTURES.profile;
-  }
 
   if (loadEl) loadEl.hidden = true;
   if (dataEl && p) {

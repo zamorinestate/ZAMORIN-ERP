@@ -37,6 +37,7 @@ const {
 const {
   createPayrollRun,
   createPayrollRunPayslip,
+  getPayslipSuggestion,
 } = require('../controllers/payrollWriteController');
 
 const {
@@ -132,6 +133,11 @@ router.get(
 router.post(
   '/runs',
   createPayrollRun
+);
+
+router.get(
+  '/runs/:payrollRunId/payslip-suggestions/:employeeUserId',
+  getPayslipSuggestion
 );
 
 router.get(

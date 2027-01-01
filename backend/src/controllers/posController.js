@@ -716,6 +716,7 @@ const shiftTablePosController = asyncHandler(async (request, response) => {
 });
 
 module.exports = {
+  assertCafeAccess,
   commitOrder,
   previewOrder,
   printOrder,

@@ -6,6 +6,7 @@
  * Reconciliations, Physical Cash, Reservations, and Analytics.
  */
 
+const { currentMonthLabel } = require('../utils/currentMonthLabel');
 const { PassbookService } = require('../services/passbookService');
 const { PassbookAccount } = require('../models/PassbookAccount');
 const { PassbookTransaction } = require('../models/PassbookTransaction');
@@ -206,6 +207,18 @@ const commitStatementImport = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: statement, message: 'Statement imported successfully.' });
 });
 
+const listStatementImports = asyncHandler(async (req, res) => {
+  const statements = await PassbookService.listStatementImports(req.auth.organisationId, req.query);
+  res.status(200).json({ success: true, data: statements });
+});
+
+const addStatementRowToBook = asyncHandler(async (req, res) => {
+  const transaction = await PassbookService.addStatementRowToBook(
+    req.params.importSessionId, req.params.rowId, req.body || {}, req.auth
+  );
+  res.status(201).json({ success: true, data: transaction });
+});
+
 const confirmBalance = asyncHandler(async (req, res) => {
   const recon = await PassbookService.confirmBalance(req.params.reconciliationId || 'NEW', req.body, req.auth);
   res.status(200).json({ success: true, data: recon, message: 'Balance confirmed and signed off.' });
@@ -290,7 +303,7 @@ const exportPassbookPdf = asyncHandler(async (req, res) => {
       reportTitle: account ? `PASSBOOK STATEMENT — ${account.accountName} (${account.maskedAccountNumber})` : 'CONSOLIDATED TREASURY PASSBOOK STATEMENT',
       reportCode: 'ZURF-PB-01',
       scope: account ? `Account: ${account.accountName}` : 'All Accounts — Global Portfolio',
-      period: period || 'August 2026',
+      period: period || currentMonthLabel(),
       columns,
       rows,
     });
@@ -302,7 +315,7 @@ const exportPassbookPdf = asyncHandler(async (req, res) => {
   const html = await ZurfService.renderZurfHtml({
     reportTitle: account ? `PASSBOOK STATEMENT — ${account.accountName} (${account.maskedAccountNumber})` : 'CONSOLIDATED TREASURY PASSBOOK STATEMENT',
     scope: account ? `Account: ${account.accountName}` : 'All Accounts — Global Portfolio',
-    period: period || 'August 2026',
+    period: period || currentMonthLabel(),
     classification: 'RESTRICTED',
     generatedBy: req.auth.name || req.auth.role,
     columns,
@@ -327,6 +340,8 @@ module.exports = {
   reverseTransaction,
   createTransfer,
   commitStatementImport,
+  listStatementImports,
+  addStatementRowToBook,
   confirmBalance,
   createReservation,
   runIntegrityAudit,

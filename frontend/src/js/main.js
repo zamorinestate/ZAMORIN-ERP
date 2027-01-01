@@ -20,6 +20,8 @@ import { state, setState } from "./state.js";
 import { applyAppearance, startAutoPagination } from "./utils/zui.js";
 import { startEmojiIcons } from "./utils/emojiIcons.js";
 import { startNotConnected } from "./utils/notConnected.js";
+import { startRecordPickers } from "./utils/recordPicker.js";
+import { loadSavedPreferences } from "./utils/preferences.js";
 import { startPosPhase3 } from "./utils/posPhase3.js";
 import { installAlertShim } from "./utils/dialogs.js";
 import { NAVIGATION, ROLES, isRouteAllowed } from "./navigation.js";
@@ -60,8 +62,14 @@ import {
   showGlassAlert,
   abortActivePasskeyRequests,
 } from "./pages/login2.js?v=3.5.0";
+import { mountGuestQrOrdering } from "./pages/frontdesk/guestQrOrdering.js";
 import { mountPublicCafeGateway } from "./pages/terminal/cafeGatewayPage.js";
 import "./responsiveAuditor.js";
+
+// The sign-in screen escapes the café's name with this helper but does not bring it along,
+// so opening sign-in from a café link stopped with an error.
+globalThis.escHtml ??= (value) =>
+  String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 // =============================================================================
 // DEVELOPMENT PREVIEW USERS
@@ -629,15 +637,9 @@ export function mountAuthScreen(screen = "login", params = {}) {
           currentPassword,
           newPassword,
         });
-        // After successful password change, reload /auth/me to refresh the session
-        // with mustChangePassword cleared, then proceed to dashboard.
-        const payload = await apiGet("/auth/me");
-        if (payload?.data?.user) {
-          applyAuthenticatedUser(payload.data.user);
-          mountAuthScreen("login", { notice: "Password changed successfully. Please sign in again with your new password." });
-        } else {
-          throw new Error("Failed to refresh session after password change.");
-        }
+        // Changing the password ends every session, so the person signs in again with the new one
+        clearAllAuthTokens();
+        mountAuthScreen("login", { notice: "Password changed. Sign in with your new password." });
       },
       onCancel: () => {
         clearAllAuthTokens();
@@ -1018,7 +1020,8 @@ async function boot() {
   applyAppearance({ fontSize: state.settings.fontSize });
   startAutoPagination();
   startEmojiIcons();
-  startNotConnected(); startPosPhase3(); installAlertShim();
+  startRecordPickers();
+startNotConnected(); startPosPhase3(); installAlertShim();
 
   // Permanently ensure no dev preview banner exists
   document.getElementById("zamorin-dev-preview-banner")?.remove();
@@ -1032,6 +1035,12 @@ async function boot() {
     typeof window !== "undefined"
       ? new URLSearchParams(window.location.search)
       : null;
+
+  // A guest who scanned the code on a table: open that table's menu, without signing in
+  if (urlHash.startsWith("qr-order/")) {
+    await mountGuestQrOrdering(document.getElementById("app"), urlHash.slice("qr-order/".length));
+    return;
+  }
 
   // Direct Café Access QR / Link / PIN Gateway Routing (P0-02, P0-02B, REC-03)
   const pathname = typeof window !== "undefined" ? window.location.pathname : "";
@@ -1070,7 +1079,7 @@ async function boot() {
         window.history.replaceState(null, "", `/#${state.route || "dashboard"}`);
       }
     }
-    await loadCafesForSelector();
+    await Promise.all([loadCafesForSelector(), loadSavedPreferences()]);
     renderShell();
     registerServiceWorker().catch(() => {});
     return;
@@ -1154,6 +1163,11 @@ async function boot() {
   const clearStartupNotice = showStartupNoticeWhenSlow();
   try {
     const payload = await apiGet("/auth/me");
+    if (payload?.data?.user?.mustChangePassword) {
+      const user = payload.data.user;
+      mountAuthScreen("password_change", { organisationId: user.organisationId, email: user.email, user });
+      return;
+    }
     if (payload?.data?.user) {
       applyAuthenticatedUser(payload.data.user, urlHash);
       if (pathname === "/login" || pathname === "/login2") {
@@ -1161,7 +1175,7 @@ async function boot() {
           window.history.replaceState(null, "", `/#${urlHash || state.route || "dashboard"}`);
         }
       }
-      await loadCafesForSelector();
+      await Promise.all([loadCafesForSelector(), loadSavedPreferences()]);
       renderShell();
       registerServiceWorker().catch(() => {});
       return;
@@ -1243,7 +1257,9 @@ if (typeof window !== "undefined") {
   window.addEventListener("hashchange", () => {
     abortActivePasskeyRequests();
     const rawHash = window.location.hash.replace(/^#/, "");
-    if (rawHash === "login" || rawHash === "login2") {
+    if (rawHash.startsWith("qr-order/")) {
+      mountGuestQrOrdering(document.getElementById("app"), rawHash.slice("qr-order/".length));
+    } else if (rawHash === "login" || rawHash === "login2") {
       if (rawHash === "login2" && typeof window !== "undefined" && window.history && window.history.replaceState) {
         window.history.replaceState(null, "", "/login");
       }

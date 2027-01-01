@@ -44,6 +44,8 @@ const {
   shiftTablePosController,
 } = require('../controllers/posController');
 
+const paymentRequests = require('../controllers/paymentRequestController');
+
 const router = express.Router();
 
 router.use(authenticate);
@@ -80,6 +82,12 @@ router.post('/orders/:billId/print', printOrder);
 router.post('/orders/:billId/reprint', reprintOrder);
 router.get('/orders/active/:cafeId', getActiveOrders);
 router.get('/orders/last/:cafeId', getLastCommittedBill);
+
+// Online payments (Razorpay) shown as a QR code on the till
+router.get('/payment-requests', paymentRequests.getStatus);
+router.post('/payment-requests', paymentRequests.create);
+router.get('/payment-requests/:id', paymentRequests.read);
+router.post('/payment-requests/:id/cancel', paymentRequests.cancel);
 
 // Payment Gateway Callback & Tender Correction
 router.post('/payments/callback', handlePaymentCallback);

@@ -1,232 +1,199 @@
 /**
- * CENTRALIZED CALL CENTER ORDER & RESERVATION DESK (F111)
- *
- * High-speed multi-outlet telephone ordering portal allowing call center agents
- * to select any branch outlet, look up customer phone history, and place scheduled
- * orders up to 60 days in advance.
+ * Phone order desk: staff pick the café, look up the caller, and send a takeaway,
+ * delivery or table booking to that café.
  */
-
 import { apiGet, apiPost } from "../../apiClient.js";
+import { showToast } from "../../components.js";
+import { state } from "../../state.js";
+import {
+  esc, rupees, categoryLabel, flattenMenu, chooseItem, addToCart, changeQty, cartPaisa, cartTaxPaisa, cartForServer, newOrderKey,
+} from "./channelOrderKit.js";
 
-let selectedOutlet = "CALICUT_BEACH";
-let orderType = "DELIVERY";
+let cart = [];
+let menu = [];
+let fees = {};
+let orderKey = "";
 
-export function renderCallCenter(subroute) {
+const field = (label, control) => `<label style="display:block; margin-bottom:12px; font-size:13px; font-weight:600;">${label}${control}</label>`;
+
+export function renderCallCenter() {
   return `
-    <div id="call-center-container" style="min-height:100vh; background:#0B0F19; color:#F8FAFC; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; display:flex; flex-direction:column; padding:20px;">
-      
-      <!-- Top Desk Header -->
-      <header style="display:flex; justify-content:space-between; align-items:center; border-bottom:1px solid #1E293B; padding-bottom:16px; margin-bottom:20px;">
-        <div style="display:flex; align-items:center; gap:12px;">
-          <div style="background:#3B82F6; color:#FFF; font-weight:800; padding:6px 12px; border-radius:6px; font-size:13px;">CALL CENTER DESK</div>
-          <h1 style="font-size:20px; font-weight:700; margin:0;">Zamorin Central Phone Ordering Hub</h1>
-        </div>
-        <div style="display:flex; gap:12px; align-items:center;">
-          <label style="font-size:13px; color:#94A3B8;">Outlet Routing:</label>
-          <select id="callcenter-outlet-select" style="background:#1E293B; border:1px solid #334155; color:#F8FAFC; padding:8px 12px; border-radius:6px; font-size:13px; font-weight:600;">
-            <option value="">Loading outlets…</option>
-          </select>
-        </div>
+    <div class="page-enter" data-phone-desk style="width:100%; max-width:1280px; margin:0 auto; padding-bottom:60px;">
+      <header style="display:flex; justify-content:space-between; align-items:end; gap:16px; flex-wrap:wrap; margin-bottom:20px;">
+        <div><h1 style="margin:0; font-size:24px;">Phone orders</h1>
+          <p style="margin:4px 0 0; color:var(--muted);">Take an order or a table booking while the customer is on the line.</p></div>
+        ${field("Café", `<select class="z-input z-select" name="cafe" style="min-width:220px;"></select>`)}
       </header>
-
-      <div style="display:grid; grid-template-columns: 360px 1fr 340px; gap:20px; flex:1;">
-        
-        <!-- Left: Caller ID & CRM Lookup -->
-        <div style="background:#111827; border:1px solid #1E293B; border-radius:10px; padding:16px; display:flex; flex-direction:column; gap:16px;">
-          <h3 style="margin:0; font-size:15px; border-bottom:1px solid #1E293B; padding-bottom:8px;">Caller Information</h3>
-          
-          <div>
-            <label style="display:block; font-size:12px; color:#94A3B8; margin-bottom:4px;">Phone Number (Caller ID)</label>
-            <div style="display:flex; gap:8px;">
-              <input id="input-caller-phone" type="text" placeholder="+91 98470 12345" value="+91 98470 54321" style="flex:1; background:#1E293B; border:1px solid #334155; border-radius:6px; color:#FFF; padding:8px 12px; font-size:13px;" />
-              <button id="btn-caller-lookup" style="background:#2563EB; border:none; color:#FFF; padding:8px 12px; border-radius:6px; font-size:12px; font-weight:600; cursor:pointer;">Lookup</button>
-            </div>
-          </div>
-
-          <div>
-            <label style="display:block; font-size:12px; color:#94A3B8; margin-bottom:4px;">Customer Name</label>
-            <input id="input-caller-name" type="text" value="Amina Farooq" style="width:100%; box-sizing:border-box; background:#1E293B; border:1px solid #334155; border-radius:6px; color:#FFF; padding:8px 12px; font-size:13px;" />
-          </div>
-
-          <div>
-            <label style="display:block; font-size:12px; color:#94A3B8; margin-bottom:4px;">Delivery Address / Landmark</label>
-            <textarea id="input-caller-address" rows="3" style="width:100%; box-sizing:border-box; background:#1E293B; border:1px solid #334155; border-radius:6px; color:#FFF; padding:8px 12px; font-size:13px;">Villa 14, Palm Grove, Beach Road, Calicut</textarea>
-          </div>
-
-          <div style="background:#1E293B; border-radius:8px; padding:12px;">
-            <div style="font-size:11px; color:#94A3B8; font-weight:700; margin-bottom:6px;">PAST ORDER HISTORY</div>
-            <div style="font-size:12px; color:#CBD5E1; line-height:1.4;">
-              <div>• 08-Oct: 2x Cold Brew, 1x Biryani (₹820)</div>
-              <div>• 29-Sep: 1x Pour-Over, 2x Pastry (₹540)</div>
-            </div>
-            <div style="font-size:11px; color:#10B981; font-weight:700; margin-top:8px;">Loyalty Tier: GOLD (1,240 pts)</div>
-          </div>
-        </div>
-
-        <!-- Middle: Menu Selection & Schedule Order -->
-        <div style="background:#111827; border:1px solid #1E293B; border-radius:10px; padding:16px; display:flex; flex-direction:column; gap:16px;">
-          <div style="display:flex; justify-content:space-between; align-items:center;">
-            <h3 style="margin:0; font-size:15px;">Fast Phone Menu</h3>
-            <div style="display:flex; gap:8px;">
-              <button class="callcenter-tag active" data-type="DELIVERY" style="background:#2563EB; color:#FFF; border:none; padding:6px 12px; border-radius:6px; font-size:12px; font-weight:600; cursor:pointer;">Delivery</button>
-              <button class="callcenter-tag" data-type="TAKEAWAY" style="background:#1E293B; color:#CBD5E1; border:none; padding:6px 12px; border-radius:6px; font-size:12px; font-weight:600; cursor:pointer;">Pickup</button>
-              <button class="callcenter-tag" data-type="RESERVATION" style="background:#1E293B; color:#CBD5E1; border:none; padding:6px 12px; border-radius:6px; font-size:12px; font-weight:600; cursor:pointer;">Dine-In Table</button>
-            </div>
-          </div>
-
-          <!-- Advance Schedule Order up to 60 days -->
-          <div style="background:#1E293B; border-radius:8px; padding:12px; display:flex; gap:16px; align-items:center;">
-            <div>
-              <label style="display:block; font-size:11px; color:#94A3B8; margin-bottom:2px;">Order Timing</label>
-              <select id="select-order-timing" style="background:#0F172A; border:1px solid #334155; color:#FFF; padding:6px 10px; border-radius:4px; font-size:12px;">
-                <option value="ASAP">Immediate (ASAP)</option>
-                <option value="FUTURE">Scheduled (Advance Booking)</option>
-              </select>
-            </div>
-            <div id="advance-date-picker" style="display:none;">
-              <label style="display:block; font-size:11px; color:#94A3B8; margin-bottom:2px;">Schedule Date & Time</label>
-              <input type="datetime-local" style="background:#0F172A; border:1px solid #334155; color:#FFF; padding:6px 10px; border-radius:4px; font-size:12px;" />
-            </div>
-          </div>
-
-          <div style="display:grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap:12px;" id="callcenter-items-grid">
-            <div style="color:#64748B; padding:12px;">Loading menu…</div>
-          </div>
-        </div>
-
-        <!-- Right: Dispatch Ticket Summary -->
-        <div style="background:#111827; border:1px solid #1E293B; border-radius:10px; padding:16px; display:flex; flex-direction:column; justify-content:space-between;">
-          <div>
-            <h3 style="margin:0; font-size:15px; border-bottom:1px solid #1E293B; padding-bottom:8px; margin-bottom:12px;">Call Ticket</h3>
-            <div id="call-cart-list" style="display:flex; flex-direction:column; gap:8px; font-size:13px; max-height:280px; overflow-y:auto;">
-              <div style="color:#64748B; text-align:center; padding:30px 0;">No items selected yet.</div>
-            </div>
-          </div>
-
-          <div style="border-top:1px solid #1E293B; padding-top:12px;">
-            <div style="display:flex; justify-content:space-between; font-size:15px; font-weight:700; margin-bottom:12px;">
-              <span>Total Payable</span>
-              <span id="call-cart-total">₹0.00</span>
-            </div>
-            <button id="btn-submit-call-order" style="width:100%; background:#10B981; border:none; color:#FFF; font-weight:700; padding:12px; border-radius:8px; cursor:pointer;">
-              Dispatch to Kitchen & Rider
-            </button>
-          </div>
-        </div>
-
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:20px; align-items:start;">
+        <section class="z-card" style="padding:18px;">
+          <h2 style="font-size:16px; margin:0 0 14px;">Caller</h2>
+          ${field("Phone number", `<span style="display:flex; gap:8px;"><input class="z-input" name="phone" type="tel" inputmode="tel" autocomplete="off" maxlength="16" style="flex:1; min-width:0;" />
+            <button class="z-btn z-btn-secondary" type="button" data-act="lookup">Look up</button></span>`)}
+          ${field("Name", `<input class="z-input" name="name" maxlength="80" autocomplete="off" style="width:100%;" />`)}
+          ${field("This is for", `<select class="z-input z-select" name="kind" style="width:100%;">
+            <option value="TAKEAWAY">Takeaway</option><option value="DELIVERY">Delivery</option><option value="BOOKING">Table booking</option></select>`)}
+          <div data-for="DELIVERY" hidden>${field("Delivery address", `<textarea class="z-input" name="address" rows="3" maxlength="300" style="width:100%;"></textarea>`)}</div>
+          <div data-for="BOOKING" hidden>${field("Number of guests", `<input class="z-input" name="guests" type="number" min="1" max="50" value="2" style="width:100%;" />`)}</div>
+          ${field(`<span data-when>When (leave empty for now)</span>`, `<input class="z-input" name="when" type="datetime-local" style="width:100%;" />`)}
+          <div data-history></div>
+        </section>
+        <section class="z-card" data-menu-panel style="padding:18px;">
+          <h2 style="font-size:16px; margin:0 0 14px;">Menu</h2>
+          <input class="z-input" name="search" type="search" placeholder="Search the menu" aria-label="Search the menu" style="width:100%; margin-bottom:10px;" />
+          <div data-menu style="max-height:520px; overflow-y:auto;"></div>
+        </section>
+        <section class="z-card" style="padding:18px;">
+          <h2 style="font-size:16px; margin:0 0 14px;" data-ticket-title>Order</h2>
+          <div data-ticket></div>
+          <button class="z-btn z-btn-primary" type="button" data-act="send" style="width:100%; margin-top:14px; min-height:44px;">Send order</button>
+        </section>
       </div>
-    </div>
-  `;
+    </div>`;
 }
 
-export function wireCallCenter(container, subroute) {
-  const root = container || document.getElementById("page-content") || document.body;
-  let callCart = [];
+export function wireCallCenter(container) {
+  const desk = (container || document).querySelector("[data-phone-desk]");
+  const el = (name) => desk.querySelector(`[name=${name}]`);
+  cart = []; menu = []; fees = {}; orderKey = "";
 
-  // Port hardcoded outlet list & menu items to DB-backed data
-  (async () => {
-    const outletSelect = root.querySelector("#callcenter-outlet-select");
-    try {
-      const res = await apiGet("/cafes");
-      const cafes = res?.data?.cafes || (Array.isArray(res?.data) ? res.data : []) || [];
-      if (outletSelect) {
-        outletSelect.innerHTML = cafes.length
-          ? cafes.map((c) => `<option value="${c.cafeId}">${c.cafeId} · ${(c.name || c.displayName || '').replace(/[<>&"]/g, '')}</option>`).join('')
-          : '<option value="">No cafés available</option>';
-        if (cafes[0]) outletSelect.value = cafes[0].cafeId;
-      }
-    } catch (_e) {
-      if (outletSelect) outletSelect.innerHTML = '<option value="">Failed to load outlets</option>';
-    }
-
-    const grid = root.querySelector("#callcenter-items-grid");
-    try {
-      const res = await apiGet("/menu/items");
-      const items = res?.items || res?.data?.items || res?.data?.menuItems || (Array.isArray(res?.data) ? res.data : []) || [];
-      if (grid) {
-        if (items.length === 0) {
-          grid.innerHTML = '<div style="color:#64748B; padding:12px;">No menu items available.</div>';
-        } else {
-          grid.innerHTML = items.map((it) => {
-            const name = it.name || it.itemName || it.title || '';
-            const pricePaisa = Number(it.currentPricePaisa ?? (it.price != null ? Number(it.price) * 100 : 0) ?? 0);
-            const priceRs = (pricePaisa / 100).toFixed(2);
-            const safeName = String(name).replace(/[<>&"]/g, '');
-            return `<button class="btn-add-call-item" data-name="${safeName}" data-price="${pricePaisa}" style="background:#1E293B; border:1px solid #334155; border-radius:8px; padding:12px; text-align:left; color:#FFF; cursor:pointer;">
-              <div style="font-weight:700; font-size:13px;">${safeName}</div>
-              <div style="color:#D4AF37; font-size:12px; margin-top:4px;">₹${priceRs}</div>
-            </button>`;
-          }).join('');
-          // re-bind click handlers for dynamically added buttons
-          grid.querySelectorAll(".btn-add-call-item").forEach((btn) => {
-            btn.addEventListener("click", () => {
-              const name = btn.getAttribute("data-name");
-              const pricePaisa = Number(btn.getAttribute("data-price"));
-              const existing = callCart.find((i) => i.name === name);
-              if (existing) existing.qty += 1;
-              else callCart.push({ name, pricePaisa, qty: 1 });
-              updateCart();
-            });
-          });
-        }
-      }
-    } catch (_e) {
-      if (grid) grid.innerHTML = '<div style="color:#64748B; padding:12px;">Failed to load menu.</div>';
-    }
-  })();
-
-  const updateCart = () => {
-    const list = root.querySelector("#call-cart-list");
-    const totalEl = root.querySelector("#call-cart-total");
-    if (!list) return;
-
-    if (callCart.length === 0) {
-      list.innerHTML = `<div style="color:#64748B; text-align:center; padding:30px 0;">No items selected yet.</div>`;
-      if (totalEl) totalEl.textContent = "₹0.00";
-      return;
-    }
-
-    let sum = 0;
-    list.innerHTML = callCart.map(c => {
-      sum += c.pricePaisa * c.qty;
-      return `
-        <div style="display:flex; justify-content:space-between; background:#1E293B; padding:8px 10px; border-radius:6px;">
-          <span>${c.name} (x${c.qty})</span>
-          <span style="font-weight:700; color:#10B981;">₹${((c.pricePaisa * c.qty) / 100).toFixed(2)}</span>
-        </div>
-      `;
-    }).join('');
-
-    if (totalEl) totalEl.textContent = `₹${(sum / 100).toFixed(2)}`;
+  const drawMenu = () => {
+    const term = el("search").value.trim().toLowerCase();
+    const shown = menu.filter((item) => item.name.toLowerCase().includes(term));
+    let last = "";
+    desk.querySelector("[data-menu]").innerHTML = shown.map((item) => {
+      const heading = item.category === last ? "" : `<h3 style="font-size:12px; color:var(--muted); margin:14px 0 4px;">${esc(categoryLabel(item.category))}</h3>`;
+      last = item.category;
+      return `${heading}<button type="button" class="z-btn z-btn-ghost" data-act="add" data-id="${esc(item.menuItemId)}" ${item.isSoldOut ? "disabled" : ""}
+        style="width:100%; justify-content:space-between; text-align:left;"><span>${esc(item.name)}</span><span>${item.isSoldOut ? "Sold out" : rupees(item.pricePaisa)}</span></button>`;
+    }).join("") || `<p style="color:var(--muted);">${menu.length ? "No item has that name." : "This café has no menu items yet."}</p>`;
   };
 
-  root.querySelectorAll(".btn-add-call-item").forEach(btn => {
-    btn.addEventListener("click", () => {
-      const name = btn.getAttribute("data-name");
-      const pricePaisa = Number(btn.getAttribute("data-price"));
-      const existing = callCart.find(i => i.name === name);
-      if (existing) existing.qty += 1;
-      else callCart.push({ name, pricePaisa, qty: 1 });
-      updateCart();
-    });
-  });
+  const drawTicket = () => {
+    const kind = el("kind").value;
+    const booking = kind === "BOOKING";
+    desk.querySelector("[data-menu-panel]").hidden = booking;
+    desk.querySelectorAll("[data-for]").forEach((part) => { part.hidden = part.dataset.for !== kind; });
+    desk.querySelector("[data-when]").textContent = booking ? "Date and time" : "When (leave empty for now)";
+    desk.querySelector("[data-ticket-title]").textContent = booking ? "Booking" : "Order";
+    desk.querySelector("[data-act=send]").textContent = booking ? "Book the table" : "Send order";
+    if (booking) {
+      desk.querySelector("[data-ticket]").innerHTML = `<p style="color:var(--muted); margin:0;">The booking appears on the café's host desk.</p>`;
+      return;
+    }
+    const packaging = fees.packagingFeePaisa || 0;
+    const delivery = kind === "DELIVERY" ? fees.deliveryFeePaisa || 0 : 0;
+    const line = (label, amount) => `<div style="display:flex; justify-content:space-between; padding:3px 0;"><span>${label}</span><span>${rupees(amount)}</span></div>`;
+    desk.querySelector("[data-ticket]").innerHTML = cart.length
+      ? `${cart.map((entry) => `<div style="display:flex; align-items:center; gap:8px; padding:8px 0; border-bottom:1px solid var(--line);">
+          <div style="flex:1;"><strong>${esc(entry.name)}</strong>${entry.detail ? `<div style="font-size:12px; color:var(--muted);">${esc(entry.detail)}</div>` : ""}<div>${rupees(entry.unitPaisa * entry.qty)}</div></div>
+          <button type="button" class="z-btn z-btn-secondary" data-act="qty" data-by="-1" data-id="${esc(entry.key)}" aria-label="One less ${esc(entry.name)}">−</button><span>${entry.qty}</span>
+          <button type="button" class="z-btn z-btn-secondary" data-act="qty" data-by="1" data-id="${esc(entry.key)}" aria-label="One more ${esc(entry.name)}">+</button></div>`).join("")}
+        <div style="padding-top:10px;">${line("Items", cartPaisa(cart))}${packaging ? line("Packaging", packaging) : ""}${delivery ? line("Delivery", delivery) : ""}
+        <p style="color:var(--muted); font-size:12px; margin:6px 0 0;">${cartTaxPaisa(cart) ? "GST is added if this café has a GST number. " : ""}The exact total shows when the order is sent.</p></div>`
+      : `<p style="color:var(--muted); margin:0;">Choose items from the menu.</p>`;
+  };
 
-  const timingSelect = root.querySelector("#select-order-timing");
-  const datePicker = root.querySelector("#advance-date-picker");
-  if (timingSelect && datePicker) {
-    timingSelect.addEventListener("change", (e) => {
-      datePicker.style.display = e.target.value === "FUTURE" ? "block" : "none";
-    });
-  }
+  const loadMenu = async () => {
+    cart = []; orderKey = "";
+    desk.querySelector("[data-menu]").innerHTML = "Loading the menu…";
+    try {
+      const res = await apiGet(`/channels/menu?cafeId=${encodeURIComponent(el("cafe").value)}`, { bypassCache: true });
+      menu = flattenMenu(res.data.categories);
+      fees = res.data.channelConfig || {};
+    } catch (err) {
+      menu = [];
+      showToast(err.message || "The menu could not be loaded.", "error");
+    }
+    drawMenu();
+    drawTicket();
+  };
 
-  const submitBtn = root.querySelector("#btn-submit-call-order");
-  if (submitBtn) {
-    submitBtn.addEventListener("click", () => {
-      if (callCart.length === 0) {
-        alert("Please add items to the ticket first.");
-        return;
+  const lookUp = async () => {
+    const box = desk.querySelector("[data-history]");
+    try {
+      const { data } = await apiGet(`/channels/phone-orders/caller?phone=${encodeURIComponent(el("phone").value)}`, { bypassCache: true });
+      if (data.customer) {
+        el("name").value = el("name").value || data.customer.name || "";
+        el("address").value = el("address").value || data.customer.deliveryAddress || "";
       }
-      alert("Not connected: call-centre dispatch is not linked to the server yet. The order was NOT sent and no customer message was sent. Your ticket is kept.");
-    });
-  }
+      box.innerHTML = data.orders.length
+        ? `<h3 style="font-size:13px; margin:6px 0;">Earlier orders</h3>${data.orders.map((o) => `<div style="padding:6px 0; border-top:1px solid var(--line); font-size:13px;">
+            <strong>${new Date(o.receivedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })}</strong> · ${rupees(o.totalPaisa)}<br>${o.items.map(esc).join(", ")}</div>`).join("")}`
+        : `<p style="color:var(--muted); font-size:13px;">No earlier orders from this number.</p>`;
+    } catch (err) {
+      showToast(err.message || "The caller could not be looked up.", "error");
+    }
+  };
+
+  const clear = () => {
+    cart = []; orderKey = "";
+    ["phone", "name", "address", "when"].forEach((name) => { el(name).value = ""; });
+    desk.querySelector("[data-history]").innerHTML = "";
+    drawTicket();
+  };
+
+  const send = async (button) => {
+    const kind = el("kind").value;
+    const cafeId = el("cafe").value;
+    const customer = { name: el("name").value.trim(), phone: el("phone").value.trim(), deliveryAddress: el("address").value.trim() };
+    const problem = !cafeId ? "Choose the café."
+      : customer.phone.replace(/\D/g, "").length < 10 ? "Enter the caller's phone number."
+      : !customer.name ? "Enter the caller's name."
+      : kind === "DELIVERY" && !customer.deliveryAddress ? "Enter the delivery address."
+      : kind === "BOOKING" && !el("when").value ? "Choose the date and time of the booking."
+      : kind !== "BOOKING" && !cart.length ? "Choose at least one item." : "";
+    if (problem) return showToast(problem, "warning");
+    const when = el("when").value ? new Date(el("when").value).toISOString() : null;
+    button.disabled = true;
+    try {
+      if (kind === "BOOKING") {
+        await apiPost("/channels/reservations", {
+          cafeId, guestName: customer.name, guestPhone: customer.phone, partySize: Number(el("guests").value) || 1, bookingTime: when, sourceChannel: "PHONE",
+        });
+        showToast("The table is booked.", "success");
+      } else {
+        orderKey = orderKey || newOrderKey("TEL");
+        const { data } = await apiPost("/channels/phone-orders", {
+          cafeId, fulfilmentMode: kind, customer, lineItems: cartForServer(cart), scheduledFor: when, idempotencyKey: orderKey,
+        });
+        showToast(`Order ${data.orderNumber} sent. Total ${rupees(data.pricing?.totalPaisa ?? data.totalPaisa)}.`, "success");
+      }
+      clear();
+    } catch (err) {
+      showToast(err.message || "It could not be sent. Nothing was saved.", "error");
+    } finally {
+      button.disabled = false;
+    }
+  };
+
+  desk.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-act]");
+    if (!button) return;
+    const { act, id, by } = button.dataset;
+    if (act === "lookup") await lookUp();
+    if (act === "send") await send(button);
+    if (act === "qty") { changeQty(cart, id, Number(by)); orderKey = ""; drawTicket(); }
+    if (act === "add") {
+      const line = await chooseItem(menu.find((item) => item.menuItemId === id));
+      if (line) { addToCart(cart, line); orderKey = ""; drawTicket(); }
+    }
+  });
+  el("search").addEventListener("input", drawMenu);
+  el("kind").addEventListener("change", drawTicket);
+  el("cafe").addEventListener("change", loadMenu);
+
+  (async () => {
+    try {
+      const res = await apiGet("/cafes");
+      const cafes = res?.data?.cafes || (Array.isArray(res?.data) ? res.data : []);
+      el("cafe").innerHTML = cafes.map((c) => `<option value="${esc(c.cafeId)}">${esc(c.displayName || c.name || c.cafeId)}</option>`).join("")
+        || `<option value="">No cafés yet</option>`;
+      const current = state.cafeContext?.cafeId || state.selectedCafeId;
+      if (cafes.some((c) => c.cafeId === current)) el("cafe").value = current;
+    } catch (err) {
+      showToast(err.message || "The cafés could not be loaded.", "error");
+    }
+    drawTicket();
+    if (el("cafe").value) await loadMenu();
+  })();
 }

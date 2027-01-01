@@ -1073,7 +1073,7 @@ function renderDelegation() {
       <div class="settings-form-grid">
         <div class="settings-field-group">
           <label class="settings-field-label" for="settings-delegate-id">Delegate Peer / User ID</label>
-          <input id="settings-delegate-id" class="settings-field-input" type="text" placeholder="e.g. USR-0002" />
+          <input id="settings-delegate-id" data-pick="user" autocomplete="off" class="settings-field-input" type="text" placeholder="Start typing or pick from the list" />
         </div>
 
         <div class="settings-field-group">
@@ -1843,7 +1843,7 @@ function renderConnected() {
         <div>
           <div style="display:flex;align-items:center;gap:8px;">
             <span style="font-size:18px;">🌐</span>
-            <h2 class="settings-card-title">Google Business Profile &amp; Location Hub (A005, A006)</h2>
+            <h2 class="settings-card-title">Google Business Profile &amp; Location Hub</h2>
           </div>
           <div class="settings-card-subtitle">Connect Google My Business locations, manage customer reviews, and monitor profile performance.</div>
         </div>
@@ -1887,7 +1887,7 @@ function renderConnected() {
         <div>
           <div style="display:flex;align-items:center;gap:8px;">
             <span style="font-size:18px;">⚖️</span>
-            <h2 class="settings-card-title">Weighing Scale &amp; Barcode Label Configurator (A043, A105, A106)</h2>
+            <h2 class="settings-card-title">Weighing Scale &amp; Barcode Label Configurator</h2>
           </div>
           <div class="settings-card-subtitle">Configure hardware weighing scale port protocols, barcode weight divisor math (C02), and label sizes.</div>
         </div>
@@ -3028,9 +3028,8 @@ function _wireLanguage(root) {
       setSettings({ timeFormat: next });
       _rerenderInPlace(root);
       showToast(`Time format set to ${next}`, "mint");
-    } catch {
-      setSettings({ timeFormat: next });
-      _rerenderInPlace(root);
+    } catch (err) {
+      showToast(err?.message || "The time format could not be saved.", "error");
     }
   });
 }
@@ -3049,10 +3048,9 @@ function _wireAccessibility(root) {
         await apiPatch("/settings/preferences/accessibility", { [key]: nextVal });
         setSettings({ accessibility: a11y });
         _rerenderInPlace(root);
-        showToast(`${key} toggled ${nextVal ? "ON" : "OFF"}`, "mint");
-      } catch {
-        setSettings({ accessibility: a11y });
-        _rerenderInPlace(root);
+        showToast(nextVal ? "Turned on." : "Turned off.", "mint");
+      } catch (err) {
+        showToast(err?.message || "This choice could not be saved.", "error");
       }
     });
   });
@@ -3071,9 +3069,8 @@ function _wireAccessibility(root) {
       setSettings({ accessibility: defaults });
       _rerenderInPlace(root);
       showToast("Accessibility preferences reset to default.", "mint");
-    } catch {
-      setSettings({ accessibility: defaults });
-      _rerenderInPlace(root);
+    } catch (err) {
+      showToast(err?.message || "The reset could not be saved.", "error");
     }
   });
 }
@@ -3096,15 +3093,18 @@ function _wireNotifications(root) {
 
   root.querySelector("#settings-notif-save")?.addEventListener("click", async () => {
     try {
-      await apiPatch("/settings/preferences/notifications", state.settings?.notifications || {});
+      const preferences = Object.entries(state.settings?.notifications || {})
+        .filter(([key]) => key.includes(":"))
+        .map(([key, enabled]) => ({ category: key.split(":")[0], channel: key.split(":")[1], enabled }));
+      await apiPatch("/settings/preferences/notifications", { preferences });
       showToast("Notification preferences saved.", "mint");
     } catch (err) {
-      showToast(err?.message || "Preferences saved.", "mint");
+      showToast(err?.message || "Your choices could not be saved. Try again.", "error");
     }
   });
 
   root.querySelector("#settings-notif-test")?.addEventListener("click", () => {
-    showToast("🔔 Test Notification: Zamorin alert channel verified.", "mint");
+    showToast("This is how an alert looks in the app.", "info");
   });
 }
 

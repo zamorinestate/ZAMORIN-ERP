@@ -33,8 +33,6 @@ const {
   listPurchaseRequisitions,
   createPurchaseRequisition,
   convertRequisitionToPo,
-  listRfqs,
-  createRfq,
   listAsns,
   getAsn,
   createAsn,
@@ -89,6 +87,8 @@ const {
   updateFallbackSupplier,
   deleteFallbackSupplier,
 } = require('../controllers/procurementController');
+
+const sourcing = require('../controllers/procurementSourcingController');
 
 const UPLOAD_STAGING_DIR = path.join(os.tmpdir(), 'zamorin_procurement_staging');
 
@@ -197,18 +197,23 @@ router.post(
   cancelAsn
 );
 
-// Sourcing & RFQs
-router.get(
-  '/rfqs',
-  authorize('PROCUREMENT_READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),
-  listRfqs
-);
+// Purchase request decisions, price requests, standing agreements and returns to suppliers
+const READ = authorize('PROCUREMENT_READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] });
+const WRITE = authorize('PROCUREMENT_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] });
+const MASTER_ONLY = authorize('PROCUREMENT_WRITE', { allowedRoles: ['MASTER'] });
 
-router.post(
-  '/rfqs',
-  authorize('PROCUREMENT_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }),
-  createRfq
-);
+router.post('/requisitions/:requisitionId/decision', MASTER_ONLY, sourcing.decideRequisition);
+router.get('/rfqs', READ, sourcing.listRfqs);
+router.post('/rfqs', WRITE, sourcing.createRfq);
+router.post('/rfqs/:rfqId/quotes', WRITE, sourcing.recordRfqQuote);
+router.post('/rfqs/:rfqId/close', WRITE, sourcing.closeRfq);
+router.get('/agreements', READ, sourcing.listAgreements);
+router.post('/agreements', MASTER_ONLY, sourcing.createAgreement);
+router.post('/agreements/:agreementId/end', MASTER_ONLY, sourcing.endAgreement);
+router.get('/returns', READ, sourcing.listReturns);
+router.post('/returns', WRITE, sourcing.createReturn);
+router.get('/returns/:returnId/bills', MASTER_ONLY, sourcing.listReturnBills);
+router.post('/returns/:returnId/settle', MASTER_ONLY, sourcing.settleReturn);
 
 // Goods Receipts & GRNs
 router.get(

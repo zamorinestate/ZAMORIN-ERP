@@ -1,5 +1,7 @@
 'use strict';
 
+const crypto = require('crypto');
+
 /**
  * ============================================================================
  * ZAMORIN CAFÉ ERP — INVENTORY LOT & QUARANTINE SERVICE
@@ -11,7 +13,7 @@
 const { InventoryLot } = require('../models/InventoryLot');
 const { IncomingInspection } = require('../models/IncomingInspection');
 const { StockMovement } = require('../models/StockMovement');
-const { AuditEvent } = require('../models/AuditEvent');
+const { recordAuditEvent } = require('./auditService');
 const { ApiError } = require('../utils/ApiError');
 
 class InventoryLotService {
@@ -115,7 +117,7 @@ class InventoryLotService {
       remarks,
     });
 
-    await AuditEvent.create({
+    await recordAuditEvent({
       auditEventId: `AUDIT-INSP-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       organisationId,
       cafeId,
@@ -157,7 +159,7 @@ class InventoryLotService {
 
     await lot.save();
 
-    await AuditEvent.create({
+    await recordAuditEvent({
       auditEventId: `AUDIT-QAR-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       organisationId,
       cafeId,
@@ -202,7 +204,7 @@ class InventoryLotService {
 
     await lot.save();
 
-    await AuditEvent.create({
+    await recordAuditEvent({
       auditEventId: `AUDIT-REL-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       organisationId,
       cafeId,
@@ -235,6 +237,13 @@ class InventoryLotService {
       throw new ApiError(400, 'INVALID_DISPOSITION', `dispositionStatus must be one of: ${allowedDispositions.join(', ')}`);
     }
 
+    if (dispositionStatus === 'RELEASE') {
+      return InventoryLotService.releaseLot({ organisationId, cafeId, lotId, releaseReason: dispositionReason, userId });
+    }
+    if (['DISPOSED', 'RETURNED', 'DEPLETED'].includes(lot.status)) {
+      throw new ApiError(409, 'ALREADY_DECIDED', `Batch ${lotId} is already closed.`);
+    }
+
     const disposedQty = lot.quantityBase;
 
     lot.dispositionStatus = dispositionStatus;
@@ -247,24 +256,28 @@ class InventoryLotService {
 
     await lot.save();
 
-    // Record stock movement for disposal / return
-    const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    const rand = Math.floor(1000 + Math.random() * 9000);
-    await StockMovement.create({
-      movementId: `MOV-${datePart}-${rand}`,
-      organisationId,
-      cafeId,
-      itemId: lot.itemId,
-      movementType: dispositionStatus === 'RETURN_TO_VENDOR' ? 'VENDOR_RETURN' : 'SPOILAGE_WRITE_OFF',
-      quantityBase: -disposedQty,
-      sourceType: 'LOT_DISPOSITION',
-      referenceId: lotId,
-      balanceAfter: 0,
-      performedByUserId: userId,
-      notes: `Lot ${lotId} disposed via ${dispositionStatus}: ${dispositionReason}`,
-    }).catch(() => {});
+    if (disposedQty > 0) {
+      const { FefoService } = require('./fefoService');
+      const after = await FefoService.changeOnHand({ organisationId, cafeId, itemId: lot.itemId, delta: -disposedQty });
+      const datePart = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      await StockMovement.create({
+        movementId: `MVT-DSP-${datePart}-${crypto.randomBytes(4).toString('hex').toUpperCase()}`,
+        organisationId,
+        cafeId,
+        itemId: lot.itemId,
+        movementType: dispositionStatus === 'RETURN_TO_VENDOR' ? 'RETURN_TO_VENDOR' : 'WASTAGE',
+        quantityBase: -disposedQty,
+        balanceBeforeBase: (after || 0) + disposedQty,
+        balanceAfterBase: after || 0,
+        lotId,
+        reason: `Batch ${lotId}: ${dispositionReason || dispositionStatus}`.slice(0, 250),
+        referenceType: 'LOT_DISPOSITION',
+        referenceId: lotId,
+        performedByUserId: userId,
+      });
+    }
 
-    await AuditEvent.create({
+    await recordAuditEvent({
       auditEventId: `AUDIT-DISP-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       organisationId,
       cafeId,

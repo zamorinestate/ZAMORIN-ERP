@@ -20,6 +20,10 @@ const { SequenceCounter } = require('../src/models/SequenceCounter');
 SequenceCounter.generateId = async ({ prefix }) => `${prefix}-0001`;
 SequenceCounter.getNextNumber = async () => 1;
 
+const { User } = require('../src/models/User');
+// The overview shows employee names
+User.find = () => ({ select: () => ({ lean: async () => [] }) });
+
 // Global Mongoose save bypass
 mongoose.Model.prototype.save = async function () { return this; };
 Attendance.prototype.save = async function () { return this; };
@@ -124,10 +128,8 @@ test('ADM-SCR-003: Attendance & Shifts Canonical Security & Authority Test Suite
     if (query.userId) {
       filtered = filtered.filter((r) => r.userId === query.userId);
     }
-    return {
-      sort: () => ({ lean: async () => filtered }),
-      lean: async () => filtered,
-    };
+    const chain = { sort: () => chain, limit: () => chain, select: () => chain, lean: async () => filtered };
+    return chain;
   });
 
   t.mock.method(Attendance, 'findOne', (query = {}) => {
@@ -187,6 +189,9 @@ test('ADM-SCR-003: Attendance & Shifts Canonical Security & Authority Test Suite
     assignments: [],
     save: async function () { return this; },
   };
+
+  const noRosters = { select: () => noRosters, sort: () => noRosters, limit: () => noRosters, lean: async () => [] };
+  t.mock.method(ShiftRoster, 'find', () => noRosters);
 
   t.mock.method(ShiftRoster, 'findOne', () => ({
     ...sampleRoster,

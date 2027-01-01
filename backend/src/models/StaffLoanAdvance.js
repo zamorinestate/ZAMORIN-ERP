@@ -227,6 +227,8 @@ const staffLoanAdvanceSchema = new mongoose.Schema(
       disbursementAccountRef: { type: String, default: null },
     },
 
+    rejectionReason: { type: String, default: null },
+
     pauseDetails: {
       isPaused: { type: Boolean, default: false },
       pauseFromPeriod: { type: String, default: null },

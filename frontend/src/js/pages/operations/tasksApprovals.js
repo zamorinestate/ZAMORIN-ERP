@@ -7,6 +7,8 @@ import { showToast, openModal } from "../../components.js";
 import { apiGet, apiPost } from "../../apiClient.js";
 import { state } from "../../state.js";
 import { ROLES } from "../../navigation.js";
+import { picker } from "../../utils/pickers.js";
+import { staffRequestsHtml, wireStaffRequests } from "./staffRequests.js";
 
 let liveTasks = null;
 let summaryMetrics = null;
@@ -59,7 +61,7 @@ function formatDueDate(dueDate, dueTime) {
   const tomorrow = getIstDateString(new Date(Date.now() + 86400000));
   const timeStr = dueTime ? ` · ${dueTime}` : "";
 
-  if (dueDate === today) return `<span style="color:#f8fafc;font-weight:600;">Today${timeStr}</span>`;
+  if (dueDate === today) return `<span style="color:var(--ink);font-weight:600;">Today${timeStr}</span>`;
   if (dueDate === tomorrow) return `<span>Tomorrow${timeStr}</span>`;
   return `<span>${dueDate}${timeStr}</span>`;
 }
@@ -264,8 +266,8 @@ export function renderTasks({ title } = {}) {
           <button class="z-btn z-btn-secondary" id="compliance-report-btn" type="button" style="font-weight:600; display:flex; align-items:center; gap:6px;">
             📊 Compliance Report
           </button>
-          <button class="z-btn z-btn-secondary" id="shift-checklist-btn" type="button" style="font-weight:600; display:flex; align-items:center; gap:6px;" title="Shift Opening & Closing SOP Checklist (F326-F333)">
-            📋 Shift SOP Checklist (F326–F333)
+          <button class="z-btn z-btn-secondary" id="shift-checklist-btn" type="button" style="font-weight:600; display:flex; align-items:center; gap:6px;" title="Shift Opening & Closing SOP Checklist">
+            📋 Shift SOP Checklist
           </button>
           <button class="z-btn z-btn-secondary" id="refresh-tasks-btn" type="button" title="Refresh task queue" aria-label="Refresh Tasks" style="font-weight:600; display:flex; align-items:center; gap:6px;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
@@ -298,6 +300,8 @@ export function renderTasks({ title } = {}) {
         </div>
       </div>
 
+      ${[ROLES.MASTER, ROLES.CAFE_ADMIN, ROLES.OWNER].includes(state.role) ? staffRequestsHtml() : ""}
+
       <!-- Filter Bar & Tabs -->
       <div class="z-card" style="padding:14px 18px;margin-bottom:20px;background:var(--surface);border:1px solid var(--line);">
         <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
@@ -325,7 +329,7 @@ export function renderTasks({ title } = {}) {
             <select id="filter-task-cafe" class="z-input z-select select-sm" aria-label="Filter by Café Location" style="background:var(--surface);color:var(--ink);border:1px solid var(--line);font-size:12px;">
               <option value="ALL" ${selectedCafeFilter === "ALL" ? "selected" : ""}>All Authorized Cafés</option>
               ${availableCafes.map(c => `
-                <option value="${c.code || c.id || c._id || c.cafeId}" ${selectedCafeFilter === (c.code || c.id || c._id || c.cafeId) ? "selected" : ""}>
+                <option value="${c.cafeId || c.code || c.id || c._id}" ${selectedCafeFilter === (c.cafeId || c.code || c.id || c._id) ? "selected" : ""}>
                   ${c.code || c.cafeId ? (c.code || c.cafeId) + " · " : ""}${c.name}
                 </option>
               `).join('')}
@@ -800,6 +804,7 @@ export function wireTasks(root) {
   }
 
   wireTaskEventListeners(root);
+  wireStaffRequests(root, { reload: true });
 
   // Fetch live tasks on mount
   if (!hasInitialFetchedTasks) {
@@ -842,6 +847,7 @@ function refreshTasksView(root) {
   if (!container) return;
   container.innerHTML = renderTasks();
   wireTaskEventListeners(root);
+  wireStaffRequests(root);
   if (activeId) {
     const el = root.querySelector("#" + activeId);
     if (el) {
@@ -1373,12 +1379,12 @@ function openReassignTaskModal(task, root) {
     body: `
       <div style="display:flex;flex-direction:column;gap:12px;">
         <div>
-          <label class="z-form-label" style="color:var(--ink, #18181b);font-weight:700;font-size:12px;margin-bottom:4px;display:block;">Assignee User ID *</label>
-          <input type="text" id="reassign-user" class="z-input" value="${escapeHtml(task.assignedUserId || '')}" placeholder="e.g. USR-BARISTA-02" required style="width:100%;box-sizing:border-box;" />
+          <label class="z-form-label" style="color:var(--ink, #18181b);font-weight:700;font-size:12px;margin-bottom:4px;display:block;">Who does it *</label>
+          ${picker("staff", { id: "reassign-user", value: task.assignedUserId || "", required: true })}
         </div>
         <div>
           <label class="z-form-label" style="color:var(--ink, #18181b);font-weight:700;font-size:12px;margin-bottom:4px;display:block;">Accountable Supervisor / Manager</label>
-          <input type="text" id="reassign-responsible" class="z-input" value="${escapeHtml(task.responsibleUserId || '')}" placeholder="e.g. USR-ADMIN-01" style="width:100%;box-sizing:border-box;" />
+          ${picker("staff", { id: "reassign-responsible", value: task.responsibleUserId || "", optional: "Same person" })}
         </div>
         <div>
           <label class="z-form-label" style="color:var(--ink, #18181b);font-weight:700;font-size:12px;margin-bottom:4px;display:block;">Target Role</label>
@@ -1398,7 +1404,7 @@ function openReassignTaskModal(task, root) {
       const assignedRole = modalEl.querySelector("#reassign-role")?.value;
 
       if (!assignedUserId) {
-        showToast("Assignee User ID is required.", "coral");
+        showToast("Choose who does the task.", "coral");
         return false;
       }
 
@@ -1408,7 +1414,7 @@ function openReassignTaskModal(task, root) {
           responsibleUserId: responsibleUserId || assignedUserId,
           assignedRole,
         });
-        showToast(`Task ${task.taskId} reassigned to ${assignedUserId}.`, "mint");
+        showToast(`Task ${task.taskId} reassigned.`, "mint");
         await fetchTasksFromServer();
         refreshTasksView(root);
         return true;
@@ -1440,7 +1446,7 @@ function openAssignTaskModal(root) {
           <label class="z-form-label" style="color:var(--ink, #18181b);font-weight:700;font-size:12px;margin-bottom:4px;display:block;">Authorized Café *</label>
           <select id="assign-cafe" class="z-input z-select" required style="width:100%;box-sizing:border-box;">
             ${availableCafes.map(c => `
-              <option value="${c.code || c.id || c._id || c.cafeId}">
+              <option value="${c.cafeId || c.code || c.id || c._id}">
                 ${c.code || c.cafeId ? (c.code || c.cafeId) + " · " : ""}${c.name}
               </option>
             `).join('')}
@@ -1461,13 +1467,13 @@ function openAssignTaskModal(root) {
         </div>
 
         <div>
-          <label class="z-form-label" style="color:var(--ink, #18181b);font-weight:700;font-size:12px;margin-bottom:4px;display:block;">Assignee (Performer) *</label>
-          <input type="text" id="assign-user" class="z-input" placeholder="e.g. USR-BARISTA-01" required style="width:100%;box-sizing:border-box;" />
+          <label class="z-form-label" style="color:var(--ink, #18181b);font-weight:700;font-size:12px;margin-bottom:4px;display:block;">Who does it *</label>
+          ${picker("staff", { id: "assign-user", required: true, cafeFrom: "#assign-cafe" })}
         </div>
 
         <div>
           <label class="z-form-label" style="color:var(--ink, #18181b);font-weight:700;font-size:12px;margin-bottom:4px;display:block;">Accountable Manager</label>
-          <input type="text" id="assign-responsible" class="z-input" placeholder="e.g. USR-ADMIN-01" style="width:100%;box-sizing:border-box;" />
+          ${picker("staff", { id: "assign-responsible", optional: "Same person", cafeFrom: "#assign-cafe" })}
         </div>
 
         <div>
@@ -1562,7 +1568,7 @@ function openAssignTaskModal(root) {
         dueTime,
         isCriticalControl,
         verificationRequired,
-        sopReference: sopCode ? { title: sopCode, version: "v1.0", docUrl: "#" } : undefined,
+        sopReference: sopCode ? { title: sopCode } : undefined,
         recurrence: recurrenceFreq !== "NONE" ? { isRecurring: true, frequency: recurrenceFreq, occurrenceIndex: 1 } : { isRecurring: false },
       };
 
@@ -1582,7 +1588,7 @@ function openAssignTaskModal(root) {
 
 function openComplianceReportModal(root) {
   openModal({
-    title: "Multi-Outlet Task Compliance & Oversight (F331, F333)",
+    title: "Multi-Outlet Task Compliance & Oversight",
     maxWidth: "750px",
     body: `
       <div id="compliance-modal-body" style="color:var(--ink);padding:4px 0;">
@@ -1685,7 +1691,7 @@ function openSubmitEvidenceModal(task, root) {
 
         <div>
           <label class="z-form-label" style="font-weight:700;font-size:12px;margin-bottom:4px;display:block;">Photo Proof (Filename / URL)</label>
-          <input type="text" id="ev-photo-url" class="z-input" placeholder="e.g. https://storage.local/evidence/opening-sanitisation.jpg" value="evidence-photo-${task.taskId}.jpg" style="width:100%;box-sizing:border-box;" />
+          <input type="text" id="ev-photo-url" class="z-input" placeholder="e.g. https://storage.local/evidence/opening-sanitisation.jpg" style="width:100%;box-sizing:border-box;" />
         </div>
 
         <div style="background:var(--surface-sunken);padding:10px 12px;border-radius:6px;border:1px solid var(--line);">
@@ -1696,14 +1702,14 @@ function openSubmitEvidenceModal(task, root) {
           <div style="grid-template-columns:1fr 1fr;gap:8px;display:grid;">
             <div>
               <label style="font-size:11px;color:var(--muted);display:block;">Latitude</label>
-              <input type="number" step="any" id="ev-lat" class="z-input input-sm" placeholder="11.2588" value="11.2588" style="width:100%;box-sizing:border-box;" />
+              <input type="number" step="any" id="ev-lat" class="z-input input-sm" style="width:100%;box-sizing:border-box;" />
             </div>
             <div>
               <label style="font-size:11px;color:var(--muted);display:block;">Longitude</label>
-              <input type="number" step="any" id="ev-lng" class="z-input input-sm" placeholder="75.7804" value="75.7804" style="width:100%;box-sizing:border-box;" />
+              <input type="number" step="any" id="ev-lng" class="z-input input-sm" style="width:100%;box-sizing:border-box;" />
             </div>
           </div>
-          <div id="ev-gps-status" style="font-size:11px;color:var(--muted);margin-top:4px;">Coordinates captured for site geofence validation.</div>
+          <div id="ev-gps-status" style="font-size:11px;color:var(--muted);margin-top:4px;">No location added yet.</div>
         </div>
 
         <div>
@@ -1791,7 +1797,7 @@ function openShiftSopChecklistModal(root) {
   ];
 
   openModal({
-    title: "Shift Opening & Closing SOP Checklist (F326–F333)",
+    title: "Shift Opening & Closing SOP Checklist",
     maxWidth: "560px",
     body: `
       <div style="display:flex; flex-direction:column; gap:14px; font-size:12.5px; color:var(--ink);">
@@ -1839,22 +1845,22 @@ function openShiftSopChecklistModal(root) {
 
       const missing = checkedStatuses.filter(it => it.status !== "PASS");
       if (missing.length > 0) {
-        showToast(`All ${itemsList.length} mandatory ${activeShiftType} SOP controls must be completed.`, "coral");
+        showToast(`Tick every check first. ${missing.length} still open.`, "error");
         return false;
       }
 
       const notes = modalEl.querySelector("#shift-supervisor-notes")?.value?.trim() || "";
-      const cafeId = selectedCafeFilter !== "ALL" ? selectedCafeFilter : (state.currentCafeId || state.user?.primaryCafeId || "");
+      const cafeId = selectedCafeFilter !== "ALL" ? selectedCafeFilter : (state.currentCafeId || state.user?.primaryCafeId || availableCafes[0]?.cafeId || "");
 
       try {
-        const res = await apiPost("/hardware/shift-checklist", {
+        await apiPost("/hardware/shift-checklist", {
           shiftType: activeShiftType,
           checklistItems: checkedStatuses,
           supervisorNotes: notes,
           cafeId,
         });
 
-        showToast(`✅ ${activeShiftType} SOP checklist certified (${res.data?.submissionId || 'SAVED'}). Audit event logged.`, "mint");
+        showToast(`${activeShiftType === "OPENING" ? "Opening" : "Closing"} checklist saved.`, "success");
         await fetchTasksFromServer();
         refreshTasksView(root);
         return true;
@@ -1871,12 +1877,11 @@ function openShiftSopChecklistModal(root) {
     const items = activeShiftType === "OPENING" ? openingItems : closingItems;
     container.innerHTML = items.map((it, idx) => `
       <label style="display:flex; align-items:flex-start; gap:8px; padding:6px 8px; background:var(--surface); border:1px solid var(--line); border-radius:6px; cursor:pointer;">
-        <input type="checkbox" class="shift-chk-item" data-code="${it.code}" checked style="margin-top:2px;" />
+        <input type="checkbox" class="shift-chk-item" data-code="${it.code}" style="margin-top:2px;" />
         <div style="flex:1;">
           <strong style="color:var(--ink); font-size:12px; display:block;">${idx + 1}. ${escapeHtml(it.label)}</strong>
           <span style="font-size:10px; color:var(--muted); font-family:var(--font-mono);">${it.code}</span>
         </div>
-        <span class="z-badge" style="font-size:9.5px; background:rgba(16,185,129,0.15); color:#059669; font-weight:700;">PASS</span>
       </label>
     `).join("");
   };

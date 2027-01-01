@@ -657,7 +657,7 @@ async function recordVendorPayment({
       cashTx = new CashTransaction({
         cashTransactionId: cashSeq,
         organisationId,
-        cafeId: openInvoices[0]?.cafeId || effectiveAuth.cafeId || 'CAFE-001',
+        cafeId: openInvoices[0]?.cafeId || effectiveAuth.cafeId,
         businessDate,
         transactionType: 'PAID_OUT',
         direction: 'OUT',
@@ -837,7 +837,7 @@ async function recordVendorAdvance({
       cashTx = new CashTransaction({
         cashTransactionId: cashSeq,
         organisationId,
-        cafeId: cafeId || effectiveAuth.cafeId || 'CAFE-001',
+        cafeId: cafeId || effectiveAuth.cafeId,
         businessDate,
         transactionType: 'PAID_OUT',
         direction: 'OUT',
@@ -1305,7 +1305,7 @@ async function reversePayment({
       const reversalCashTx = new CashTransaction({
         cashTransactionId: cashSeq,
         organisationId,
-        cafeId: originalEntry.cafeId || 'CAFE-001',
+        cafeId: originalEntry.cafeId,
         businessDate,
         transactionType: 'PAID_IN',
         direction: 'IN',
@@ -1998,7 +1998,43 @@ async function importSupplierMaterialMappings({
   };
 }
 
+/** Adds a bill that came in without a purchase order to the supplier's account. */
+async function postBillToVendorLedger({ apInvoice, auth }) {
+  const { organisationId, vendorId } = apInvoice;
+  const entryDate = getIstBusinessDate();
+  const datePart = entryDate.replace(/-/g, '');
+  const ledgerEntryId = await SequenceCounter.generateId({
+    organisationId, sequenceKey: `VLE_${datePart}`, prefix: `VLE-${datePart}`, minimumDigits: 5,
+  });
+  return runLedgerWrites(async (session, compensations) => {
+    const balance = await getVendorRunningBalance(organisationId, vendorId, session);
+    const entry = new VendorLedgerEntry({
+      organisationId,
+      ledgerEntryId,
+      vendorId,
+      vendorNameSnapshot: apInvoice.vendorName || vendorId,
+      cafeId: apInvoice.cafeId,
+      entryDate,
+      entryTimestamp: new Date(),
+      entryType: 'VENDOR_BILL',
+      referenceType: 'AP_INVOICE',
+      referenceId: apInvoice.invoiceId,
+      supplierInvoiceNumber: apInvoice.supplierInvoiceNumber,
+      debitPaisa: 0,
+      creditPaisa: apInvoice.totalPaisa,
+      runningBalancePaisa: balance + apInvoice.totalPaisa,
+      notes: 'Supplier bill entered in Finance.',
+      createdByUserId: auth.userId,
+    });
+    await entry.save(saveOptions(session));
+    compensations.push(compensateLedgerEntry(entry));
+    await syncVendorFinancialSummary(organisationId, vendorId, session);
+    return entry;
+  });
+}
+
 module.exports = {
+  postBillToVendorLedger,
   getVendorRunningBalance,
   syncVendorFinancialSummary,
   rebuildVendorFinancialSummary,

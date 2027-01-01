@@ -52,8 +52,8 @@ async function reconcileLeaveToAttendance({ organisationId, leaveRequest, action
     startDate,
     endDate,
     leaveType,
-    durationType, // FULL_DAY | FIRST_HALF | SECOND_HALF
   } = leaveRequest;
+  const durationType = leaveRequest.durationUnit || leaveRequest.durationType; // FULL_DAY | FIRST_HALF | SECOND_HALF
   const requestId = leaveRequest.requestId || leaveRequest.leaveId || 'LEAVE';
 
   const dates = enumerateDates(startDate, endDate);
@@ -139,9 +139,10 @@ async function reconcileLeaveToAttendance({ organisationId, leaveRequest, action
       // Only revert if the record was a leave-derived record (no real punch)
       const hasPunch = existing.checkInAt || existing.checkOutAt;
       if (!hasPunch && (existing.status === 'ON_LEAVE' || existing.status === 'HALF_DAY')) {
-        existing.status = 'ABSENT';
+        // A day that has not happened yet is a normal working day again, not an absence.
+        existing.status = date > getIstBusinessDate() ? 'SCHEDULED' : 'ABSENT';
         existing.updatedBy = actorUserId || 'SYSTEM';
-        existing.notes = `Leave ${requestId} ${action.toLowerCase()} — status reverted to ABSENT.`;
+        existing.notes = `Leave ${requestId} ${action.toLowerCase()} — status reverted to ${existing.status}.`;
         await existing.save();
         reconciledCount++;
       }

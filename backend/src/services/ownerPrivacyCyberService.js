@@ -56,7 +56,7 @@ class OwnerPrivacyCyberService {
    * Return authoritative DPDP legal status schedule
    */
   getDpdpCommencementSchedule() {
-    const currentDateStr = '2026-09-14'; // Autoritative baseline anchor
+    const currentDateStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
     return DPDP_PHASED_COMMENCEMENT_SCHEDULE.map((item) => {
       const isPast = item.officialCommencementDate <= currentDateStr;
       return {
@@ -214,19 +214,19 @@ class OwnerPrivacyCyberService {
       legalBasis: isSDF
         ? 'DPDP Act 2023 Section 10 (Significant Data Fiduciary Mandate)'
         : 'DPDP Act 2023 Section 8(9) (Grievance Redressal Mechanism)',
-      effectiveDate: config.effectiveDate || '2026-09-14',
+      effectiveDate: config.effectiveDate || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }),
       applicability: isSDF ? 'SIGNIFICANT_DATA_FIDUCIARY_ONLY' : 'STANDARD_DATA_FIDUCIARY',
       contactInformation: {
-        name: config.name || 'Zamorin Legal & Privacy Governance Cell',
+        name: config.name || 'Not appointed yet',
         title: config.title || (isSDF ? 'Data Protection Officer' : 'Authorised Privacy & Grievance Officer'),
-        email: config.email || 'privacy@zamorincafe.com',
-        phone: config.phone || '+91 495 272 0000',
-        address: config.address || 'Zamorin Café HQ, Beach Road, Kozhikode, Kerala 673001, India',
+        email: config.email || 'zamorinestatepvtltd.erp@gmail.com',
+        phone: config.phone || '',
+        address: config.address || '',
       },
       approval: {
-        status: config.approvalStatus || 'APPROVED',
-        approvedBy: config.approvedBy || 'Board of Directors / Executive Governance',
-        approvedAt: config.approvedAt || '2026-09-14',
+        status: config.approvalStatus || 'PENDING',
+        approvedBy: config.approvedBy || null,
+        approvedAt: config.approvedAt || null,
       },
     };
   }

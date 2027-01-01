@@ -169,6 +169,11 @@ function sanitizeCreatePayload(body) {
       }
     }
   }
+  // The screens send the address as one line of text
+  if (typeof sanitized.address === 'string') {
+    sanitized.addressLine1 = sanitized.addressLine1 || sanitized.address;
+    delete sanitized.address;
+  }
   return sanitized;
 }
 

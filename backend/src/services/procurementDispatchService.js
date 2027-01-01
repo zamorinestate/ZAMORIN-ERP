@@ -39,8 +39,7 @@ class ProcurementDispatchService {
 
   getProvider() {
     if (this.activeProvider) return this.activeProvider;
-    // Check if Gmail or SMTP credentials are configured in environment
-    if (process.env.GMAIL_SERVICE_ACCOUNT_EMAIL || process.env.GMAIL_CLIENT_ID) {
+    if (this.gmailProvider.isConfigured()) {
       return this.gmailProvider;
     }
     return null; // Signals CHANNEL_SETUP_REQUIRED

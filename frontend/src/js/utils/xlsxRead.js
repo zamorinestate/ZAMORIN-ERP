@@ -36,8 +36,8 @@ async function unzip(bytes) {
 const xmlText = (s) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&#(\d+);/g, (_, d) => String.fromCharCode(+d)).replace(/&amp;/g, "&");
 const colIndex = (ref) => { let n = 0; for (const ch of ref.replace(/\d+/g, "")) n = n * 26 + (ch.charCodeAt(0) - 64); return n - 1; };
 
-/** @param {File|Blob|ArrayBuffer|Uint8Array} src @returns {Promise<{headers:string[], rows:Object[]}>} */
-export async function readXlsx(src) {
+/** The first worksheet as rows of cells. @param {File|Blob|ArrayBuffer|Uint8Array} src @returns {Promise<Array[]>} */
+export async function readXlsxGrid(src) {
   const size = src.size ?? src.byteLength ?? src.length;
   if (size > XLSX_MAX_BYTES) throw new Error("File is larger than 10 MB.");
   const bytes = src instanceof Uint8Array ? src : new Uint8Array(src.arrayBuffer ? await src.arrayBuffer() : src);
@@ -72,6 +72,12 @@ export async function readXlsx(src) {
     grid.push(row);
   }
   while (grid.length && grid[grid.length - 1].every((c) => c === "" || c == null)) grid.pop();
+  return grid;
+}
+
+/** @param {File|Blob|ArrayBuffer|Uint8Array} src @returns {Promise<{headers:string[], rows:Object[]}>} */
+export async function readXlsx(src) {
+  const grid = await readXlsxGrid(src);
   if (!grid.length) return { headers: [], rows: [] };
   const headers = (grid[0] || []).map((h, i) => String(h ?? "").trim() || `column_${i + 1}`);
   if (grid.length - 1 > XLSX_MAX_ROWS) throw new Error(`The workbook has ${grid.length - 1} rows; the limit is ${XLSX_MAX_ROWS} per batch.`);

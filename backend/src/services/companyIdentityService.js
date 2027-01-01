@@ -17,6 +17,7 @@ const mongoose = require('mongoose');
 const { CompanyIdentity } = require('../models/CompanyIdentity');
 const { Cafe } = require('../models/Cafe');
 const { AuditEvent } = require('../models/AuditEvent');
+const { recordAuditEvent } = require('./auditService');
 const { ApiError } = require('../utils/ApiError');
 const { withoutSampleTaxIds } = require('../utils/cafeTaxIdentity');
 
@@ -339,7 +340,7 @@ class CompanyIdentityService {
 
     // Write immutable Audit Event
     try {
-      await AuditEvent.create({
+      await recordAuditEvent({
         organisationId: payload.organisationId,
         eventType: 'ORGANISATION_IDENTITY_UPDATED',
         performedBy: userId || 'MASTER',

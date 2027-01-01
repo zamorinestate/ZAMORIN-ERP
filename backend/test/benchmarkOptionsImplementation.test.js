@@ -337,6 +337,7 @@ describe('Benchmark Options Implementation Suite', () => {
         billId: 'BILL-2026-0001',
         amountPaisa: 12000,
         terminalId: 'EDC-POS-01',
+        cafeVpa: 'cafe@testbank',
       });
       assert.strictEqual(qr.terminalId, 'EDC-POS-01');
       assert.ok(qr.qrPayload.includes('upi://pay'));

@@ -1,12 +1,48 @@
 import { state } from "../../state.js";
 import { askText } from "../../utils/dialogs.js";
-import { apiGet, apiPost } from "../../apiClient.js";
+import { apiGet, apiPost, getCanonicalDeviceId } from "../../apiClient.js";
 import { showToast, openModal, closeModal, confirmAction, kpiCard, skeleton, renderModuleErrorState } from "../../components.js";
 import { icon } from "../../icons.js";
 import { navigate } from "../../router.js";
 
 let activeTab = "overview"; // "overview" | "devices" | "sessions" | "pins"
 let cachedDevices = [];
+
+/** Where this browser stands: approved, waiting for the master, or not asked yet. */
+function thisDevice() {
+  return cachedDevices.find((d) => d.deviceId === getCanonicalDeviceId()) || null;
+}
+
+function renderThisDeviceNotice() {
+  const mine = thisDevice();
+  if (state.role === "master" || state.role === "owner" || mine?.status === "ACTIVE") return "";
+  const text = mine?.status === "PENDING"
+    ? "You have asked for this computer to be approved. A master can approve it under Devices & Sessions, Registered Devices."
+    : "This computer is not approved for the café yet. Attendance administration stays locked until a master approves it.";
+  return `
+    <div class="z-card" style="padding:16px; margin-bottom:16px; display:flex; flex-wrap:wrap; gap:12px; justify-content:space-between; align-items:center;">
+      <div style="font-size:13px; color:var(--ink); flex:1; min-width:240px;">${text}</div>
+      ${mine ? "" : '<button class="z-btn z-btn-primary" id="btn-ask-this-device" type="button">Ask to use this computer</button>'}
+    </div>`;
+}
+
+function wireThisDeviceNotice(root) {
+  root.querySelector("#btn-ask-this-device")?.addEventListener("click", async (event) => {
+    const button = event.currentTarget;
+    const cafeId = state.currentCafeId || state.selectedCafeId || state.user?.primaryCafeId || state.cafes?.[0]?.cafeId;
+    const name = await askText({ title: "Ask to use this computer", label: "Give this computer a name", value: "Front counter computer" });
+    if (!name) return;
+    button.disabled = true;
+    try {
+      await apiPost("/devices/enrollment/start", { deviceId: getCanonicalDeviceId(), deviceName: name, requestedCafeId: cafeId });
+      showToast("Sent. A master can now approve this computer.", "success");
+      await loadFleetData(root);
+    } catch (err) {
+      showToast(err?.message || "The request could not be sent.", "error");
+      button.disabled = false;
+    }
+  });
+}
 let cachedSessions = [];
 let cachedCafes = [];
 
@@ -76,8 +112,8 @@ export function renderCafeOperationsDevices(subroute) {
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
             Refresh Fleet
           </button>
-          <button class="z-btn z-btn-primary" id="btn-prep-label-studio" type="button" title="Thermal Prep Sticky Label Studio (F178-F184)" style="display:flex; align-items:center; gap:6px; font-weight:700;">
-            🏷️ Sticky Label Studio (F178–F184)
+          <button class="z-btn z-btn-primary" id="btn-prep-label-studio" type="button" title="Thermal Prep Sticky Label Studio" style="display:flex; align-items:center; gap:6px; font-weight:700;">
+            🏷️ Sticky Label Studio
           </button>
         </div>
       </div>
@@ -150,7 +186,7 @@ function openPrepLabelStudioModal() {
   // Fetch custom label fields first so they can be rendered in the studio
   fetchCustomLabelFields().then((customFields) => {
     openModal({
-      title: "Thermal Prep Sticky Label Studio (F178–F184)",
+      title: "Thermal Prep Sticky Label Studio",
       maxWidth: "680px",
       body: `
         <div style="display:flex; flex-direction:column; gap:14px; font-size:12.5px; color:var(--ink);">
@@ -162,7 +198,7 @@ function openPrepLabelStudioModal() {
           <div style="display:grid; grid-template-columns:1.5fr 1fr; gap:12px;">
             <div>
               <label style="font-weight:700; display:block; margin-bottom:3px;">Item / Preparation Name *</label>
-              <input type="text" id="label-item-name" class="z-input" value="Cold Brew Concentrate (Single Origin)" style="width:100%; box-sizing:border-box; font-size:12.5px; font-weight:700;" />
+              <input placeholder="e.g. Cold Brew Concentrate (Single Origin)" type="text" id="label-item-name" class="z-input" style="width:100%; box-sizing:border-box; font-size:12.5px; font-weight:700;" />
             </div>
             <div>
               <label style="font-weight:700; display:block; margin-bottom:3px;">Batch Number *</label>
@@ -186,18 +222,18 @@ function openPrepLabelStudioModal() {
             </div>
             <div>
               <label style="font-weight:700; display:block; margin-bottom:3px;">Net Weight / Vol</label>
-              <input type="text" id="label-net-wt" class="z-input" value="500 ml" style="width:100%; box-sizing:border-box; font-size:12px;" />
+              <input placeholder="e.g. 500 ml" type="text" id="label-net-wt" class="z-input" style="width:100%; box-sizing:border-box; font-size:12px;" />
             </div>
           </div>
 
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
             <div>
               <label style="font-weight:700; display:block; margin-bottom:3px;">Retail MRP (₹)</label>
-              <input type="number" id="label-mrp" class="z-input" value="380" min="0" style="width:100%; box-sizing:border-box; font-size:12px; font-weight:700;" />
+              <input placeholder="e.g. 380" type="number" id="label-mrp" class="z-input" min="0" style="width:100%; box-sizing:border-box; font-size:12px; font-weight:700;" />
             </div>
             <div>
               <label style="font-weight:700; display:block; margin-bottom:3px;">Prepared By Station / Person</label>
-              <input type="text" id="label-prep-by" class="z-input" value="Artisanal Roastery Lab" style="width:100%; box-sizing:border-box; font-size:12px;" />
+              <input placeholder="e.g. Artisanal Roastery Lab" type="text" id="label-prep-by" class="z-input" style="width:100%; box-sizing:border-box; font-size:12px;" />
             </div>
           </div>
 
@@ -495,13 +531,14 @@ function renderActiveTabContent(root) {
   if (activeTab === "overview") {
     const fleetTiles = [
       { id: "devices", icon: "📱", title: "Registered Devices", subtitle: "Multi-café hardware fleet, health status & enrollment", badge: `${cachedDevices.length} Device${cachedDevices.length === 1 ? '' : 's'}`, badgeType: "accent" },
-      { id: "peripherals", icon: "🖨️", title: "Hardware Peripherals", subtitle: "Receipt printers, cash drawers, scanners, scales & terminals", badge: "P20 Live", badgeType: "accent" },
+      { id: "peripherals", icon: "🖨️", title: "Hardware Peripherals", subtitle: "Receipt printers, cash drawers, scanners, scales & terminals", badge: "Printers", badgeType: "accent" },
       { id: "sessions", icon: "📜", title: "Operator Sessions Log", subtitle: "Real-time shifts, register handovers & active staff", badge: "Live Shifts", badgeType: "success" },
       { id: "pins", icon: "🔐", title: "Operator PIN Setup", subtitle: "Operator PIN policy, manager overrides & auth keys", badge: "Secured", badgeType: "success" },
     ];
 
     container.innerHTML = `
       <div style="display:flex; flex-direction:column; gap:24px;">
+        ${renderThisDeviceNotice()}
         <div class="module-hub-section">
           <h3 class="module-hub-section-title">Hardware Fleet &amp; Session Workspaces</h3>
           <div class="module-tile-grid">
@@ -521,6 +558,7 @@ function renderActiveTabContent(root) {
         </div>
       </div>
     `;
+    wireThisDeviceNotice(root);
 
     container.querySelectorAll("[data-devices-hub-tile]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -696,7 +734,7 @@ function wireDevicesTable(root) {
 function openDeviceActionModal(device, root) {
   const content = `
     <div style="max-width:480px; margin:0 auto; padding:10px 0;">
-      <h3 style="font-size:17px; font-weight:800; margin:0 0 4px; color:var(--ink);">${device.deviceName}</h3>
+      <h3 style="font-size:17px; font-weight:800; margin:0 0 4px; color:var(--ink);">${escapeHtml(device.deviceName)}</h3>
       <p style="font-size:12.5px; color:var(--muted); margin:0 0 16px; font-family:var(--font-mono);">${device.deviceId} · Assigned: ${device.assignedCafeId}</p>
 
       <div style="background:var(--bg-subtle, #faf8f5); border:1px solid var(--border-subtle); border-radius:var(--radius-md); padding:14px; margin-bottom:20px; font-size:13px;">
@@ -706,6 +744,11 @@ function openDeviceActionModal(device, root) {
       </div>
 
       <div style="display:flex; flex-direction:column; gap:10px;">
+        ${device.status === "PENDING" && state.role === "master" ? `
+        <label style="font-size:12.5px;">Café
+          <select class="z-input" id="dev-approve-cafe">${cachedCafes.map((c) => `<option value="${escapeHtml(c.cafeId)}" ${c.cafeId === device.assignedCafeId ? "selected" : ""}>${escapeHtml(c.name || c.cafeId)}</option>`).join("")}</select>
+        </label>
+        <button class="z-btn z-btn-primary" id="dev-btn-approve" type="button">Approve this computer</button>` : ""}
         <button class="z-btn z-btn-secondary" id="dev-btn-lost" type="button" style="text-align:left; justify-content:flex-start;">
           ⚠️ Mark Device as Lost (Terminates All Sessions)
         </button>
@@ -727,6 +770,18 @@ function openDeviceActionModal(device, root) {
   const modalEl = document.getElementById("zamorin-global-modal");
 
   modalEl?.querySelector("#dev-btn-close")?.addEventListener("click", () => closeModal());
+
+  modalEl?.querySelector("#dev-btn-approve")?.addEventListener("click", async () => {
+    const assignedCafeId = modalEl.querySelector("#dev-approve-cafe")?.value;
+    try {
+      await apiPost(`/devices/${device.deviceId}/approve`, { assignedCafeId, trustLevel: "ENROLLED" });
+      showToast(`${device.deviceName} is approved for ${assignedCafeId}.`, "success");
+      closeModal();
+      loadFleetData(root);
+    } catch (err) {
+      showToast(err?.message || "The computer could not be approved.", "error");
+    }
+  });
 
   modalEl?.querySelector("#dev-btn-lost")?.addEventListener("click", () => {
     confirmAction({
@@ -1056,7 +1111,8 @@ async function openEnrollDeviceModal(root) {
 
       <div class="z-form-group" style="margin-bottom:14px;">
         <label class="z-form-label">Hardware Device ID*</label>
-        <input type="text" id="enr-device-id" class="z-input" placeholder="e.g. ZC-DEV-0003" required />
+        <input type="text" id="enr-device-id" class="z-input" value="${escapeHtml(getCanonicalDeviceId())}" required />
+        <div style="font-size:11.5px; color:var(--muted); margin-top:4px;">Filled in with the computer you are using now. On another computer, its manager can ask from this same page and you approve it in the list.</div>
       </div>
 
       <div class="z-form-group" style="margin-bottom:14px;">

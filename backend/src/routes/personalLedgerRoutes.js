@@ -33,6 +33,7 @@ const {
   reverseEntry,
   settleBalances,
   confirmBalance,
+  listConfirmations,
   getReconciliation,
   exportPersonalLedger,
 } = require('../controllers/personalLedgerController');
@@ -43,6 +44,16 @@ const router = express.Router();
 router.use(authenticate);
 
 // ── GET /personal-ledger/export ──────────────────────────────────────────────
+// ── GET /personal-ledger/confirmations ───────────────────────────────────────
+router.get(
+  '/confirmations',
+  authorize('PERSONAL_LEDGER_READ', {
+    absoluteRestriction: 'PERSONAL_LEDGER',
+    allowedRoles: ['MASTER', 'OWNER'],
+  }),
+  listConfirmations
+);
+
 router.get(
   '/export',
   authorize('PERSONAL_LEDGER_READ', {

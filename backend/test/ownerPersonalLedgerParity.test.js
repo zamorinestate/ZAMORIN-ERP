@@ -307,7 +307,7 @@ test('OWN-SCR-005: Owner Personal Ledger Parity & Security Suite', async (t) => 
       assert.equal(body.data.accountingTreatment, 'BUSINESS_EXPENSE');
       assert.equal(body.data.workflowStatus, 'POSTED');
       assert.equal(body.data.financePostingStatus, 'POSTED');
-      assert.match(body.data.financeJournalRef, /^JRN-2026-\d{4}$/);
+      assert.match(body.data.financeJournalRef, /^JRN-\d{4}-\d{8}$/);
     } finally {
       mock.restore();
     }
@@ -335,7 +335,7 @@ test('OWN-SCR-005: Owner Personal Ledger Parity & Security Suite', async (t) => 
       assert.equal(res.status, 200);
       assert.equal(body.data.settledAmountPaisa, 1250000);
       assert.equal(body.data.settledAmountInr, 12500);
-      assert.match(body.data.settlementBatchRef, /^SETTLE-2026-\d{4}$/);
+      assert.match(body.data.settlementBatchRef, /^SETTLE-\d{4}-\d{8}$/);
     } finally {
       mock.restore();
     }

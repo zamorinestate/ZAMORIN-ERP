@@ -34,7 +34,11 @@ class PaymentProviderService {
       throw new ApiError(401, 'INVALID_CALLBACK_SIGNATURE', 'Missing required webhook signature.');
     }
 
-    const gatewaySecret = secret || process.env[`PAYMENT_SECRET_${provider.toUpperCase()}`] || process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET || 'ZAMORIN_TEST_GATEWAY_SECRET';
+    const gatewaySecret = secret || process.env[`PAYMENT_SECRET_${provider.toUpperCase()}`] || process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET
+      || (process.env.NODE_ENV === 'production' ? null : 'ZAMORIN_TEST_GATEWAY_SECRET');
+    if (!gatewaySecret) {
+      throw new ApiError(503, 'PAYMENT_GATEWAY_NOT_CONFIGURED', 'No payment gateway is connected, so this payment message cannot be trusted.');
+    }
     const payloadString = typeof payload === 'string' ? payload : JSON.stringify(payload);
 
     const expectedSignature = crypto
@@ -419,6 +423,12 @@ class PaymentProviderService {
       throw new ApiError(400, 'INVALID_BILL_TOTAL', 'Bill total must be positive paise.');
     }
 
+    // Only the partner can say whether a voucher is real. Until its account is
+    // connected, giving money off for any typed code would be a loss to the café.
+    if (process.env.NODE_ENV === 'production') {
+      throw new ApiError(503, 'VOUCHER_PARTNER_NOT_CONNECTED', 'Vouchers from this partner cannot be checked yet. Use a normal discount instead.');
+    }
+
     // Standard partner rules: flat or percentage based on code prefix
     let discountPaise = 0;
     if (code.startsWith('FLAT50')) {
@@ -441,7 +451,10 @@ class PaymentProviderService {
   /**
    * Generate device dynamic BharatQR for EDC / Android POS terminal (Benchmark A060)
    */
-  static generateDeviceDynamicQR({ billId, amountPaisa, terminalId = 'EDC-01', cafeVpa = 'zamorin@icici' } = {}) {
+  static generateDeviceDynamicQR({ billId, amountPaisa, terminalId = 'EDC-01', cafeVpa = '' } = {}) {
+    if (!cafeVpa) {
+      throw new ApiError(400, 'UPI_ID_REQUIRED', 'Add the café UPI ID before making a payment code.');
+    }
     const amount = Math.round(Number(amountPaisa || 0));
     if (amount <= 0) {
       throw new ApiError(400, 'INVALID_AMOUNT', 'QR amount must be positive paise.');

@@ -308,6 +308,16 @@ class NotificationService {
     };
   }
 
+  /** Sends again the emails that failed earlier and whose waiting time is over. */
+  async retryDueEmails() {
+    if (typeof this.activeProvider.isConfigured === 'function' && !this.activeProvider.isConfigured()) return 0;
+    const due = await NotificationOutbox.find({ status: 'RETRY', nextRetryAt: { $lte: new Date() } })
+      .sort({ nextRetryAt: 1 })
+      .limit(20);
+    await this.processOutboxBatch(due);
+    return due.length;
+  }
+
   /**
    * Processes a batch of outbox records with exponential backoff on failure.
    */

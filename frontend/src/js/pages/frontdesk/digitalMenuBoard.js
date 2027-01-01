@@ -74,7 +74,7 @@ export function wireMenuBoard(container) {
   }
 
   const qp = queryParams();
-  const cafeId = qp.get("cafeId") || state.selectedCafeId || "";
+  const cafeId = qp.get("cafeId") || state.selectedCafeId || state.cafes?.[0]?.cafeId || "";
   const screenTag = qp.get("screenTag") || "";
   const path = `/channels/menu-board/slides?${new URLSearchParams({ ...(cafeId ? { cafeId } : {}), ...(screenTag ? { screenTag } : {}) })}`;
 

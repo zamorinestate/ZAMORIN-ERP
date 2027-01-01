@@ -12,7 +12,7 @@ import { exportGrid } from "../../utils/exportFile.js";
 import { state } from "../../state.js";
 import { showToast } from "../../components.js";
 import { icon } from "../../icons.js";
-import { apiGet, apiPost, apiUpload } from "../../apiClient.js";
+import { apiGet, apiPost } from "../../apiClient.js";
 import {
   openCamera,
   stopCamera,
@@ -24,6 +24,7 @@ import {
 } from "../../utils/cameraGeo.js";
 import { openAttendanceEvidenceViewer } from "./attendanceEvidenceViewer.js";
 import { CANONICAL_ZAMORIN_COMPANY_LOGO_SVG } from "../../utils/qrCodeGen.js";
+import { esc as escapeHtml } from "../../pages/frontdesk/channelOrderKit.js";
 import { setupModalA11y } from "../../utils/modalA11y.js";
 
 let activeTab = "TODAY"; // 'TODAY' | 'ROSTER' | 'CALENDAR' | 'TIMECARD' | 'CORRECTIONS' | 'ATTESTATION'
@@ -36,6 +37,7 @@ let cachedSchedule = [];
 let cachedHistory = [];
 let cachedSummary = null;
 let cachedCorrections = [];
+let historyFilter = "ALL";
 let historyFilterStatus = "ALL";
 
 export function renderStaffAttendance() {
@@ -76,7 +78,6 @@ function renderHeader() {
       <div>
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
           <h1 style="font-size:24px; font-weight:700; margin:0; color:var(--ink);">My Attendance &amp; Shifts</h1>
-          <span class="z-badge" style="background:rgba(180,83,9,0.12); color:#b45309; font-weight:600; font-size:12px; padding:4px 10px; border-radius:12px; white-space:nowrap;">EMP-SCR-003</span>
         </div>
         <p style="font-size:13px; color:var(--muted); margin:4px 0 0;">${state.user?.primaryCafeName || state.user?.primaryCafeId || "Zamorin Operations"} · Employee Attendance &amp; Shifts Self-Service</p>
       </div>
@@ -227,46 +228,14 @@ function renderTodayTab() {
         </div>
       </div>
 
-      <!-- Live Punch Summary & Verification Readiness -->
-      <div class="z-card" style="padding:22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle); display:flex; flex-direction:column; justify-content:between;">
+      <div class="z-card" style="padding:22px;">
         <div>
-          <div class="flex items-center justify-between" style="margin-bottom:14px;">
-            <div style="font-size:12px; font-weight:700; color:var(--text-secondary); text-transform:uppercase; letter-spacing:0.04em;">
-              Verification Readiness Check
-            </div>
-            <span class="z-badge z-badge-mint" style="font-size:10px;">ALL SIGNALS READY</span>
-          </div>
-
-          <!-- Readiness signals -->
-          <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:16px;">
-            <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
-              <span style="font-size:12.5px; color:var(--text-primary); display:flex; align-items:center; gap:6px;">
-                <span>📍</span> GPS Geofence (Main Outlet)
-              </span>
-              <span class="z-badge z-badge-mint" style="font-size:10px;">In Radius (8m)</span>
-            </div>
-            <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
-              <span style="font-size:12.5px; color:var(--text-primary); display:flex; align-items:center; gap:6px;">
-                <span>📷</span> Device Camera Access
-              </span>
-              <span class="z-badge z-badge-mint" style="font-size:10px;">Granted</span>
-            </div>
-            <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
-              <span style="font-size:12.5px; color:var(--text-primary); display:flex; align-items:center; gap:6px;">
-                <span>📶</span> Network Connectivity
-              </span>
-              <span class="z-badge z-badge-mint" style="font-size:10px;">Active &amp; Low Latency</span>
-            </div>
-          </div>
-
-          <!-- Shift Reminder Toggle Option -->
-          <div class="flex items-center justify-between" style="padding:10px 12px; background:rgba(200,157,92,0.06); border:1px solid rgba(200,157,92,0.2); border-radius:var(--radius-sm); margin-bottom:14px;">
-            <div>
-              <div style="font-size:12.5px; font-weight:700; color:var(--text-primary);">Shift Reminder Alert</div>
-              <div style="font-size:11px; color:var(--text-muted);">Notify 30 mins before shift start</div>
-            </div>
-            <input type="checkbox" checked style="accent-color:var(--brand-gold); cursor:pointer;" id="chk-shift-reminder" />
-          </div>
+          <h3 style="font-size:15px; margin:0 0 10px;">Before you check in or out</h3>
+          <ul style="margin:0 0 16px; padding-left:18px; font-size:13px; line-height:1.7;">
+            <li>Be at the café with your location switched on.</li>
+            <li>Allow the camera, and scan the attendance code shown on the café screen.</li>
+            <li>Take a clear photo of your face.</li>
+          </ul>
         </div>
 
         <!-- Discrepancy trigger -->
@@ -523,8 +492,9 @@ function renderCalendarTab() {
 
 function renderCalendarDays() {
   const now = new Date();
-  const y = now.getFullYear();
-  const m = now.getMonth();
+  const [y, month] = currentMonth.split("-").map(Number);
+  const m = month - 1;
+  const thisMonth = now.getFullYear() === y && now.getMonth() === m;
   const days = new Date(y, m + 1, 0).getDate();
   const lead = (new Date(y, m, 1).getDay() + 6) % 7; // Monday first
   const byDate = {};
@@ -538,7 +508,7 @@ function renderCalendarDays() {
   }
   for (let d = 1; d <= days; d++) {
     const dateKey = `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    const isToday = d === now.getDate();
+    const isToday = thisMonth && d === now.getDate();
     const rec = byDate[dateKey];
     let badgeColor = "transparent";
     if (rec) {
@@ -567,7 +537,7 @@ function renderTimecardTab() {
       <div class="z-card" style="padding:20px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle);">
         <div class="flex items-center justify-between flex-wrap gap-sm" style="margin-bottom:16px;">
           <div style="font-size:15px; font-weight:800; color:var(--text-primary);">
-            ${new Date().toLocaleString("en-IN", { month: "long", year: "numeric" })} Detailed Daily Timecard
+            ${new Date(`${currentMonth}-01T00:00:00`).toLocaleString("en-IN", { month: "long", year: "numeric" })} timecard
           </div>
           <!-- Export & Filter Controls (P2 Option) -->
           <div class="flex items-center gap-xs flex-wrap">
@@ -635,7 +605,14 @@ function renderTimecardRows() {
     return `<tr><td colspan="8" style="padding:24px; text-align:center; color:var(--text-muted); font-size:13px;">No timecard records found. History will appear once attendance data is synced.</td></tr>`;
   }
 
-  return cachedHistory.map((r) => {
+  const rows = cachedHistory.filter((r) => ({
+    PRESENT: Boolean(r.checkInAt),
+    LATE: r.isLate,
+    EXCEPTIONS: r.isLate || (r.checkInAt && !r.checkOutAt) || r.isManualEntry,
+  })[historyFilter] ?? true);
+  if (!rows.length) return `<tr><td colspan="8" style="padding:24px; text-align:center;">No days match this filter.</td></tr>`;
+
+  return rows.map((r) => {
     const dateLabel = r.businessDate
       ? new Date(r.businessDate).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
       : "—";
@@ -668,94 +645,52 @@ function renderTimecardRows() {
 
 
 // ── 4. CORRECTIONS & ISSUES TAB ──────────────────────────────────────────────
+/** Days that were started but never closed. Today is left out: that shift may still be running. */
+function openDays() {
+  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const asked = new Set(cachedCorrections.filter((c) => c.status === "PENDING").map((c) => c.businessDate));
+  return cachedHistory.filter((r) => r.checkInAt && !r.checkOutAt && r.businessDate < today && !asked.has(r.businessDate));
+}
+
+const CORRECTION_STATUS = {
+  PENDING: ["Waiting for a decision", "z-badge-gold"],
+  APPROVED: ["Approved", "z-badge-mint"],
+  REJECTED: ["Refused", "z-badge-coral"],
+  CANCELLED: ["Cancelled", "z-badge-subtle"],
+};
+
 function renderCorrectionsTab() {
+  const missing = openDays();
+  const row = (c) => {
+    const [label, badge] = CORRECTION_STATUS[c.status] || [escapeHtml(c.status), "z-badge-subtle"];
+    const times = [
+      c.requestedCheckInAt && `check-in ${formatTimeStr(c.requestedCheckInAt)}`,
+      c.requestedCheckOutAt && `check-out ${formatTimeStr(c.requestedCheckOutAt)}`,
+    ].filter(Boolean).join(", ");
+    return `<li style="padding:12px 0; border-top:1px solid var(--border-subtle);">
+      <div class="flex items-center justify-between flex-wrap gap-sm"><strong>${formatDateStr(c.businessDate)}</strong><span class="z-badge ${badge}">${label}</span></div>
+      <div style="font-size:13px; margin-top:3px;">${times ? `You asked for ${times}. ` : ""}${escapeHtml(c.reason)}</div>
+      <div style="font-size:12px; color:var(--text-muted); margin-top:3px;">Sent ${formatDateStr(c.createdAt)}${c.reviewedAt ? `, decided ${formatDateStr(c.reviewedAt)}` : ""}${c.reviewRemarks ? `. ${escapeHtml(c.reviewRemarks)}` : ""}</div>
+    </li>`;
+  };
   return `
     <div style="margin-bottom:24px;">
-      <!-- Action Required Exceptions Banner -->
-      <div class="z-card" style="padding:18px 20px; background:rgba(239,122,133,0.08); border:1px solid rgba(239,122,133,0.25); border-radius:var(--radius-lg); margin-bottom:20px;">
-        <div class="flex items-center justify-between flex-wrap gap-sm">
-          <div>
-            <div style="font-size:13px; font-weight:700; color:var(--color-accent-coral); margin-bottom:2px; display:flex; align-items:center; gap:6px;">
-              <span>⚡</span>
-              <span>Pending Action: Missing Check-Out Recorded</span>
-            </div>
-            <div style="font-size:12px; color:var(--text-secondary);">
-              Your shift on <strong>14 Aug 2026</strong> has an unclosed punch. Submit a correction request with your actual exit time.
-            </div>
-          </div>
-          <button class="z-btn z-btn-sm z-btn-primary" id="btn-fix-missing-punch">
-            Fix Missing Punch
-          </button>
+      ${missing.map((r) => `
+        <div class="z-card flex items-center justify-between flex-wrap gap-sm" style="padding:16px 20px; margin-bottom:12px; border-color:var(--color-accent-coral);">
+          <div><strong>No check-out on ${formatDateStr(r.businessDate)}</strong>
+            <div style="font-size:13px;">You checked in at ${formatTimeStr(r.checkInAt)}. Tell your manager when you left.</div></div>
+          <button class="z-btn z-btn-sm z-btn-primary btn-fix-missing-punch" data-date="${escapeHtml(r.businessDate)}" type="button">Add check-out time</button>
+        </div>`).join("")}
+      <div class="z-card" style="padding:22px;">
+        <div class="flex items-center justify-between flex-wrap gap-sm" style="margin-bottom:12px;">
+          <h3 style="font-size:16px; margin:0;">My correction requests</h3>
+          <button class="z-btn z-btn-sm z-btn-secondary" id="btn-new-correction" type="button">New request</button>
         </div>
+        ${cachedCorrections.length
+          ? `<ul style="list-style:none; margin:0; padding:0;">${cachedCorrections.map(row).join("")}</ul>`
+          : `<p style="color:var(--text-muted); margin:0;">You have not asked for any corrections.</p>`}
       </div>
-
-      <!-- Corrections Tracking Table -->
-      <div class="z-card" style="padding:22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle); margin-bottom:20px;">
-        <div class="flex items-center justify-between" style="margin-bottom:16px;">
-          <div>
-            <div style="font-size:15px; font-weight:800; color:var(--text-primary);">
-              Attendance Correction Requests
-            </div>
-            <div style="font-size:12px; color:var(--text-muted);">
-              Track formal requests submitted for check-in/out adjustments.
-            </div>
-          </div>
-          <button class="z-btn z-btn-sm z-btn-secondary" id="btn-new-correction">
-            + New Correction Request
-          </button>
-        </div>
-
-        <div style="display:flex; flex-direction:column; gap:10px;">
-          <div class="flex items-center justify-between flex-wrap gap-sm" style="padding:12px 16px; background:var(--bg-surface-2); border-radius:var(--radius-md); border:1px solid var(--border-subtle);">
-            <div>
-              <div class="flex items-center gap-xs">
-                <span style="font-size:13px; font-weight:700; color:var(--text-primary);">14 Aug 2026</span>
-                <span class="z-badge z-badge-gold" style="font-size:10px;">PENDING REVIEW</span>
-              </div>
-              <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">
-                Requested Check-Out: <strong>5:30 PM</strong> · Reason: "Biometric reader was offline at closing"
-              </div>
-            </div>
-            <span style="font-size:11.5px; color:var(--text-muted);">Submitted 15 Aug, 10:00 AM</span>
-          </div>
-
-          <div class="flex items-center justify-between flex-wrap gap-sm" style="padding:12px 16px; background:var(--bg-surface-2); border-radius:var(--radius-md); border:1px solid var(--border-subtle);">
-            <div>
-              <div class="flex items-center gap-xs">
-                <span style="font-size:13px; font-weight:700; color:var(--text-primary);">08 Aug 2026</span>
-                <span class="z-badge z-badge-mint" style="font-size:10px;">APPROVED</span>
-              </div>
-              <div style="font-size:12px; color:var(--text-muted); margin-top:2px;">
-                Adjusted Check-In: <strong>9:00 AM</strong> · Decision by Café Admin / Master
-              </div>
-            </div>
-            <span style="font-size:11.5px; color:var(--text-muted);">Approved on 09 Aug</span>
-          </div>
-        </div>
-      </div>
-
-      <!-- Employee-Safe Audit Change History (P2 Option) -->
-      <div class="z-card" style="padding:20px; background:var(--bg-surface-1); border-radius:var(--radius-lg); border:1px solid var(--border-subtle);">
-        <div style="font-size:14px; font-weight:800; color:var(--text-primary); margin-bottom:12px;">
-          📜 Attendance Record Change History
-        </div>
-        <div style="display:flex; flex-direction:column; gap:8px; font-size:12px;">
-          <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
-            <span>08 Aug 2026: Shift checked-in at 09:30 AM (Late)</span>
-            <span style="color:var(--text-muted);">Original punch</span>
-          </div>
-          <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
-            <span>09 Aug 2026: Correction submitted requesting 09:00 AM</span>
-            <span style="color:var(--brand-gold);">Employee submitted</span>
-          </div>
-          <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
-            <span>09 Aug 2026: Correction approved by Master · Worked hours updated</span>
-            <span style="color:var(--color-accent-mint);">Approved</span>
-          </div>
-        </div>
-      </div>
-    </div>
-  `;
+    </div>`;
 }
 
 // ── 5. ATTESTATION & STATEMENT TAB ───────────────────────────────────────────
@@ -832,6 +767,15 @@ function renderAttestationTab() {
   `;
 }
 
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("The photo could not be read. Please take it again."));
+    reader.readAsDataURL(blob);
+  });
+}
+
 // ── UTILITIES & WIRE INTERACTIONS ────────────────────────────────────────────
 function formatTimeStr(iso) {
   if (!iso) return "—";
@@ -867,11 +811,12 @@ export function wireStaffAttendance(root) {
   // 2. Fetch server time, today's status & weekly roster
   async function loadInitialData() {
     try {
-      const [timeRes, todayRes, historyRes, scheduleRes] = await Promise.all([
+      const [timeRes, todayRes, historyRes, scheduleRes, correctionsRes] = await Promise.all([
         apiGet("/attendance/server-time").catch(() => null),
         apiGet("/attendance/today").catch(() => null),
         apiGet(`/attendance/history?month=${currentMonth}`).catch(() => null),
         apiGet("/shifts/me/schedule").catch(() => null),
+        apiGet("/attendance/corrections/mine", { bypassCache: true }).catch(() => null),
       ]);
 
       if (timeRes?.data?.utc) {
@@ -888,6 +833,8 @@ export function wireStaffAttendance(root) {
       if (scheduleRes?.data?.schedule) {
         cachedSchedule = scheduleRes.data.schedule || [];
       }
+
+      if (correctionsRes?.data) cachedCorrections = correctionsRes.data.requests || [];
 
       refreshTabContent();
     } catch {}
@@ -959,12 +906,12 @@ export function wireStaffAttendance(root) {
     });
 
     // Request correction triggers
-    container.querySelectorAll("#btn-request-correction-today, #btn-new-correction, #btn-fix-missing-punch").forEach((btn) => {
+    container.querySelectorAll("#btn-request-correction-today, #btn-new-correction, .btn-fix-missing-punch").forEach((btn) => {
       btn.addEventListener("click", () => {
         openCorrectionModal(() => {
           refreshTabContent();
           loadInitialData();
-        });
+        }, cachedHistory.find((r) => r.businessDate === btn.dataset.date) || (btn.id === "btn-request-correction-today" ? cachedToday || {} : {}));
       });
     });
 
@@ -996,13 +943,13 @@ export function wireStaffAttendance(root) {
     // Day drilldown clicks
     container.querySelectorAll(".btn-view-day-drilldown, .calendar-day-cell").forEach((el) => {
       el.addEventListener("click", () => {
-        const date = el.dataset.date || "18 Aug 2026";
+        const date = el.dataset.date;
         const attId = el.dataset.attId;
         const matched = cachedHistory.find((r) =>
           (attId && (r.id === attId || r.attendanceId === attId || r._id === attId)) ||
           (r.businessDate && r.businessDate === date)
         );
-        openDayDrilldownModal(date, matched);
+        if (matched) openDayDrilldownModal(formatDateStr(matched.businessDate), matched, loadInitialData);
       });
     });
 
@@ -1024,7 +971,6 @@ export function wireStaffAttendance(root) {
         }
       } catch {}
       refreshTabContent();
-      showToast(`Viewing calendar for ${prev.toLocaleString("en-IN", { month: "short", year: "numeric" })}`);
     });
 
     container.querySelector("#btn-cal-next")?.addEventListener("click", async () => {
@@ -1039,17 +985,14 @@ export function wireStaffAttendance(root) {
         }
       } catch {}
       refreshTabContent();
-      showToast(`Viewing calendar for ${next.toLocaleString("en-IN", { month: "short", year: "numeric" })}`);
     });
 
     // History filter
     container.querySelector("#sel-history-filter")?.addEventListener("change", (e) => {
-      showToast(`Filter applied: ${e.target.value}`, "info");
-    });
-
-    // Shift reminder toggle
-    container.querySelector("#chk-shift-reminder")?.addEventListener("change", (e) => {
-      showToast(e.target.checked ? "Shift reminder enabled." : "Shift reminder disabled.", "info");
+      historyFilter = e.target.value;
+      refreshTabContent();
+      const select = root.querySelector("#sel-history-filter");
+      if (select) select.value = historyFilter;
     });
 
     // Roster tab interactions
@@ -1111,7 +1054,6 @@ export function wireStaffAttendance(root) {
 // ── VERIFICATION FLOW MODAL (ROTATING QR + GPS + LIVE SELFIE) ────────────────
 export function openVerificationModal(flowType, onDoneCallback) {
   try {
-    showToast("Check-in: opening verification modal...", "info");
     let existing = document.getElementById("attendance-verification-modal");
   if (existing) {
     if (typeof existing._cleanup === "function") existing._cleanup();
@@ -1249,11 +1191,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
   `;
 
   document.body.appendChild(modal);
-  showToast("Check-in: modal added to DOM", "info");
-  const computed = getComputedStyle(modal);
-  showToast("Check-in: display=" + computed.display + " offsetParent=" + !!(modal.offsetParent) + " zIndex=" + computed.zIndex, "info");
   cleanupA11y = setupModalA11y(modal, { onClose: close, titleId: "verif-modal-title" });
-  showToast("Check-in: A11y setup complete", "info");
 
   const videoEl = modal.querySelector("#vmodal-video");
   const previewEl = modal.querySelector("#vmodal-preview");
@@ -1391,7 +1329,6 @@ export function openVerificationModal(flowType, onDoneCallback) {
     try {
       const res = await apiPost("/attendance/qr/verify", { qrToken: token });
       hideLoading();
-      showToast("QR verify response: " + JSON.stringify(res?.data ?? res).slice(0, 200), "info");
 
       if (!res?.data?.valid) {
         throw new Error(res?.data?.message || "Invalid Attendance QR token.");
@@ -1544,14 +1481,10 @@ export function openVerificationModal(flowType, onDoneCallback) {
     showLoading("Uploading encrypted selfie evidence...");
 
     try {
-      const formData = new FormData();
-      formData.append("selfie", selfieBlob, `attendance_${flowType.toLowerCase()}_${Date.now()}.jpg`);
-      formData.append("punchType", flowType);
-      if (verifiedCafe?.challengeId) {
-        formData.append("qrChallengeId", verifiedCafe.challengeId);
-      }
-
-      const uploadRes = await apiUpload("/attendance/evidence/upload", formData);
+      const uploadRes = await apiPost("/attendance/evidence/upload", {
+        selfieDataUrl: await blobToDataUrl(selfieBlob),
+        punchType: flowType,
+      });
       if (!uploadRes?.data?.fileId) {
         throw new Error(uploadRes?.message || "Evidence upload failed.");
       }
@@ -1668,7 +1601,8 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
   let existing = document.getElementById("attendance-correction-modal");
   if (existing) existing.remove();
 
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const clock = (iso) => (iso ? new Date(iso).toLocaleTimeString("en-GB", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit" }) : "");
   const defaultDate = prefill?.businessDate || (prefill?.checkInAt ? String(prefill.checkInAt).slice(0, 10) : todayStr);
 
   const modal = document.createElement("div");
@@ -1694,21 +1628,21 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
           <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
             Attendance Shift Date *
           </label>
-          <input type="date" id="corr-date-input" class="z-input" style="width:100%;" value="${defaultDate}" />
+          <input type="date" id="corr-date-input" class="z-input" style="width:100%;" value="${defaultDate}" max="${todayStr}" />
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
           <div>
             <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
-              Actual Check-In *
+              When you started
             </label>
-            <input type="time" id="corr-in-input" class="z-input" style="width:100%;" value="09:00" />
+            <input type="time" id="corr-in-input" class="z-input" style="width:100%;" value="${clock(prefill?.checkInAt)}" />
           </div>
           <div>
             <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
-              Actual Check-Out *
+              When you left
             </label>
-            <input type="time" id="corr-out-input" class="z-input" style="width:100%;" value="17:30" />
+            <input type="time" id="corr-out-input" class="z-input" style="width:100%;" value="${clock(prefill?.checkOutAt)}" />
           </div>
         </div>
 
@@ -1717,14 +1651,6 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
             Mandatory Reason for Correction *
           </label>
           <textarea id="corr-reason-input" class="z-input" rows="3" placeholder="Explain the reason for discrepancy (e.g. café QR scanner timeout during rush hours)..." style="width:100%; resize:none;"></textarea>
-        </div>
-
-        <!-- Optional Supporting Attachment Picker (P2 Option) -->
-        <div>
-          <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
-            Optional Supporting Attachment (PDF, JPG, PNG)
-          </label>
-          <input type="file" id="corr-file-input" class="z-input" accept=".pdf,.png,.jpg,.jpeg" style="width:100%; padding:6px;" />
         </div>
       </div>
 
@@ -1755,9 +1681,15 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
       return;
     }
 
-    const reqDate = modal.querySelector("#corr-date-input")?.value || defaultDate;
-    const reqIn = modal.querySelector("#corr-in-input")?.value || "09:00";
-    const reqOut = modal.querySelector("#corr-out-input")?.value || "17:30";
+    const reqDate = modal.querySelector("#corr-date-input").value;
+    const reqIn = modal.querySelector("#corr-in-input").value;
+    const reqOut = modal.querySelector("#corr-out-input").value;
+    if (!reqDate || (!reqIn && !reqOut)) {
+      showToast("Enter the date and at least one of the two times.", "coral");
+      return;
+    }
+    // Times are typed in India time; leaving before the start time means the next morning
+    const at = (time, days = 0) => new Date(new Date(`${reqDate}T${time}:00+05:30`).getTime() + days * 86400000).toISOString();
 
     const submitBtn = modal.querySelector("#cmodal-submit-btn");
     submitBtn.disabled = true;
@@ -1766,23 +1698,16 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
     try {
       const payload = {
         businessDate: reqDate,
-        requestedCheckIn: `${reqDate}T${reqIn}:00.000Z`,
-        requestedCheckOut: `${reqDate}T${reqOut}:00.000Z`,
+        requestedCheckIn: reqIn ? at(reqIn) : null,
+        requestedCheckOut: reqOut ? at(reqOut, reqIn && reqOut <= reqIn ? 1 : 0) : null,
+        issueType: prefill?.checkInAt && !prefill?.checkOutAt ? "MISSED_CHECK_OUT" : "OTHER",
         reason,
       };
       if (prefill?.attendanceId) {
         payload.attendanceId = prefill.attendanceId;
       }
 
-      const res = await apiPost("/attendance/corrections", payload);
-      const newCorr = res?.data?.correctionRequest || {
-        requestId: `ACR-${Date.now()}`,
-        businessDate: reqDate,
-        reason,
-        status: "PENDING",
-        createdAt: new Date().toISOString(),
-      };
-      cachedCorrections.unshift(newCorr);
+      await apiPost("/attendance/corrections", payload);
 
       close();
       showToast("Correction request submitted for administrative review ✓", "mint");
@@ -2006,7 +1931,7 @@ function openDiscrepancyModal(onDoneCallback) {
   modal.querySelector("#dmodal-submit-btn")?.addEventListener("click", async () => {
     const memo = modal.querySelector("#dmodal-memo").value.trim();
     if (!memo) {
-      showToast("Please provide details for the discrepancy.");
+      showToast("Please provide details for the discrepancy.", "error");
       return;
     }
 
@@ -2027,7 +1952,7 @@ function openDiscrepancyModal(onDoneCallback) {
 }
 
 // ── DAY DRILLDOWN MODAL ──────────────────────────────────────────────────────
-function openDayDrilldownModal(dateStr, record) {
+function openDayDrilldownModal(dateStr, record, onChanged) {
   let existing = document.getElementById("attendance-drilldown-modal");
   if (existing) existing.remove();
 
@@ -2036,11 +1961,11 @@ function openDayDrilldownModal(dateStr, record) {
   modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
-  const punchIn = record?.checkInAt ? formatTimeStr(record.checkInAt) : "09:02 AM IST";
-  const punchOut = record?.checkOutAt ? formatTimeStr(record.checkOutAt) : "05:34 PM IST";
+  const punchIn = record?.checkInAt ? formatTimeStr(record.checkInAt) : "Not recorded";
+  const punchOut = record?.checkOutAt ? formatTimeStr(record.checkOutAt) : "Not recorded";
   const worked = record?.totalWorkedMinutes > 0
     ? `${Math.floor(record.totalWorkedMinutes / 60)}h ${record.totalWorkedMinutes % 60}m`
-    : "8h 02m";
+    : "—";
   const attId = record?.id || record?.attendanceId || record?._id;
 
   modal.innerHTML = `
@@ -2058,7 +1983,7 @@ function openDayDrilldownModal(dateStr, record) {
 
       <div style="display:flex; flex-direction:column; gap:10px; font-size:13px; margin-bottom:20px;">
         <div class="flex justify-between" style="padding:8px 12px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
-          <span>Scheduled Shift:</span><strong>${record?.shiftLabel || record?.shift || "09:00 AM – 05:30 PM (8.5h)"}</strong>
+          <span>Scheduled Shift:</span><strong>${record?.shiftLabel || record?.shiftName || "No shift planned"}</strong>
         </div>
         <div class="flex justify-between" style="padding:8px 12px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
           <span>Actual Punch In:</span><strong style="color:var(--color-accent-mint);">${punchIn}</strong>
@@ -2070,7 +1995,7 @@ function openDayDrilldownModal(dateStr, record) {
           <span>Worked Total:</span><strong>${worked}</strong>
         </div>
         <div class="flex justify-between" style="padding:8px 12px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
-          <span>Verification Evidence:</span><strong style="color:var(--color-accent-mint);">Geo + QR + Selfie Sealed</strong>
+          <span>Verification Evidence:</span><strong>${record?.isManualEntry ? "Entered by a manager" : record?.selfieFileId || record?.attendanceEvidence?.checkIn ? "QR, location and selfie" : "None"}</strong>
         </div>
       </div>
 
@@ -2078,11 +2003,6 @@ function openDayDrilldownModal(dateStr, record) {
       <button class="z-btn z-btn-sm z-btn-primary" id="ddmodal-view-evidence-btn" style="width:100%; margin-bottom:14px; font-weight:700; display:flex; align-items:center; justify-content:center; gap:8px;">
         📷 View Presence Evidence
       </button>
-
-      <!-- Controlled Evidence Preview Option -->
-      <div style="padding:10px 12px; background:rgba(82,183,136,0.06); border:1px solid rgba(82,183,136,0.2); border-radius:var(--radius-sm); margin-bottom:16px; font-size:11.5px; color:var(--text-secondary);">
-        🔒 <strong>Evidence Status:</strong> Verified &amp; retained in secure storage. Retention active (valid for 90 days).
-      </div>
 
       <div class="flex justify-between items-center" style="padding-top:12px; border-top:1px solid var(--border-subtle);">
         <button class="z-btn z-btn-sm z-btn-ghost" id="ddmodal-corr-btn" style="color:var(--brand-gold);">
@@ -2106,7 +2026,7 @@ function openDayDrilldownModal(dateStr, record) {
   modal.querySelector("#ddmodal-done-btn")?.addEventListener("click", close);
   modal.querySelector("#ddmodal-corr-btn")?.addEventListener("click", () => {
     close();
-    openCorrectionModal();
+    openCorrectionModal(onChanged, record);
   });
   modal.querySelector("#ddmodal-view-evidence-btn")?.addEventListener("click", () => {
     if (attId) {

@@ -12,14 +12,18 @@
 
 const crypto = require('crypto');
 const { ChannelOrder, ORDER_STATUSES, PAYMENT_STATES } = require('../models/ChannelOrder');
+const { TableSession } = require('../models/TableSession');
 const { PickupToken } = require('../models/PickupToken');
-const { MenuItem } = require('../models/MenuItem');
-const { OutletOffering } = require('../models/OutletOffering');
-const { OnlineChannelConfig } = require('../models/OnlineChannelConfig');
-const { Cafe } = require('../models/Cafe');
 const { ApiError } = require('../utils/ApiError');
 const auditService = require('./auditService');
-const { calculateCustomerPayableRounding50P, roundToPaisa } = require('./gstTaxService');
+const {
+  findCafeForGuest,
+  assertCafeTakesOrders,
+  loadChannelSettings,
+  getChannelMenu,
+  priceOrder,
+  settleIntoBill,
+} = require('./channelPricingService');
 
 function assertCafeAccess(authContext = {}, cafeId) {
   if (!authContext || !authContext.role || authContext.role === 'SYSTEM') return;
@@ -38,101 +42,58 @@ function assertCafeAccess(authContext = {}, cafeId) {
   }
 }
 
+/** Keeps the table's own list of rounds, and what it owes, in step with the kitchen order. */
+async function updateTableRound(order, status) {
+  const roundStatus = {
+    PREPARING: 'PREPARING',
+    READY_FOR_PICKUP: 'SERVED',
+    DISPATCHED: 'SERVED',
+    CANCELLED: 'CANCELLED',
+    REJECTED: 'CANCELLED',
+  }[status];
+  if (!roundStatus) return;
+  const session = await TableSession.findOne({ sessionId: order.tableSessionId, organisationId: order.organisationId });
+  const round = session?.status === 'ACTIVE' && session.rounds.find((r) => r.roundId === order.tableRoundId);
+  if (!round || round.status === 'CANCELLED') return;
+  round.status = roundStatus;
+  if (roundStatus === 'CANCELLED') {
+    session.cumulativeTotalPaisa = Math.max(0, (session.cumulativeTotalPaisa || 0) - round.roundTotalPaisa);
+  }
+  await session.save();
+}
+
 class DirectOrderingService {
   /**
    * Retrieves authoritative menu for direct web ordering.
    */
-  static async getWebMenu({ cafeId, organisationId = 'ORG-ZAMORIN' }) {
+  static async getWebMenu({ cafeId, organisationId = null, modes = null }) {
     if (!cafeId) {
       throw new ApiError(400, 'CAFE_ID_REQUIRED', 'cafeId is required to load web menu.');
     }
 
     const normCafeId = cafeId.trim().toUpperCase();
-    const cafe = await Cafe.findOne({ cafeId: normCafeId, organisationId }).lean();
-    if (!cafe) {
-      throw new ApiError(404, 'CAFE_NOT_FOUND', `Café ${normCafeId} not found.`);
-    }
+    const cafe = await findCafeForGuest(normCafeId, organisationId);
 
-    const channelConfig = await OnlineChannelConfig.findOne({
-      organisationId,
+    const settings = await loadChannelSettings({ organisationId: cafe.organisationId, cafeId: normCafeId });
+    const categories = await getChannelMenu({
+      organisationId: cafe.organisationId,
       cafeId: normCafeId,
-    }).lean();
-
-    const menuItems = await MenuItem.find({
-      organisationId,
-      status: 'ACTIVE',
-    }).lean();
-
-    const outletOfferings = await OutletOffering.find({
-      organisationId,
-      outletId: normCafeId,
-    }).lean();
-
-    const offeringsMap = new Map();
-    for (const off of outletOfferings) offeringsMap.set(off.menuItemId, off);
-
-    const now = new Date();
-    const webCategories = {};
-
-    for (const item of menuItems) {
-      const offering = offeringsMap.get(item.menuItemId);
-      if (offering && offering.isEnabled === false) continue;
-      // Filter out items not allowed for takeaway or delivery
-      if (offering && offering.channels && !offering.channels.takeaway && !offering.channels.delivery) {
-        continue;
-      }
-
-      let isSoldOut = false;
-      let soldOutReason = null;
-      if (offering) {
-        if (offering.isAvailable === false) {
-          isSoldOut = true;
-          soldOutReason = offering.soldOutReason || 'Sold out today';
-        } else if (offering.soldOutUntil && new Date(offering.soldOutUntil) > now) {
-          isSoldOut = true;
-          soldOutReason = offering.soldOutReason || 'Temporarily unavailable';
-        }
-      }
-
-      const effectivePricePaisa =
-        offering && Number.isInteger(offering.localPricePaisaOverride) && offering.localPricePaisaOverride >= 0
-          ? offering.localPricePaisaOverride
-          : (Number.isInteger(item.sellingPricePaisa) ? item.sellingPricePaisa : 0);
-
-      const category = item.category || 'OTHER';
-      if (!webCategories[category]) webCategories[category] = [];
-
-      webCategories[category].push({
-        menuItemId: item.menuItemId,
-        name: item.name,
-        description: item.description || '',
-        pricePaisa: effectivePricePaisa,
-        taxRatePercent: item.taxRatePercent || 5,
-        isVegetarian: Boolean(item.isVegetarian),
-        isSoldOut,
-        soldOutReason,
-        variants: (item.variants || []).filter((v) => v.isAvailable !== false).map((v) => ({
-          variantId: v.variantId,
-          name: v.name,
-          pricePaisa: v.pricePaisa,
-        })),
-        modifiers: item.applicableModifierGroupIds || [],
-      });
-    }
+      modes: modes || ['TAKEAWAY', 'DELIVERY'],
+    });
 
     return {
       cafe: {
         cafeId: cafe.cafeId,
         name: cafe.name,
-        tagline: cafe.tagline || 'Speciality Coffee & Kitchens',
+        tagline: cafe.tagline || '',
       },
-      channelConfig: channelConfig ? channelConfig.directWeb : {
-        isEnabled: true,
-        minimumOrderPaisa: 0,
-        packagingFeePaisa: 1500,
-        deliveryFeePaisa: 4000,
+      channelConfig: {
+        isEnabled: settings.webEnabled && !settings.webPaused,
+        minimumOrderPaisa: settings.minimumOrderPaisa,
+        packagingFeePaisa: settings.packagingFeePaisa,
+        deliveryFeePaisa: settings.deliveryFeePaisa,
       },
-      categories: webCategories,
+      categories,
     };
   }
 
@@ -149,8 +110,9 @@ class DirectOrderingService {
     paymentMethod = 'CASH',
     paymentReference = '',
     idempotencyKey = null,
-    tableNumber,
-    organisationId = 'ZAMORIN',
+    scheduledFor = null,
+    organisationId: requestedOrganisationId = null,
+    authContext = null,
   }) {
     if (!cafeId) {
       throw new ApiError(400, 'CAFE_ID_REQUIRED', 'cafeId is required.');
@@ -169,15 +131,17 @@ class DirectOrderingService {
     }
 
     const normCafeId = cafeId.trim().toUpperCase();
+    const cafe = await findCafeForGuest(normCafeId, requestedOrganisationId);
+    assertCafeTakesOrders(cafe);
+    const organisationId = cafe.organisationId;
 
-    const datePart = new Date().toISOString().slice(0, 10);
-    const tableRef = String(tableNumber || '').trim().toUpperCase() || 'UNKNOWN';
-    const generatedIdempotencyKey = idempotencyKey || `ORD-${normCafeId}-${channel}-${tableRef}-${datePart}`;
+    // Without a key from the caller every order is its own order.
+    const orderKey = idempotencyKey || `ORD-${normCafeId}-${crypto.randomUUID()}`;
 
     const existing = await ChannelOrder.findOne({
       organisationId,
       cafeId: normCafeId,
-      idempotencyKey: generatedIdempotencyKey,
+      idempotencyKey: orderKey,
     });
     if (existing) {
       return {
@@ -190,109 +154,46 @@ class DirectOrderingService {
       };
     }
 
-    const channelConfig = await OnlineChannelConfig.findOne({
-      organisationId,
-      cafeId: normCafeId,
-    }).lean();
-
-    const packagingFeePaisa = channelConfig?.directWeb?.packagingFeePaisa || 1500;
-    const deliveryFeePaisa = fulfilmentMode === 'DELIVERY'
-      ? (channelConfig?.directWeb?.deliveryFeePaisa || 4000)
-      : 0;
-    const minOrderPaisa = channelConfig?.directWeb?.minimumOrderPaisa || 0;
-
-    // Load authoritative menu items
-    const menuItemIds = normalizedLineItems.map((li) => String(li.menuItemId || li.itemId || '').trim().toUpperCase());
-    const dbMenuItems = await MenuItem.find({
-      organisationId,
-      menuItemId: { $in: menuItemIds },
-      status: 'ACTIVE',
-    }).lean();
-
-    const dbOfferings = await OutletOffering.find({
-      organisationId,
-      outletId: normCafeId,
-      menuItemId: { $in: menuItemIds },
-    }).lean();
-
-    const itemsMap = new Map();
-    for (const it of dbMenuItems) itemsMap.set(it.menuItemId, it);
-    const offeringsMap = new Map();
-    for (const off of dbOfferings) offeringsMap.set(off.menuItemId, off);
-
-    const verifiedLineItems = [];
-    let subtotalPaisa = 0;
-    let taxPaisa = 0;
-
-    for (const clientItem of normalizedLineItems) {
-      const mId = String(clientItem.menuItemId || clientItem.itemId || '').trim().toUpperCase();
-      const menuItem = itemsMap.get(mId);
-      if (!menuItem) {
-        throw new ApiError(400, 'ITEM_NOT_FOUND', `Item ${mId} is unavailable.`);
+    const settings = await loadChannelSettings({ organisationId, cafeId: normCafeId });
+    const isPhone = channel === 'PHONE';
+    if (!isPhone && !settings.webEnabled) {
+      throw new ApiError(409, 'WEB_ORDERING_OFF', 'Online ordering is switched off for this café.');
+    }
+    if (!isPhone && settings.webPaused) {
+      throw new ApiError(409, 'WEB_ORDERING_PAUSED', 'This café has paused online orders for a short while. Please try again soon.');
+    }
+    if (fulfilmentMode === 'DELIVERY' && !String(customer.deliveryAddress || '').trim()) {
+      throw new ApiError(400, 'DELIVERY_ADDRESS_REQUIRED', 'A delivery address is required.');
+    }
+    let scheduledAt = null;
+    if (scheduledFor) {
+      scheduledAt = new Date(scheduledFor);
+      const daysAhead = (scheduledAt.getTime() - Date.now()) / 86400000;
+      if (Number.isNaN(daysAhead) || daysAhead <= 0 || daysAhead > 60) {
+        throw new ApiError(400, 'INVALID_SCHEDULE', 'Choose a time in the next 60 days.');
       }
-
-      const offering = offeringsMap.get(mId);
-      if (offering && offering.isEnabled === false) {
-        throw new ApiError(400, 'ITEM_DISABLED', `Item "${menuItem.name}" is disabled.`);
-      }
-      if (offering && offering.isAvailable === false) {
-        throw new ApiError(400, 'ITEM_SOLD_OUT', `Item "${menuItem.name}" is sold out.`);
-      }
-
-      const quantity = Math.max(1, Math.floor(Number(clientItem.quantity) || 1));
-      let unitPricePaisa =
-        offering && Number.isInteger(offering.localPricePaisaOverride) && offering.localPricePaisaOverride >= 0
-          ? offering.localPricePaisaOverride
-          : (Number.isInteger(menuItem.sellingPricePaisa) ? menuItem.sellingPricePaisa : 0);
-
-      let variantSnapshot = null;
-      if (clientItem.variantId && Array.isArray(menuItem.variants)) {
-        const found = menuItem.variants.find((v) => v.variantId === clientItem.variantId);
-        if (found) {
-          unitPricePaisa = found.pricePaisa;
-          variantSnapshot = { variantId: found.variantId, name: found.name, pricePaisa: found.pricePaisa };
-        }
-      }
-
-      const lineSubtotalPaisa = unitPricePaisa * quantity;
-      const taxRatePercent = menuItem.taxRatePercent || 5;
-      const lineTaxPaisa = roundToPaisa(lineSubtotalPaisa * (taxRatePercent / 100));
-      const cgstPaisa = Math.floor(lineTaxPaisa / 2);
-      const sgstPaisa = lineTaxPaisa - cgstPaisa;
-      const lineTotalPaisa = lineSubtotalPaisa + lineTaxPaisa;
-
-      subtotalPaisa += lineSubtotalPaisa;
-      taxPaisa += lineTaxPaisa;
-
-      verifiedLineItems.push({
-        menuItemId: mId,
-        itemNameSnapshot: menuItem.name,
-        quantity,
-        unitPricePaisa,
-        lineSubtotalPaisa,
-        taxRatePercent,
-        cgstPaisa,
-        sgstPaisa,
-        lineTotalPaisa,
-        modifiers: clientItem.modifiers || {},
-        variantSnapshot,
-        itemNotes: String(clientItem.itemNotes || '').slice(0, 300),
-      });
     }
 
-    if (minOrderPaisa > 0 && subtotalPaisa < minOrderPaisa) {
+    const { lineItems: verifiedLineItems, pricing } = await priceOrder({
+      organisationId,
+      cafeId: normCafeId,
+      cafe,
+      lineItems: normalizedLineItems,
+      fulfilmentMode,
+      packagingFeePaisa: fulfilmentMode === 'DINE_IN' ? 0 : settings.packagingFeePaisa,
+      deliveryFeePaisa: fulfilmentMode === 'DELIVERY' ? settings.deliveryFeePaisa : 0,
+    });
+    if (!isPhone && pricing.subtotalPaisa < settings.minimumOrderPaisa) {
       throw new ApiError(
         400,
         'MINIMUM_ORDER_NOT_MET',
-        `Minimum order amount is ₹${(minOrderPaisa / 100).toFixed(2)}. Current subtotal is ₹${(subtotalPaisa / 100).toFixed(2)}.`
+        `The minimum order is ₹${(settings.minimumOrderPaisa / 100).toFixed(2)}. This order is ₹${(pricing.subtotalPaisa / 100).toFixed(2)}.`
       );
     }
 
-    const preRoundingTotal = subtotalPaisa + packagingFeePaisa + deliveryFeePaisa + taxPaisa;
-    const { roundOffPaisa, finalPayablePaisa: totalPaisa } = calculateCustomerPayableRounding50P(preRoundingTotal);
-
-    const orderId = `ORD-WEB-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const orderNumber = `#WEB-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const orderTag = isPhone ? 'TEL' : 'WEB';
+    const orderId = `ORD-${orderTag}-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+    const orderNumber = `#${orderTag}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 
     // Allocate pickup token if takeaway
     let pickupTokenNumber = null;
@@ -323,8 +224,9 @@ class DirectOrderingService {
       orderNumber,
       organisationId,
       cafeId: normCafeId,
-      channel: 'DIRECT_WEB',
+      channel: isPhone ? 'PHONE' : 'DIRECT_WEB',
       fulfilmentMode,
+      scheduledFor: scheduledAt,
       customer: {
         name: String(customer.name || 'Walk-in Customer').trim(),
         phone: String(customer.phone || '').replace(/[^0-9]/g, ''),
@@ -332,27 +234,21 @@ class DirectOrderingService {
         deliveryAddress: String(customer.deliveryAddress || '').trim(),
       },
       lineItems: verifiedLineItems,
-      pricing: {
-        subtotalPaisa,
-        packagingFeePaisa,
-        deliveryFeePaisa,
-        taxPaisa,
-        roundOffPaisa,
-        totalPaisa,
-      },
-      paymentState: paymentMethod === 'ONLINE' ? 'PAID' : 'PENDING',
+      pricing,
+      // No payment gateway confirms a payment here, so it is pending until staff take it.
+      paymentState: 'PENDING',
       paymentMethod,
       paymentReference,
       status: 'RECEIVED',
       pickupTokenNumber,
       pickupTokenId,
-      idempotencyKey: generatedIdempotencyKey,
+      idempotencyKey: orderKey,
       lifecycleHistory: [
         {
           status: 'RECEIVED',
-          actorUserId: 'GUEST_WEB',
+          actorUserId: authContext?.userId || 'GUEST_WEB',
           timestamp: new Date(),
-          notes: `Direct web order placed for ${fulfilmentMode}`,
+          notes: `${isPhone ? 'Phone' : 'Web'} order for ${fulfilmentMode}`,
         },
       ],
     });
@@ -425,6 +321,18 @@ class DirectOrderingService {
       throw new ApiError(404, 'ORDER_NOT_FOUND', `Order ${orderId} not found.`);
     }
 
+    if (['COMPLETED', 'CANCELLED', 'REJECTED'].includes(order.status) && order.status !== status) {
+      throw new ApiError(409, 'ORDER_ALREADY_CLOSED', `Order ${order.orderNumber} is already ${order.status.toLowerCase()}.`);
+    }
+
+    if (status === 'COMPLETED' && order.channel !== 'AGGREGATOR' && !order.canonicalBillId) {
+      throw new ApiError(
+        409,
+        'TAKE_PAYMENT_FIRST',
+        order.tableSessionId ? 'Bill the table to finish this order.' : 'Take the payment to finish this order.'
+      );
+    }
+
     const actor = authContext.userId || 'STAFF';
     const now = new Date();
 
@@ -444,6 +352,8 @@ class DirectOrderingService {
     });
 
     await order.save();
+
+    if (order.tableRoundId) await updateTableRound(order, status);
 
     // If order has an associated pickup token, advance pickup token status
     if (order.pickupTokenId) {
@@ -466,6 +376,54 @@ class DirectOrderingService {
     }
 
     return order;
+  }
+
+  /**
+   * Takes the payment for a web or phone order: makes the real bill and closes the order.
+   */
+  static async settleOrder({ orderId, cafeId, organisationId, authContext = {}, ...payment }) {
+    assertCafeAccess(authContext, cafeId);
+    const normCafeId = cafeId.trim().toUpperCase();
+    const order = await ChannelOrder.findOne({ orderId, cafeId: normCafeId, organisationId });
+    if (!order) throw new ApiError(404, 'ORDER_NOT_FOUND', `Order ${orderId} not found.`);
+    if (order.canonicalBillId) return { order, billId: order.canonicalBillId, alreadySettled: true };
+    if (['CANCELLED', 'REJECTED'].includes(order.status)) {
+      throw new ApiError(409, 'ORDER_ALREADY_CLOSED', `Order ${order.orderNumber} was ${order.status.toLowerCase()}.`);
+    }
+    if (order.channel === 'AGGREGATOR') {
+      throw new ApiError(409, 'PAID_BY_MARKETPLACE', 'The delivery app pays for this order. Enter its payout under Finance.');
+    }
+    if (order.tableSessionId) {
+      throw new ApiError(409, 'BILL_THE_TABLE', 'This is part of a table. Bill the whole table instead.');
+    }
+
+    const bill = await settleIntoBill({
+      organisationId,
+      cafeId: normCafeId,
+      authContext,
+      lineItems: order.lineItems,
+      orderType: order.fulfilmentMode,
+      idempotencyKey: `CHORD-${order.orderId}`,
+      packagingFeePaisa: order.pricing?.packagingFeePaisa || 0,
+      deliveryFeePaisa: order.pricing?.deliveryFeePaisa || 0,
+      customerName: order.customer?.name || '',
+      customerPhone: order.customer?.phone || '',
+      ...payment,
+    });
+
+    order.canonicalBillId = bill.billId;
+    order.paymentState = 'PAID';
+    order.paymentMethod = bill.paymentMethod;
+    await order.save();
+    const closed = await this.updateOrderStatus({
+      orderId,
+      status: 'COMPLETED',
+      reason: `Paid with bill ${bill.billId}`,
+      cafeId: normCafeId,
+      organisationId,
+      authContext,
+    });
+    return { order: closed, bill, billId: bill.billId };
   }
 }
 

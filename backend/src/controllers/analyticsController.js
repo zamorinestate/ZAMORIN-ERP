@@ -84,7 +84,7 @@ const getExecutiveSummary = asyncHandler(async (req, res) => {
       { label: 'Net Sales', value: `INR ${summary.kpis.totalNetSalesRupees}` },
       { label: 'Total Orders', value: String(summary.kpis.totalOrders) },
       { label: 'AOV', value: `INR ${summary.kpis.averageOrderValueRupees}` },
-      { label: 'Gross Margin', value: `${summary.kpis.grossMarginPercent}%` },
+      { label: 'Gross Margin', value: summary.kpis.grossMarginPercent === null ? 'Needs recipe costs' : `${summary.kpis.grossMarginPercent}%` },
     ];
 
     const columns = [
@@ -98,7 +98,7 @@ const getExecutiveSummary = asyncHandler(async (req, res) => {
       { slNo: 2, metric: 'Discounts & Deductions', value: (summary.kpis.totalDiscountPaisa / 100).toFixed(2) },
       { slNo: 3, metric: 'Taxes Collected (GST)', value: (summary.kpis.totalTaxPaisa / 100).toFixed(2) },
       { slNo: 4, metric: 'Net Revenue', value: summary.kpis.totalNetSalesRupees },
-      { slNo: 5, metric: 'Gross Profit', value: (summary.kpis.grossProfitPaisa / 100).toFixed(2) },
+      { slNo: 5, metric: 'Gross Profit', value: summary.kpis.grossProfitPaisa === null ? 'Needs recipe costs' : (summary.kpis.grossProfitPaisa / 100).toFixed(2) },
       { slNo: 6, metric: 'Cash Tendered', value: (summary.tenders.cashPaisa / 100).toFixed(2) },
       { slNo: 7, metric: 'UPI Tendered', value: (summary.tenders.upiPaisa / 100).toFixed(2) },
       { slNo: 8, metric: 'Card Tendered', value: (summary.tenders.cardPaisa / 100).toFixed(2) },
@@ -133,7 +133,7 @@ const getExecutiveSummary = asyncHandler(async (req, res) => {
       { slNo: 2, metric: 'Total Orders', value: summary.kpis.totalOrders },
       { slNo: 3, metric: 'Average Order Value (INR)', value: summary.kpis.averageOrderValueRupees },
       { slNo: 4, metric: 'Total Guest Covers', value: summary.kpis.totalCovers },
-      { slNo: 5, metric: 'Gross Margin (%)', value: summary.kpis.grossMarginPercent },
+      { slNo: 5, metric: 'Gross Margin (%)', value: summary.kpis.grossMarginPercent ?? 'Needs recipe costs' },
     ];
 
     const xlsxRes = generateXlsx({

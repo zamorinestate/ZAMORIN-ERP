@@ -378,9 +378,8 @@ function renderVendorsKpiStrip() {
   const openOrderCount = orders.filter((o) => !["CLOSED", "CANCELLED"].includes(o.status)).length;
   const pendingPostingCount = orders.filter((o) => o.receivingStatus === "RECEIVED_PENDING_FINAL_POSTING").length;
   const matchExceptionsCount = orders.filter((o) => o.threeWayMatch?.matchStatus && !["MATCHED", "PENDING"].includes(o.threeWayMatch.matchStatus)).length;
-  const avgOtif = (
-    vendors.reduce((sum, v) => sum + (v.performanceMetrics?.otifPercent || 95), 0) / (vendors.length || 1)
-  ).toFixed(1);
+  const scores = vendors.map((v) => v.performanceMetrics?.otifPercent).filter((value) => value != null);
+  const avgOtif = scores.length ? `${(scores.reduce((sum, value) => sum + value, 0) / scores.length).toFixed(1)}%` : "—";
 
   return [
     kpiCard({
@@ -414,8 +413,8 @@ function renderVendorsKpiStrip() {
     }),
     kpiCard({
       label: LABELS[4],
-      value: `${avgOtif}%`,
-      sub: "On-Time In-Full Delivery Index",
+      value: avgOtif,
+      sub: scores.length ? "On-Time In-Full Delivery Index" : "No deliveries recorded yet",
       border: "#10b981",
       subColor: "var(--success)",
     }),
@@ -548,10 +547,10 @@ function renderDirectoryTab(vendors, isMaster) {
 
   const vndTiles = [
     { id: "ORDER_TRACKING", icon: "📦", title: "Order Placement & Tracking", subtitle: "PO lifecycle, timelines & vendor delivery dispatch", badge: "Active POs", badgeType: "accent" },
-    { id: "THREE_WAY_MATCH", icon: "⚖️", title: "3-Way Match & Posting", subtitle: "PO vs GRN vs Vendor Invoice match & MASTER posting", badge: "Matched", badgeType: "success" },
+    { id: "THREE_WAY_MATCH", icon: "⚖️", title: "3-Way Match & Posting", subtitle: "PO vs GRN vs Vendor Invoice match & MASTER posting", badge: "", badgeType: "" },
     { id: "BANK_GOVERNANCE", icon: "🔒", title: "Banking Maker-Checker", subtitle: "Statutory bank account modification governance", badge: "Dual-Control", badgeType: "" },
-    { id: "PERFORMANCE", icon: "📊", title: "Supplier OTIF & Ratings", subtitle: "On-Time In-Full metrics & delivery lead times", badge: "98.2% OTIF", badgeType: "success" },
-    { id: "CONTINUITY_RISK", icon: "🛡️", title: "Supply Continuity & Risk", subtitle: "Dual-sourcing coverage & sole-supplier alerts", badge: "Protected", badgeType: "success" },
+    { id: "PERFORMANCE", icon: "📊", title: "Supplier OTIF & Ratings", subtitle: "On-Time In-Full metrics & delivery lead times", badge: "", badgeType: "default" },
+    { id: "CONTINUITY_RISK", icon: "🛡️", title: "Supply Continuity & Risk", subtitle: "Dual-sourcing coverage & sole-supplier alerts", badge: "", badgeType: "" },
     { id: "AP_QUEUE", icon: "📑", title: "AP Invoice & Payment Queue", subtitle: "Review matched invoices, record partial/full payments & holds", badge: "AP Active", badgeType: "accent" },
     { id: "VENDOR_LEDGER", icon: "🏛️", title: "Vendor AP Subledger", subtitle: "Immutable chronological subledger, statement & reconciliation", badge: "Subledger", badgeType: "success" },
     { id: "AP_AGING", icon: "⏳", title: "AP Aging & GST 180-Day Monitor", subtitle: "Payable aging buckets & statutory 180-day ITC compliance warning", badge: "Statutory", badgeType: "warning" },
@@ -657,13 +656,13 @@ function renderDirectoryTab(vendors, isMaster) {
                             <div style="font-size:11px;color:var(--muted);">Limit: ₹${(v.creditLimitInr || 0).toLocaleString("en-IN")}</div>
                           </td>
                           <td>
-                            <div style="font-weight:700;color:var(--success);font-size:13px;">${v.performanceMetrics?.otifPercent || 95}% OTIF</div>
-                            <div style="font-size:11px;color:var(--muted);">★ ${v.reliabilityRating || 4.5} / 5.0</div>
+                            <div style="font-weight:700;color:var(--success);font-size:13px;">${v.performanceMetrics?.otifPercent == null ? "No deliveries yet" : `${v.performanceMetrics.otifPercent}% on time, in full`}</div>
+                            <div style="font-size:11px;color:var(--muted);">${v.reliabilityRating ? `★ ${v.reliabilityRating} / 5` : "Not rated"}</div>
                           </td>
                           <td>${statusBadge}</td>
                           <td style="text-align:right;white-space:nowrap;">
                             <button class="btn btn-sm btn-ghost vnd-view-360-btn" data-id="${v.vendorId}" type="button" title="View 360 Profile">360° Profile</button>
-                            <button class="btn btn-sm btn-ghost vnd-import-cat-btn" data-id="${v.vendorId}" type="button" title="Import Supplier Material Mappings (A093-A095)">📥 Catalog</button>
+                            <button class="btn btn-sm btn-ghost vnd-import-cat-btn" data-id="${v.vendorId}" type="button" title="Import Supplier Material Mappings">📥 Catalog</button>
                             ${
                               isMaster
                                 ? `
@@ -1078,7 +1077,7 @@ function renderBankGovernanceTab(vendors, isMaster) {
       <div style="margin-top:24px; padding-top:16px; border-top:1px solid var(--line);">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
           <div style="display:flex; align-items:center; gap:10px;">
-            <h2 style="font-size:15px; font-weight:800; margin:0; color:var(--ink); letter-spacing:-0.01em;">Custom Supplier Payment Types (F144)</h2>
+            <h2 style="font-size:15px; font-weight:800; margin:0; color:var(--ink); letter-spacing:-0.01em;">Custom Supplier Payment Types</h2>
             <span class="badge badge-neutral" style="font-family:var(--font-mono, monospace); font-weight:700; font-size:11.5px;">${customPaymentTypes.length}</span>
           </div>
           ${isMasterOrOwner ? `<button class="btn btn-sm btn-primary cp-add-btn" type="button">+ Add Payment Type</button>` : ''}
@@ -1121,7 +1120,8 @@ function renderPerformanceTab(vendors) {
           </thead>
           <tbody>
             ${vendors.map((v) => {
-              const m = v.performanceMetrics || { otifPercent: 95, onTimeDeliveryPercent: 96, fullDeliveryPercent: 98, rejectionRatePercent: 1.2, averageLeadTimeDays: 2.1 };
+              const m = v.performanceMetrics || {};
+              const show = (value, unit) => (value == null ? "—" : `${value}${unit}`);
               const isExcellent = m.otifPercent >= 98;
               return `
                 <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
@@ -1131,13 +1131,13 @@ function renderPerformanceTab(vendors) {
                   </td>
                   <td style="padding:8px 10px;"><span class="badge badge-neutral">${v.category}</span></td>
                   <td style="padding:8px 10px;">
-                    <div style="font-weight:800; font-family:var(--font-mono, monospace); color:${isExcellent ? "var(--success)" : "#b45309"}; font-size:14px;">${m.otifPercent}%</div>
+                    <div style="font-weight:800; font-family:var(--font-mono, monospace); color:${isExcellent ? "var(--success)" : "#b45309"}; font-size:14px;">${show(m.otifPercent, "%")}</div>
                   </td>
-                  <td style="padding:8px 10px; font-family:var(--font-mono, monospace);">${m.onTimeDeliveryPercent}%</td>
-                  <td style="padding:8px 10px; font-family:var(--font-mono, monospace);">${m.fullDeliveryPercent}%</td>
-                  <td style="padding:8px 10px;"><span style="color:${m.rejectionRatePercent > 1.0 ? "#dc2626" : "var(--ink)"}; font-weight:600; font-family:var(--font-mono, monospace);">${m.rejectionRatePercent}%</span></td>
-                  <td style="padding:8px 10px; font-family:var(--font-mono, monospace);">${m.averageLeadTimeDays} Days</td>
-                  <td style="padding:8px 10px;"><span class="badge badge-success">★ ${v.reliabilityRating || 4.5}</span></td>
+                  <td style="padding:8px 10px; font-family:var(--font-mono, monospace);">${show(m.onTimeDeliveryPercent, "%")}</td>
+                  <td style="padding:8px 10px; font-family:var(--font-mono, monospace);">${show(m.fullDeliveryPercent, "%")}</td>
+                  <td style="padding:8px 10px;"><span style="color:${m.rejectionRatePercent > 1.0 ? "#dc2626" : "var(--ink)"}; font-weight:600; font-family:var(--font-mono, monospace);">${show(m.rejectionRatePercent, "%")}</span></td>
+                  <td style="padding:8px 10px; font-family:var(--font-mono, monospace);">${show(m.averageLeadTimeDays, " days")}</td>
+                  <td style="padding:8px 10px;"><span class="badge badge-success">${v.reliabilityRating ? `★ ${v.reliabilityRating} / 5` : "Not rated"}</span></td>
                 </tr>
               `;
             }).join("")}
@@ -1200,7 +1200,7 @@ function renderContinuityRiskTab(vendors) {
       <div style="margin-top:24px; padding-top:16px; border-top:1px solid var(--line);">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
           <div style="display:flex; align-items:center; gap:10px;">
-            <h2 style="font-size:15px; font-weight:800; margin:0; color:var(--ink); letter-spacing:-0.01em;">Cross-Outlet Fallback Suppliers (F145)</h2>
+            <h2 style="font-size:15px; font-weight:800; margin:0; color:var(--ink); letter-spacing:-0.01em;">Cross-Outlet Fallback Suppliers</h2>
             <span class="badge badge-neutral" style="font-family:var(--font-mono, monospace); font-weight:700; font-size:11.5px;">${fallbackSuppliers.length}</span>
           </div>
           <button class="btn btn-sm btn-primary fs-add-btn" data-cafe-id="ZC-0001" type="button">+ Add Fallback</button>
@@ -2003,7 +2003,7 @@ export function wireVendors(container, subroute) {
               <hr style="margin:12px 0;" />
               <div>Total Registered Suppliers: ${res.data.summary?.totalSuppliers}</div>
               <div>Active Onboarded: ${res.data.summary?.activeSuppliers}</div>
-              <div>Portfolio OTIF Index: ${res.data.summary?.averageOtif}%</div>
+              <div>Portfolio OTIF Index: ${res.data.summary?.averageOtif == null ? "No deliveries yet" : `${res.data.summary.averageOtif}%`}</div>
             </div>
             <div style="margin-top:16px;text-align:right;">
               <button class="btn btn-primary" onclick="window.print()">Print / Download PDF</button>
@@ -2054,7 +2054,7 @@ export function wireVendors(container, subroute) {
               <div><strong>Payment Terms:</strong> ${vendor.paymentTerms || "NET_30"}</div>
               <div><strong>Credit Limit:</strong> ₹${(vendor.creditLimitInr || 0).toLocaleString("en-IN")}</div>
               <div><strong>Bank:</strong> ${vendor.bankDetails?.bankName || "N/A"} (${vendor.bankDetails?.accountNumberMasked || "N/A"})</div>
-              <div><strong>Reliability:</strong> ★ ${vendor.reliabilityRating || 4.5} / 5.0</div>
+              <div><strong>Reliability:</strong> ${vendor.reliabilityRating ? `★ ${vendor.reliabilityRating} / 5` : "Not rated"}</div>
             </div>
           </div>
 
@@ -2062,7 +2062,7 @@ export function wireVendors(container, subroute) {
             <div style="display:flex;justify-content:space-between;align-items:center;margin:0 0 8px;">
               <h4 style="font-size:14px;font-weight:700;margin:0;">Approved Item Catalogue (${vendor.itemCatalogue?.length || 0})</h4>
               <button class="btn btn-sm btn-secondary vnd-import-cat-modal-btn" data-id="${vendor.vendorId}" type="button">
-                📥 Import Mappings (A093)
+                📥 Import Mappings
               </button>
             </div>
             <div style="max-height:160px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;">
@@ -2697,7 +2697,7 @@ export function wireVendors(container, subroute) {
             </div>
             <div>
               <label class="form-label">Café</label>
-              <input type="text" id="fs-cafe-id" class="form-control" value="${escapeHtml(cafeId || "")}" placeholder="e.g. ZC-0001" required />
+              <input type="text" id="fs-cafe-id" data-pick="cafe" autocomplete="off" class="form-control" value="${escapeHtml(cafeId || "")}" placeholder="Start typing or pick from the list" required />
             </div>
             <div>
               <label class="form-label">Fallback Vendor</label>
@@ -3209,7 +3209,7 @@ export function wireVendors(container, subroute) {
           <p style="font-size:12.5px;color:var(--muted);">Applying an existing vendor advance reallocates pre-paid cash to this AP bill with ZERO additional cash outflow.</p>
           <div>
             <label class="form-label">Advance Amount to Apply (₹) *</label>
-            <input type="number" step="0.01" id="apply-adv-amount" class="form-control" placeholder="500.00" value="500.00" required />
+            <input type="number" step="0.01" id="apply-adv-amount" class="form-control" placeholder="500.00" required />
           </div>
           <div style="text-align:right;margin-top:10px;">
             <button type="submit" class="btn btn-primary">Apply Advance</button>
@@ -3503,7 +3503,7 @@ export function wireVendors(container, subroute) {
 }
 
 function openImportMaterialMappingsModal(vendor) {
-  openModal(`Import Material Mappings: ${vendor.name} (A093-A095)`, `
+  openModal(`Import Material Mappings: ${vendor.name}`, `
     <div style="font-size:13px;padding:6px 0;">
       <p style="margin:0 0 12px;color:var(--muted);font-size:12px;">
         Bulk map supplier SKUs, negotiated unit prices, pack sizes, and GST tax classifications to internal inventory item IDs.

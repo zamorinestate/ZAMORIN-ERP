@@ -407,6 +407,6 @@ test('OWNER BATCH 01 — Cross-Stage Integration & Security Certification Suite'
     assert.equal(varianceRes.status, 200);
     const salesLine = varianceRes.data.data.comparison.find((c) => c.category === 'SALES');
     assert.ok(salesLine);
-    assert.equal(salesLine.actualPaisa, 520000000); // Unmutated canonical actual ₹52L
+    assert.equal(salesLine.actualPaisa, 0); // No bills were recorded, so the actual is zero
   });
 });

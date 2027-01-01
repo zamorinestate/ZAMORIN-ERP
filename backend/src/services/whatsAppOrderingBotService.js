@@ -104,11 +104,12 @@ class WhatsAppOrderingBotService {
     } else if (incomingText === 'action_checkout') {
       session.step = 'CHECKOUT';
       const cartTotalPaisa = session.cart.reduce((sum, it) => sum + it.unitPricePaisa * it.quantity, 0);
-      const upiLink = `upi://pay?pa=zamorin.cafe@okhdfcbank&pn=ZamorinCafe&am=${(cartTotalPaisa / 100).toFixed(2)}&cu=INR`;
+      const upiId = process.env.WHATSAPP_ORDER_UPI_ID || '';
+      const upiLink = `upi://pay?pa=${upiId}&pn=ZamorinCafe&am=${(cartTotalPaisa / 100).toFixed(2)}&cu=INR`;
 
       botResponse = {
         type: 'text',
-        text: `🧾 Order Summary:\nTotal Payable: ₹${(cartTotalPaisa / 100).toFixed(2)}\n\nClick below to pay via UPI and confirm your delivery:\n${upiLink}\n\nOur baristas will start brewing immediately upon payment confirmation!`,
+        text: `🧾 Order Summary:\nTotal Payable: ₹${(cartTotalPaisa / 100).toFixed(2)}\n\n${upiId ? `Click below to pay via UPI and confirm your delivery:\n${upiLink}\n\nOur baristas will start brewing immediately upon payment confirmation!` : 'Please pay at the café when you collect your order.'}`,
       };
     } else {
       botResponse = {
@@ -147,7 +148,7 @@ class WhatsAppOrderingBotService {
         messageText = `🛵 Hi ${customerName}, your order #${invoiceNumber} is out for delivery with ${riderName} (Ph: ${riderPhone})!`;
         break;
       case 'DELIVERED':
-        messageText = `🎉 Order #${invoiceNumber} delivered! Enjoy your coffee. Rate us: https://zamorin.cafe/feedback`;
+        messageText = `🎉 Order #${invoiceNumber} delivered! Enjoy your coffee.`;
         break;
       default:
         messageText = `Status update for order #${invoiceNumber}: ${orderStatus}`;

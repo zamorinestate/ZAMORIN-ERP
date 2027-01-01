@@ -1412,7 +1412,7 @@ function openCreateWorkOrderModal(root, defaultAssetId = "") {
 
       <div class="z-form-group">
         <label class="z-form-label">Target Asset ID*</label>
-        <input type="text" id="wo-asset-id" class="z-input" value="${defaultAssetId}" placeholder="e.g. AST-001" required>
+        <input type="text" id="wo-asset-id" data-pick="asset" autocomplete="off" class="z-input" value="${defaultAssetId}" placeholder="Start typing or pick from the list" required>
       </div>
 
       <div class="z-form-group">
@@ -1527,11 +1527,11 @@ function openUpdateWorkOrderModal(root, woId) {
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
         <div class="z-form-group" style="margin:0;">
           <label class="z-form-label">Technician Labor (Hours)</label>
-          <input type="number" id="uwo-hours" class="z-input" value="2.5" step="0.5" min="0" style="font-size:12.5px;">
+          <input placeholder="e.g. 2.5" type="number" id="uwo-hours" class="z-input" step="0.5" min="0" style="font-size:12.5px;">
         </div>
         <div class="z-form-group" style="margin:0;">
           <label class="z-form-label">Spare Parts Cost (₹)</label>
-          <input type="number" id="uwo-cost" class="z-input" value="4500" step="100" min="0" style="font-size:12.5px;">
+          <input placeholder="e.g. 4500" type="number" id="uwo-cost" class="z-input" step="100" min="0" style="font-size:12.5px;">
         </div>
       </div>
 
@@ -1615,11 +1615,11 @@ function openRecordInspectionModal(root) {
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
         <div class="z-form-group" style="margin:0;">
           <label class="z-form-label">Boiler Pressure Reading (bar)</label>
-          <input type="number" id="insp-pressure" class="z-input" value="9.1" step="0.1" style="font-size:12.5px;">
+          <input placeholder="e.g. 9.1" type="number" id="insp-pressure" class="z-input" step="0.1" style="font-size:12.5px;">
         </div>
         <div class="z-form-group" style="margin:0;">
           <label class="z-form-label">Refrigeration Temp (°C)</label>
-          <input type="number" id="insp-temp" class="z-input" value="3.2" step="0.1" style="font-size:12.5px;">
+          <input placeholder="e.g. 3.2" type="number" id="insp-temp" class="z-input" step="0.1" style="font-size:12.5px;">
         </div>
       </div>
 

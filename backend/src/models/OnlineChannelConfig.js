@@ -32,9 +32,10 @@ const onlineChannelConfigSchema = new mongoose.Schema(
     },
     directWeb: {
       isEnabled: { type: Boolean, default: true },
+      pausedUntil: { type: Date, default: null },
       minimumOrderPaisa: { type: Number, default: 0, min: 0 },
-      packagingFeePaisa: { type: Number, default: 1500, min: 0 }, // 15.00 INR default
-      deliveryFeePaisa: { type: Number, default: 4000, min: 0 },  // 40.00 INR default
+      packagingFeePaisa: { type: Number, default: 0, min: 0 },
+      deliveryFeePaisa: { type: Number, default: 0, min: 0 },
       operatingHoursStart: { type: String, default: '07:00' },
       operatingHoursEnd: { type: String, default: '23:00' },
       localityDistanceTiers: {
@@ -45,11 +46,7 @@ const onlineChannelConfigSchema = new mongoose.Schema(
             feePaisa: { type: Number, required: true },
           },
         ],
-        default: [
-          { zoneName: 'Zone 1 (Cyberpark)', maxDistanceKm: 3, feePaisa: 3000 },
-          { zoneName: 'Zone 2 (Hi-Lite)', maxDistanceKm: 7, feePaisa: 5000 },
-          { zoneName: 'Zone 3 (Outskirts)', maxDistanceKm: 15, feePaisa: 8000 },
-        ],
+        default: [],
       },
     },
     brandRankings: {

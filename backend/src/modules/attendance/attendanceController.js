@@ -67,9 +67,13 @@ const {
 
 const {
   recordRequestAudit,
+  recordAuditEvent,
 } = require('../../services/auditService');
 
 const crypto = require('node:crypto');
+const { notifyStaff } = require('../../services/staffNotificationService');
+const rosterService = require('../../services/rosterService');
+const attendanceSummaryService = require('../../services/attendanceSummaryService');
 const attendanceQrService = require('../../services/attendanceQrService');
 const { defaultStorageService } = require('../../services/storageAdapterService');
 const { PrivateFile } = require('../../models/PrivateFile');
@@ -140,6 +144,51 @@ async function ensurePeriodNotLocked(organisationId, businessDate) {
 }
 
 // Flag a PayrollRun as needing recalculation after Attendance change (audit only; never mutates PAID)
+/** Adds each employee's name to rows that only carry a userId. */
+async function withEmployeeNames(organisationId, rows) {
+  const ids = [...new Set((rows || []).map((row) => row.userId).filter(Boolean))];
+  const mongoose = require('mongoose');
+  if (!ids.length || mongoose.connection?.readyState !== 1) return rows;
+  const users = await User.find({ organisationId, userId: { $in: ids } }).select('userId name').lean();
+  const names = new Map(users.map((user) => [user.userId, user.name]));
+  return rows.map((row) => ({ ...row, name: names.get(row.userId) || row.userId }));
+}
+
+/** India clock time (HH:MM) on the business date, a full timestamp, or now. */
+function resolvePunchTime(businessDate, clock, timestamp) {
+  if (clock) {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(clock)) {
+      throw new ApiError(400, 'INVALID_TIME', 'Enter the time as HH:MM.');
+    }
+    return buildShiftDateTime(businessDate, clock);
+  }
+  const value = timestamp ? new Date(timestamp) : new Date();
+  if (Number.isNaN(value.getTime())) throw new ApiError(400, 'INVALID_TIME', 'Enter a valid time.');
+  return value;
+}
+
+/** The planned hours for a day. Without a rostered or default shift there are none. */
+function scheduleFromShift(businessDate, shift) {
+  if (!shift?.startTime || !shift?.endTime) {
+    return { shiftId: null, shiftName: 'No shift planned', scheduledStartAt: null, scheduledEndAt: null };
+  }
+  const scheduledStartAt = buildShiftDateTime(businessDate, shift.startTime);
+  const scheduledEndAt = buildShiftDateTime(businessDate, shift.endTime);
+  if (scheduledEndAt <= scheduledStartAt) scheduledEndAt.setDate(scheduledEndAt.getDate() + 1);
+  return { shiftId: shift.shiftId || null, shiftName: shift.shiftName || 'Assigned shift', scheduledStartAt, scheduledEndAt };
+}
+
+/** Replaces the recorded breaks with the total a manager entered. */
+function applyBreakTotal(attendance, minutes) {
+  const total = Math.max(0, Number(minutes) || 0);
+  if (total === (attendance.breakMinutes || 0)) return;
+  const startedAt = attendance.checkInAt ? new Date(attendance.checkInAt) : new Date();
+  attendance.breaks = total
+    ? [{ startedAt, endedAt: new Date(startedAt.getTime() + total * 60000), durationMinutes: total }]
+    : [];
+  attendance.breakMinutes = total;
+}
+
 async function flagPayrollRecalculationRequired(organisationId, cafeId, businessDate, actorUserId) {
   if (!businessDate || typeof businessDate !== 'string') return;
   const mongoose = require('mongoose');
@@ -149,7 +198,7 @@ async function flagPayrollRecalculationRequired(organisationId, cafeId, business
     const run = await PayrollRun.findOne({ organisationId, cafeId, periodKey }).lean();
     if (!run) return;
     const finalized = ['APPROVED', 'PAID', 'VOIDED'].includes(run.status);
-    await recordRequestAudit({
+    await recordAuditEvent({
       module: 'PAYROLL',
       action: finalized ? 'ATTENDANCE_CHANGE_ON_FINALIZED_PAYROLL' : 'ATTENDANCE_PAYROLL_RECALCULATION_REQUIRED',
       entityType: 'PayrollRun',
@@ -208,7 +257,7 @@ const getAttendanceOverview = asyncHandler(async (request, response) => {
 
     if (record.status === 'ABSENT') absent++;
     if (record.status === 'ON_LEAVE') onLeave++;
-    if (record.status === 'MISSED_PUNCH' || (!record.checkOutAt && record.status === 'CHECKED_IN')) {
+    if (record.status === 'MISSED_PUNCH') {
       missingPunches++;
     }
 
@@ -228,37 +277,76 @@ const getAttendanceOverview = asyncHandler(async (request, response) => {
     }
   }
 
-  const cafeWorkforce = await Promise.all(allCafes.map(async (cafe) => {
-    const cafeRecords = attendanceRecords.filter((r) => r.cafeId === cafe.cafeId);
-    const checkedIn = cafeRecords.filter((r) => r.status === 'CHECKED_IN' || r.status === 'ON_BREAK').length;
-
-    // Real scheduled count from published roster
-    let scheduledCount = 0;
-    try {
-      const wsd = getWeekStartDate(businessDate);
-      const roster = await ShiftRoster.findOne({
+  const rosters = allCafes.length
+    ? await ShiftRoster.find({
         organisationId,
-        cafeId: cafe.cafeId,
-        weekStartDate: wsd,
-        status: 'PUBLISHED',
-      }).lean();
-      if (roster) {
-        scheduledCount = (roster.assignments || []).filter((a) => a.date === businessDate).length;
-      }
-    } catch (_) {}
+        cafeId: { $in: allCafes.map((cafe) => cafe.cafeId) },
+        weekStartDate: getWeekStartDate(businessDate),
+        status: { $in: ['PUBLISHED', 'LOCKED'] },
+      }).lean()
+    : [];
+  const planned = rosters.flatMap((roster) =>
+    (roster.assignments || [])
+      .filter((entry) => entry.date === businessDate)
+      .map((entry) => ({ ...entry, cafeId: roster.cafeId }))
+  );
 
+  // Someone on today's roster whose start time passed 15 minutes ago without a check-in.
+  const recorded = new Set(attendanceRecords.map((record) => record.userId));
+  for (const entry of planned) {
+    const startedAt = buildShiftDateTime(businessDate, entry.startTime);
+    if (!recorded.has(entry.userId) && Date.now() > startedAt.getTime() + 15 * 60000) {
+      recorded.add(entry.userId);
+      absent++;
+      needsAttention.unshift({
+        type: 'NOT_ARRIVED',
+        severity: 'HIGH',
+        userId: entry.userId,
+        cafeId: entry.cafeId,
+        businessDate,
+        message: `Shift started at ${entry.startTime}, no check-in yet`,
+      });
+    }
+  }
+
+  // Shifts from earlier days that were never checked out.
+  const openFilter = {
+    organisationId,
+    businessDate: { $gte: rosterService.addDays(businessDate, -31), $lt: businessDate },
+    status: { $in: ['CHECKED_IN', 'ON_BREAK'] },
+    checkOutAt: null,
+  };
+  if (filter.cafeId) openFilter.cafeId = filter.cafeId;
+  const forgotten = await Attendance.find(openFilter).sort({ businessDate: -1 }).limit(100).lean();
+  for (const record of forgotten) {
+    if (record.businessDate >= businessDate) continue;
+    missingPunches++;
+    needsAttention.push({
+      type: 'MISSING_CHECK_OUT',
+      severity: 'HIGH',
+      userId: record.userId,
+      cafeId: record.cafeId,
+      businessDate: record.businessDate,
+      message: `No check-out on ${record.businessDate}`,
+    });
+  }
+
+  const cafeWorkforce = allCafes.map((cafe) => {
+    const present = attendanceRecords.filter(
+      (record) => record.cafeId === cafe.cafeId && ['CHECKED_IN', 'ON_BREAK'].includes(record.status)
+    ).length;
+    const scheduled = planned.filter((entry) => entry.cafeId === cafe.cafeId).length;
     return {
       cafeId: cafe.cafeId,
       cafeName: cafe.name,
-      scheduled: scheduledCount,
-      present: checkedIn,
-      adequacyStatus: scheduledCount > 0 ? (checkedIn >= scheduledCount ? 'ADEQUATE' : 'UNDERSTAFFED') : 'NO_ROSTER',
+      scheduled,
+      present,
+      adequacyStatus: scheduled > 0 ? (present >= scheduled ? 'ADEQUATE' : 'UNDERSTAFFED') : 'NO_ROSTER',
     };
-  }));
+  });
 
-  // Real roster-based denominator (sum of per-cafe published-roster counts);
-  // 0 when no roster is published — never a fabricated constant.
-  const scheduledToday = cafeWorkforce.reduce((sum, cafe) => sum + (cafe.scheduled || 0), 0);
+  // Taken from published rosters only; 0 when none is published.
+  const scheduledToday = planned.length;
 
   return response.status(200).json({
     success: true,
@@ -274,7 +362,7 @@ const getAttendanceOverview = asyncHandler(async (request, response) => {
         overtimePending,
       },
       cafeWorkforce,
-      needsAttention: needsAttention.slice(0, 10),
+      needsAttention: await withEmployeeNames(organisationId, needsAttention.slice(0, 20)),
     },
     correlationId: request.correlationId || null,
   });
@@ -312,7 +400,7 @@ const getLiveAttendance = asyncHandler(async (request, response) => {
 
   return response.status(200).json({
     success: true,
-    data: { attendance: records },
+    data: { attendance: await withEmployeeNames(organisationId, records) },
     correlationId: request.correlationId || null,
   });
 });
@@ -324,7 +412,9 @@ const recordMasterManualAttendance = asyncHandler(async (request, response) => {
     cafeId: rawCafeId,
     businessDate = getIstBusinessDate(),
     eventType = 'CHECK_IN', // 'CHECK_IN' | 'CHECK_OUT' | 'FULL_DAY' | 'ON_LEAVE'
-    time = null,
+    time = null, // full date and time
+    checkInTime = null, // HH:MM, India time
+    checkOutTime = null, // HH:MM, India time
     reason,
     notes = '',
   } = request.body || {};
@@ -344,13 +434,47 @@ const recordMasterManualAttendance = asyncHandler(async (request, response) => {
 
   ensureCafeAccess(request, cafeId);
 
+  rosterService.requireDate(businessDate, 'Date');
+  if (businessDate > getIstBusinessDate()) {
+    throw new ApiError(400, 'DATE_IN_FUTURE', 'Attendance cannot be recorded for a future date.');
+  }
+  await ensurePeriodNotLocked(request.auth.organisationId, businessDate);
+
+  const source = request.auth.role === 'MASTER' ? 'MASTER' : 'CAFE_ADMIN';
+  const wantsIn = ['CHECK_IN', 'FULL_DAY'].includes(eventType);
+  const wantsOut = ['CHECK_OUT', 'FULL_DAY'].includes(eventType);
+  if (!wantsIn && !wantsOut && eventType !== 'ON_LEAVE') {
+    throw new ApiError(400, 'INVALID_EVENT_TYPE', 'Choose check-in, check-out, full day or leave.');
+  }
+
   let attendance = await Attendance.findOne({
     organisationId: request.auth.organisationId,
     userId,
     businessDate,
   });
 
-  const punchTime = time ? new Date(time) : new Date();
+  const inTime = wantsIn ? resolvePunchTime(businessDate, checkInTime, time) : null;
+  let outTime = wantsOut ? resolvePunchTime(businessDate, checkOutTime, time) : null;
+  const start = inTime || attendance?.checkInAt || null;
+
+  if (wantsIn && attendance?.checkInAt) {
+    throw new ApiError(409, 'ALREADY_CHECKED_IN', 'This person already has a check-in for that day. Edit that record instead.');
+  }
+  if (wantsOut && !start) {
+    throw new ApiError(409, 'NO_CHECK_IN', 'There is no check-in for that day. Choose "Full day" and enter both times.');
+  }
+  if (eventType === 'ON_LEAVE' && attendance?.checkInAt) {
+    throw new ApiError(409, 'ALREADY_CHECKED_IN', 'This person worked that day, so it cannot be marked as leave.');
+  }
+  // A check-out earlier than the check-in belongs to the next morning.
+  if (outTime && checkOutTime && outTime <= new Date(start)) outTime = new Date(outTime.getTime() + 86400000);
+  if (outTime && outTime <= new Date(start)) {
+    throw new ApiError(400, 'INVALID_TIMES', 'The check-out time must be after the check-in time.');
+  }
+  const limit = Date.now() + 60000;
+  if ((inTime && inTime.getTime() > limit) || (outTime && outTime.getTime() > limit)) {
+    throw new ApiError(400, 'TIME_IN_FUTURE', 'The time cannot be in the future.');
+  }
 
   if (!attendance) {
     const attendanceId = await SequenceCounter.generateId({
@@ -359,46 +483,52 @@ const recordMasterManualAttendance = asyncHandler(async (request, response) => {
       prefix: `AT-${businessDate.replace(/-/g, '')}`,
       minimumDigits: 3,
     });
-
     attendance = new Attendance({
       attendanceId,
       organisationId: request.auth.organisationId,
       cafeId,
       userId,
       businessDate,
-      status: eventType === 'ON_LEAVE' ? 'ON_LEAVE' : 'CHECKED_IN',
-      checkInAt: eventType === 'CHECK_IN' || eventType === 'FULL_DAY' ? punchTime : null,
-      checkInSource: request.auth.role === 'MASTER' ? 'MASTER' : 'CAFE_ADMIN',
-      checkInRecordedBy: request.auth.userId,
-      isManualEntry: true,
-      notes: notes.trim(),
       createdBy: request.auth.userId,
-      rawTimeEvents: [
-        {
-          eventType: eventType === 'ON_LEAVE' ? 'CHECK_IN' : eventType,
-          timestamp: punchTime,
-          source: request.auth.role === 'MASTER' ? 'MASTER' : 'CAFE_ADMIN',
-          recordedByUserId: request.auth.userId,
-          notes: reason.trim(),
-        },
-      ],
+      rawTimeEvents: [],
     });
-  } else {
-    attendance.isManualEntry = true;
-    attendance.updatedBy = request.auth.userId;
-    if (eventType === 'CHECK_OUT' || eventType === 'FULL_DAY') {
-      attendance.checkOutAt = punchTime;
-      attendance.checkOutSource = request.auth.role === 'MASTER' ? 'MASTER' : 'CAFE_ADMIN';
-      attendance.checkOutRecordedBy = request.auth.userId;
-      attendance.status = 'CHECKED_OUT';
+  }
+
+  if (inTime) {
+    const shift = await resolveEmployeeShiftForDate({
+      organisationId: request.auth.organisationId,
+      userId,
+      cafeId,
+      businessDate,
+    });
+    Object.assign(attendance, scheduleFromShift(businessDate, shift), {
+      checkInAt: inTime,
+      checkInSource: source,
+      checkInRecordedBy: request.auth.userId,
+      status: 'CHECKED_IN',
+    });
+  }
+  if (outTime) {
+    attendance.checkOutAt = outTime;
+    attendance.checkOutSource = source;
+    attendance.checkOutRecordedBy = request.auth.userId;
+    attendance.status = 'CHECKED_OUT';
+  }
+  if (eventType === 'ON_LEAVE') attendance.status = 'ON_LEAVE';
+
+  attendance.isManualEntry = true;
+  attendance.updatedBy = request.auth.userId;
+  if (notes.trim()) attendance.notes = notes.trim();
+  for (const [type, timestamp] of [['CHECK_IN', inTime], ['CHECK_OUT', outTime]]) {
+    if (timestamp) {
+      attendance.rawTimeEvents.push({
+        eventType: type,
+        timestamp,
+        source,
+        recordedByUserId: request.auth.userId,
+        notes: reason.trim(),
+      });
     }
-    attendance.rawTimeEvents.push({
-      eventType: eventType === 'ON_LEAVE' ? 'CHECK_OUT' : eventType,
-      timestamp: punchTime,
-      source: request.auth.role === 'MASTER' ? 'MASTER' : 'CAFE_ADMIN',
-      recordedByUserId: request.auth.userId,
-      notes: reason.trim(),
-    });
   }
 
   await attendance.save();
@@ -491,76 +621,126 @@ const getEmployeeMonthlyCalendar = asyncHandler(async (request, response) => {
   });
 });
 
-// 5. Shift Rosters
-const getRoster = asyncHandler(async (request, response) => {
-  const { weekStartDate, cafeId: rawCafe } = request.query;
+// 4b. GET /api/v1/attendance/summary?month=YYYY-MM&cafeId=
+const getAttendanceSummary = asyncHandler(async (request, response) => {
   ensureCafeOperationsAllowed(request);
-
-  let cafeId = rawCafe ? normalizeIdentifier(rawCafe) : (request.auth.assignedCafeIds?.[0] || request.auth.primaryCafeId);
-  if (rawCafe) {
-    ensureCafeAccess(request, cafeId);
-  } else if (!['MASTER', 'OWNER'].includes(request.auth.role)) {
-    cafeId = request.auth.assignedCafeIds?.[0] || request.auth.primaryCafeId;
+  const month = String(request.query.month || getIstBusinessDate().slice(0, 7));
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    throw new ApiError(400, 'INVALID_MONTH', 'Month must look like 2027-01.');
   }
+
+  let cafeIds = null;
+  if (request.query.cafeId) {
+    const cafeId = normalizeIdentifier(request.query.cafeId);
+    ensureCafeAccess(request, cafeId);
+    cafeIds = [cafeId];
+  } else if (request.auth.role !== 'MASTER') {
+    cafeIds = (request.auth.assignedCafeIds || []).map(normalizeIdentifier).filter(Boolean);
+  }
+
+  const data = await attendanceSummaryService.monthlySummary({
+    organisationId: request.auth.organisationId,
+    month,
+    cafeIds,
+  });
+  return response.status(200).json({ success: true, data, correlationId: request.correlationId || null });
+});
+
+// 5. Shift Rosters
+function resolveRosterCafeId(request, rawCafe) {
+  ensureCafeOperationsAllowed(request);
+  const cafeId = rawCafe
+    ? normalizeIdentifier(rawCafe)
+    : (request.auth.assignedCafeIds?.[0] || request.auth.primaryCafeId);
   if (!cafeId) {
     throw new ApiError(400, 'CAFE_ID_REQUIRED', 'A café must be specified to load or save a roster.');
   }
+  if (rawCafe) ensureCafeAccess(request, cafeId);
+  return cafeId;
+}
 
-  const effectiveWeekStart = weekStartDate || getWeekStartDate(getIstBusinessDate());
+const getRoster = asyncHandler(async (request, response) => {
+  const cafeId = resolveRosterCafeId(request, request.query.cafeId);
+  const weekStartDate = getWeekStartDate(
+    request.query.weekStartDate
+      ? rosterService.requireDate(request.query.weekStartDate, 'Week start date')
+      : getIstBusinessDate()
+  );
+  const { organisationId } = request.auth;
 
-  const roster = await ShiftRoster.findOne({
-    organisationId: request.auth.organisationId,
-    cafeId,
-    weekStartDate: effectiveWeekStart,
-  }).lean();
+  const [roster, staff, leave] = await Promise.all([
+    ShiftRoster.findOne({ organisationId, cafeId, weekStartDate }).lean(),
+    rosterService.listRosterStaff({ organisationId, cafeId }),
+    rosterService.listApprovedLeave({ organisationId, cafeId, weekStartDate }),
+  ]);
 
   return response.status(200).json({
     success: true,
-    data: { roster: roster || { cafeId, weekStartDate: effectiveWeekStart, status: 'DRAFT', assignments: [] } },
+    data: {
+      roster: roster || { cafeId, weekStartDate, status: 'DRAFT', assignments: [] },
+      staff,
+      leave,
+    },
     correlationId: request.correlationId || null,
   });
 });
 
 const saveRoster = asyncHandler(async (request, response) => {
-  const { cafeId: rawCafe, weekStartDate, assignments = [] } = request.body || {};
-  ensureCafeOperationsAllowed(request);
+  const { weekStartDate, assignments = [], expectedUpdatedAt, status } = request.body || {};
+  const cafeId = resolveRosterCafeId(request, request.body?.cafeId);
+  const { organisationId, userId: actorUserId } = request.auth;
 
-  let cafeId = rawCafe ? normalizeIdentifier(rawCafe) : (request.auth.assignedCafeIds?.[0] || request.auth.primaryCafeId);
-  if (rawCafe) {
-    ensureCafeAccess(request, cafeId);
-  } else if (!['MASTER', 'OWNER'].includes(request.auth.role)) {
-    cafeId = request.auth.assignedCafeIds?.[0] || request.auth.primaryCafeId;
+  const cleanAssignments = rosterService.normaliseAssignments({ weekStartDate, assignments });
+  await rosterService.ensureRosterStaff({ organisationId, cafeId, assignments: cleanAssignments });
+
+  let roster = await ShiftRoster.findOne({ organisationId, cafeId, weekStartDate });
+
+  if (roster?.status === 'LOCKED') {
+    throw new ApiError(409, 'ROSTER_LOCKED', 'This roster is locked and can no longer be changed.');
   }
-  if (!cafeId) {
-    throw new ApiError(400, 'CAFE_ID_REQUIRED', 'A café must be specified to load or save a roster.');
+  if (
+    roster && expectedUpdatedAt && roster.updatedAt &&
+    new Date(expectedUpdatedAt).getTime() !== new Date(roster.updatedAt).getTime()
+  ) {
+    throw new ApiError(409, 'ROSTER_CHANGED', 'Someone else changed this roster. Reload it and try again.');
   }
 
-  let roster = await ShiftRoster.findOne({
-    organisationId: request.auth.organisationId,
-    cafeId,
-    weekStartDate,
-  });
-
+  let changedUserIds = [];
   if (!roster) {
-    const rosterId = `ROS-${weekStartDate.replace(/-/g, '')}-${cafeId}`;
     roster = new ShiftRoster({
-      rosterId,
-      organisationId: request.auth.organisationId,
+      rosterId: `ROS-${weekStartDate.replace(/-/g, '')}-${cafeId}`,
+      organisationId,
       cafeId,
       weekStartDate,
       status: 'DRAFT',
-      assignments,
-      createdByUserId: request.auth.userId,
+      assignments: cleanAssignments,
+      createdByUserId: actorUserId,
     });
   } else {
-    roster.assignments = assignments;
+    if (roster.status === 'PUBLISHED') {
+      changedUserIds = rosterService.changedStaff(roster.assignments, cleanAssignments);
+    }
+    roster.assignments = cleanAssignments;
+    if (status === 'DRAFT') roster.status = 'DRAFT';
   }
 
   await roster.save();
 
+  if (roster.status === 'PUBLISHED' && changedUserIds.length) {
+    await rosterService.notifyRosterStaff({
+      roster,
+      userIds: changedUserIds,
+      title: 'Shift Schedule Changed',
+      message: `Your shifts for the week starting ${weekStartDate} have changed.`,
+      actorUserId,
+    });
+  }
+
   return response.status(200).json({
     success: true,
-    message: 'Shift roster saved as draft.',
+    message: roster.status === 'PUBLISHED'
+      ? 'Published roster updated. Affected staff were notified.'
+      : 'Shift roster saved as draft.',
     data: { roster },
     correlationId: request.correlationId || null,
   });
@@ -582,9 +762,10 @@ const publishRoster = asyncHandler(async (request, response) => {
 
   if (!roster) throw new ApiError(404, 'ROSTER_NOT_FOUND', 'Roster not found.');
 
-  if (request.auth.role === 'CAFE_ADMIN') {
-    ensureCafeOperationsAllowed(request);
-    ensureCafeAccess(request, roster.cafeId);
+  ensureCafeAccess(request, roster.cafeId);
+
+  if (!roster.assignments?.length) {
+    throw new ApiError(422, 'ROSTER_EMPTY', 'Add at least one shift before publishing this roster.');
   }
 
   if (roster.status === 'PUBLISHED') {
@@ -637,73 +818,13 @@ const publishRoster = asyncHandler(async (request, response) => {
     },
   });
 
-  // Dispatch canonical Notification and NotificationOutbox to assigned employees
-  try {
-    const { Notification } = require('../../models/Notification');
-    const { NotificationOutbox } = require('../../models/NotificationOutbox');
-    const { User } = require('../../models/User');
-
-    const uniqueUserIds = [...new Set((roster.assignments || []).map((a) => a.userId).filter(Boolean))];
-    for (const empUserId of uniqueUserIds) {
-      const deduplicationKey = `ROSTER_PUB:${rosterId}:${empUserId}`;
-      const existingNotif = await Notification.findOne({
-        organisationId: request.auth.organisationId,
-        deduplicationKey,
-      }).lean();
-
-      if (!existingNotif) {
-        let recipientEmail = `${String(empUserId).toLowerCase()}@zamorincafe.com`;
-        let recipientName = empUserId;
-        try {
-          const u = await User.findOne({ organisationId: request.auth.organisationId, userId: empUserId }).select('email name').lean();
-          if (u?.email) recipientEmail = u.email;
-          if (u?.name) recipientName = u.name;
-        } catch (_) {}
-
-        const outboxId = `OUT-${Date.now()}-${Math.floor(1000 + Math.random() * 9000)}`;
-        await NotificationOutbox.create({
-          outboxId,
-          organisationId: request.auth.organisationId,
-          eventType: 'ROSTER_PUBLISHED',
-          recipientUserId: empUserId,
-          recipientEmail,
-          recipientName,
-          recipientRole: 'STAFF',
-          templateId: 'ROSTER_PUBLISHED_NOTICE',
-          subject: `Weekly Shift Schedule Published (${roster.weekStartDate})`,
-          renderedSubject: `Weekly Shift Schedule Published (${roster.weekStartDate})`,
-          renderedBody: `Your weekly duty roster commencing ${roster.weekStartDate} at café ${roster.cafeId} has been published.`,
-          status: 'SENT',
-          sentAt: new Date(),
-        });
-
-        const todayStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-        const notifId = `NT-${todayStr}-${Math.floor(1000 + Math.random() * 9000)}`;
-        await Notification.create({
-          notificationId: notifId,
-          organisationId: request.auth.organisationId,
-          eventType: 'ROSTER_PUBLISHED',
-          category: 'OPERATIONS',
-          recipientUserId: empUserId,
-          recipientRole: 'STAFF',
-          recipientEmail,
-          title: 'Shift Schedule Published',
-          message: `Your duty roster for week commencing ${roster.weekStartDate} has been published.`,
-          priority: 'NORMAL',
-          channels: ['IN_APP'],
-          deepLink: '#staff-attendance?tab=weekly-roster',
-          sourceModule: 'ATTENDANCE',
-          sourceEntityType: 'ShiftRoster',
-          sourceEntityId: rosterId,
-          deduplicationKey,
-          correlationId: request.correlationId || outboxId,
-          createdBy: request.auth.userId || 'SYSTEM',
-        });
-      }
-    }
-  } catch (notifErr) {
-    // Non-blocking notification dispatch
-  }
+  await rosterService.notifyRosterStaff({
+    roster,
+    userIds: [...new Set(roster.assignments.map((a) => a.userId).filter(Boolean))],
+    title: 'Shift Schedule Published',
+    message: `Your shifts for the week starting ${roster.weekStartDate} have been published.`,
+    actorUserId: request.auth.userId,
+  });
 
   return response.status(200).json({
     success: true,
@@ -781,6 +902,13 @@ const closePeriod = asyncHandler(async (request, response) => {
     throw new ApiError(403, 'PRIMARY_MASTER_AUTHORITY_REQUIRED', 'Only Primary Master can lock attendance periods for payroll.');
   }
 
+  if (!/^PER-\d{4}-(0[1-9]|1[0-2])$/.test(periodId)) {
+    throw new ApiError(400, 'INVALID_PERIOD', 'Choose a valid month to close.');
+  }
+  if (periodId.slice(4) >= getIstBusinessDate().slice(0, 7)) {
+    throw new ApiError(409, 'PERIOD_NOT_ENDED', 'This month has not ended yet. Close it once the month is over.');
+  }
+
   let period = await AttendancePeriod.findOne({
     periodId,
     organisationId: request.auth.organisationId,
@@ -796,6 +924,14 @@ const closePeriod = asyncHandler(async (request, response) => {
     });
   }
 
+  const totals = await attendanceSummaryService.periodTotals({
+    organisationId: request.auth.organisationId,
+    month: periodId.slice(4),
+  });
+  period.totalEmployees = totals.employees;
+  period.totalHoursWorked = Math.round(totals.workedMinutes / 6) / 10;
+  period.totalOvertimeHours = Math.round(totals.approvedOvertimeMinutes / 6) / 10;
+  period.unresolvedExceptionsCount = totals.openExceptions;
   period.status = 'LOCKED';
   period.lockedByUserId = request.auth.userId;
   period.lockedAt = new Date();
@@ -812,7 +948,7 @@ const closePeriod = asyncHandler(async (request, response) => {
 
   return response.status(200).json({
     success: true,
-    message: `Attendance Period ${periodId} successfully locked. Payroll export ready.`,
+    message: `Attendance Period ${periodId} locked. Attendance for this month can no longer be changed.`,
     data: { period },
     correlationId: request.correlationId || null,
   });
@@ -872,12 +1008,7 @@ const purgeSelfieEvidence = asyncHandler(async (request, response) => {
   }
 
   const result = await Attendance.updateMany(
-    {
-      organisationId: request.auth.organisationId,
-      isEvidenceHold: false,
-      isSelfiePurged: false,
-      selfieFileId: { $ne: null },
-    },
+    attendanceSummaryService.purgeableSelfieFilter(request.auth.organisationId),
     {
       $set: {
         isSelfiePurged: true,
@@ -973,7 +1104,7 @@ const getStaffToday = asyncHandler(async (request, response) => {
   }
 
   const status = attendance ? attendance.status : 'NOT_STARTED';
-  const canCheckIn = status === 'NOT_STARTED' || status === 'MISSED_CHECK_IN';
+  const canCheckIn = !attendance?.checkInAt;
   const canCheckOut = status === 'CHECKED_IN' || status === 'ON_BREAK';
   const canStartBreak = status === 'CHECKED_IN';
   const canEndBreak = status === 'ON_BREAK';
@@ -1000,24 +1131,8 @@ const getStaffToday = asyncHandler(async (request, response) => {
     });
   } catch (_) {}
 
-  let resolvedStartDt = resolvedShift?.startTime ? buildShiftDateTime(businessDate, resolvedShift.startTime) : null;
-  let resolvedEndDt = resolvedShift?.endTime ? buildShiftDateTime(businessDate, resolvedShift.endTime) : null;
-  if (resolvedStartDt && resolvedEndDt && (resolvedShift.endTime < resolvedShift.startTime || resolvedEndDt <= resolvedStartDt)) {
-    resolvedEndDt.setDate(resolvedEndDt.getDate() + 1);
-  }
-
-  const defaultShift = resolvedShift ? {
-    shiftId: resolvedShift.shiftId || 'SH-MRN-01',
-    shiftName: resolvedShift.shiftName || 'Morning Roastery Shift',
-    scheduledStartAt: resolvedStartDt ? resolvedStartDt.toISOString() : `${businessDate}T09:00:00.000Z`,
-    scheduledEndAt: resolvedEndDt ? resolvedEndDt.toISOString() : `${businessDate}T17:30:00.000Z`,
-    assignedCafeName: assignedCafeName || 'Assigned Café',
-    unpaidBreakMinutes: 30,
-  } : {
-    shiftId: 'SH-MRN-01',
-    shiftName: 'Morning Roastery Shift',
-    scheduledStartAt: `${businessDate}T09:00:00.000Z`,
-    scheduledEndAt: `${businessDate}T17:30:00.000Z`,
+  const defaultShift = {
+    ...scheduleFromShift(businessDate, resolvedShift),
     assignedCafeName: assignedCafeName || 'Assigned Café',
     unpaidBreakMinutes: 30,
   };
@@ -1154,21 +1269,7 @@ const staffCheckIn = asyncHandler(async (request, response) => {
     });
   } catch (_) {}
 
-  const scheduledStartAt = resolvedShift?.startTime
-    ? buildShiftDateTime(businessDate, resolvedShift.startTime)
-    : new Date(`${businessDate}T09:00:00.000Z`);
-  let scheduledEndAt = resolvedShift?.endTime
-    ? buildShiftDateTime(businessDate, resolvedShift.endTime)
-    : new Date(`${businessDate}T17:30:00.000Z`);
-
-  if (resolvedShift?.startTime && resolvedShift?.endTime && resolvedShift.endTime < resolvedShift.startTime) {
-    scheduledEndAt.setDate(scheduledEndAt.getDate() + 1);
-  } else if (scheduledEndAt <= scheduledStartAt) {
-    scheduledEndAt.setDate(scheduledEndAt.getDate() + 1);
-  }
-
-  const shiftId = resolvedShift?.shiftId || 'SH-MRN-01';
-  const shiftName = resolvedShift?.shiftName || 'Morning Roastery Shift';
+  const { shiftId, shiftName, scheduledStartAt, scheduledEndAt } = scheduleFromShift(businessDate, resolvedShift);
 
   const metrics = calculateAttendanceMetrics({
     checkInAt: punchTime,
@@ -1684,9 +1785,10 @@ const correctAttendance = asyncHandler(async (request, response) => {
 
   await ensurePeriodNotLocked(request.auth.organisationId, attendance.businessDate);
 
-  if (request.auth.role === 'CAFE_ADMIN') {
-    ensureCafeOperationsAllowed(request);
-    ensureCafeAccess(request, attendance.cafeId);
+  ensureCafeOperationsAllowed(request);
+  ensureCafeAccess(request, attendance.cafeId);
+  if (checkInAt && checkOutAt && new Date(checkOutAt) <= new Date(checkInAt)) {
+    throw new ApiError(400, 'INVALID_TIMES', 'The check-out time must be after the check-in time.');
   }
 
   const beforeSnapshot = {
@@ -1711,7 +1813,7 @@ const correctAttendance = asyncHandler(async (request, response) => {
     attendance.checkOutAt = checkOutAt ? new Date(checkOutAt) : null;
   }
   if (breakMinutes !== undefined) {
-    attendance.breakMinutes = Math.max(0, Number(breakMinutes) || 0);
+    applyBreakTotal(attendance, breakMinutes);
   }
   if (approvedOvertimeMinutes !== undefined) {
     attendance.approvedOvertimeMinutes = Math.max(0, Number(approvedOvertimeMinutes) || 0);
@@ -1899,6 +2001,18 @@ const requestStaffCorrection = asyncHandler(async (request, response) => {
     throw new ApiError(400, 'REASON_REQUIRED', 'A mandatory reason for correction is required.');
   }
 
+  const requestedIn = requestedCheckIn ? new Date(requestedCheckIn) : null;
+  const requestedOut = requestedCheckOut ? new Date(requestedCheckOut) : null;
+  if ([requestedIn, requestedOut].some((time) => time && Number.isNaN(time.getTime()))) {
+    throw new ApiError(400, 'INVALID_TIMES', 'Enter valid check-in and check-out times.');
+  }
+  if (requestedIn && requestedOut && requestedOut <= requestedIn) {
+    throw new ApiError(400, 'INVALID_TIMES', 'The check-out time must be after the check-in time.');
+  }
+  if ([requestedIn, requestedOut].some((time) => time && time.getTime() > Date.now() + 60000)) {
+    throw new ApiError(400, 'TIME_IN_FUTURE', 'The time cannot be in the future.');
+  }
+
   let attendance = null;
   const attendanceId = rawAttId ? normalizeIdentifier(rawAttId) : null;
   if (attendanceId) {
@@ -1932,8 +2046,8 @@ const requestStaffCorrection = asyncHandler(async (request, response) => {
     attendanceId: attendance?.attendanceId || null,
     businessDate,
     issueType,
-    requestedCheckInAt: requestedCheckIn ? new Date(requestedCheckIn) : null,
-    requestedCheckOutAt: requestedCheckOut ? new Date(requestedCheckOut) : null,
+    requestedCheckInAt: requestedIn,
+    requestedCheckOutAt: requestedOut,
     requestedBreakMinutes: Number(requestedBreakMinutes) || 0,
     reason: reason.trim(),
     status: 'PENDING',
@@ -1962,6 +2076,17 @@ const requestStaffCorrection = asyncHandler(async (request, response) => {
     data: { correctionRequest },
     correlationId: request.correlationId || null,
   });
+});
+
+// 15a. GET /api/v1/attendance/corrections/mine
+const getMyCorrections = asyncHandler(async (request, response) => {
+  const { organisationId, userId } = request.auth;
+  const requests = await AttendanceCorrectionRequest.find({ organisationId, userId })
+    .sort({ createdAt: -1 })
+    .limit(50)
+    .select('requestId businessDate issueType requestedCheckInAt requestedCheckOutAt reason status createdAt reviewedAt reviewRemarks')
+    .lean();
+  return response.status(200).json({ success: true, data: { requests }, correlationId: request.correlationId || null });
 });
 
 // 15b. GET /api/v1/attendance/corrections/pending
@@ -2025,6 +2150,10 @@ const reviewStaffCorrection = asyncHandler(async (request, response) => {
     throw new ApiError(404, 'REQUEST_NOT_FOUND', 'Correction request not found.');
   }
 
+  if (['APPROVED', 'REJECTED', 'CANCELLED'].includes(correctionRequest.status)) {
+    throw new ApiError(409, 'ALREADY_DECIDED', `This correction was already ${correctionRequest.status.toLowerCase()}.`);
+  }
+
   if (correctionRequest.userId === request.auth.userId) {
     throw new ApiError(403, 'SELF_APPROVAL_FORBIDDEN', 'Staff cannot approve their own attendance correction.');
   }
@@ -2061,10 +2190,40 @@ const reviewStaffCorrection = asyncHandler(async (request, response) => {
     const businessDate = correctionRequest.businessDate || attendance?.businessDate;
     await ensurePeriodNotLocked(request.auth.organisationId, businessDate);
 
+    if (!attendance) {
+      // A missed check-in has no record to correct yet, so approving it makes one
+      if (!correctionRequest.requestedCheckInAt) {
+        throw new ApiError(409, 'NO_CHECK_IN', 'There is no attendance for that day and the request has no check-in time. Reject it and ask for both times.');
+      }
+      const shift = await resolveEmployeeShiftForDate({
+        organisationId: request.auth.organisationId,
+        userId: correctionRequest.userId,
+        cafeId: correctionRequest.cafeId,
+        businessDate,
+      });
+      attendance = new Attendance({
+        attendanceId: await SequenceCounter.generateId({
+          organisationId: request.auth.organisationId,
+          sequenceKey: 'ATTENDANCE',
+          prefix: `AT-${businessDate.replace(/-/g, '')}`,
+          minimumDigits: 3,
+        }),
+        organisationId: request.auth.organisationId,
+        cafeId: correctionRequest.cafeId,
+        userId: correctionRequest.userId,
+        businessDate,
+        ...scheduleFromShift(businessDate, shift),
+        checkInSource: request.auth.role === 'MASTER' ? 'MASTER' : 'CAFE_ADMIN',
+        checkInRecordedBy: request.auth.userId,
+        createdBy: request.auth.userId,
+        rawTimeEvents: [],
+      });
+    }
+
     if (attendance) {
       if (correctionRequest.requestedCheckInAt) attendance.checkInAt = correctionRequest.requestedCheckInAt;
       if (correctionRequest.requestedCheckOutAt) attendance.checkOutAt = correctionRequest.requestedCheckOutAt;
-      if (correctionRequest.requestedBreakMinutes !== undefined) attendance.breakMinutes = correctionRequest.requestedBreakMinutes;
+      if (correctionRequest.requestedBreakMinutes > 0) applyBreakTotal(attendance, correctionRequest.requestedBreakMinutes);
       attendance.status = attendance.checkOutAt ? 'CHECKED_OUT' : 'CHECKED_IN';
       attendance.isManualEntry = true;
       attendance.isCorrection = true;
@@ -2113,6 +2272,20 @@ const reviewStaffCorrection = asyncHandler(async (request, response) => {
     entityType: 'AttendanceCorrectionRequest',
     entityId: requestId,
     metadata: { requestId, decision, remarks: remarks.trim(), reviewerUserId: request.auth.userId },
+  });
+
+  await notifyStaff({
+    organisationId: request.auth.organisationId,
+    cafeId: correctionRequest.cafeId,
+    userIds: [correctionRequest.userId],
+    eventType: `ATTENDANCE_CORRECTION_${correctionRequest.status}`,
+    title: `Attendance Correction ${decision === 'APPROVE' ? 'Approved' : 'Rejected'}`,
+    message: `Your attendance correction for ${correctionRequest.businessDate} was ${correctionRequest.status.toLowerCase()}.`,
+    deepLink: '#staff-attendance',
+    sourceModule: 'ATTENDANCE',
+    sourceEntityType: 'AttendanceCorrectionRequest',
+    sourceEntityId: requestId,
+    actorUserId: request.auth.userId,
   });
 
   return response.status(200).json({
@@ -2198,7 +2371,7 @@ const getOvertimeList = asyncHandler(async (request, response) => {
 
   return response.status(200).json({
     success: true,
-    data: { records, total, page, limit },
+    data: { records: await withEmployeeNames(organisationId, records), total, page, limit },
     correlationId: request.correlationId || null,
   });
 });
@@ -2245,7 +2418,7 @@ const getExceptionList = asyncHandler(async (request, response) => {
 
   return response.status(200).json({
     success: true,
-    data: { exceptions, total, page, limit },
+    data: { exceptions: await withEmployeeNames(organisationId, exceptions), total, page, limit },
     correlationId: request.correlationId || null,
   });
 });
@@ -2510,6 +2683,7 @@ const uploadPunchSelfie = asyncHandler(async (request, response) => {
     message: 'Selfie uploaded successfully.',
     data: {
       mediaId: privateFile.fileId,
+      fileId: privateFile.fileId,
       sizeBytes: privateFile.sizeBytes,
       mimeType: privateFile.mimeType,
     },
@@ -2729,6 +2903,7 @@ module.exports = {
   getLiveAttendance,
   recordMasterManualAttendance,
   getEmployeeMonthlyCalendar,
+  getAttendanceSummary,
   getRoster,
   saveRoster,
   publishRoster,
@@ -2751,6 +2926,7 @@ module.exports = {
   previewRecalculation,
   getStaffHistory,
   requestStaffCorrection,
+  getMyCorrections,
   getPendingCorrections,
   reviewStaffCorrection,
   recordStaffAttestation,

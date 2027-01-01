@@ -176,14 +176,29 @@ class OwnerMenuPricingService {
     }).lean();
     const evaluatedItems = [];
 
+    // Units really sold in the last 30 days, from paid bills.
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const soldRows = await Bill.aggregate([
+      {
+        $match: {
+          organisationId: String(organisationId),
+          ...(cafeId ? { cafeId: String(cafeId).trim().toUpperCase() } : {}),
+          createdAt: { $gte: since },
+          status: { $in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
+        },
+      },
+      { $unwind: '$lineItems' },
+      { $group: { _id: '$lineItems.menuItemId', units: { $sum: '$lineItems.quantity' } } },
+    ]);
+    const unitsById = new Map((soldRows || []).map((row) => [row._id, row.units]));
+
     let totalUnitsSoldAllItems = 0;
     let totalContributionAllItems = 0;
     let validItemsWithCostCount = 0;
 
     for (const item of menuItems) {
       const econ = await this.getItemEconomics(organisationId, item._id, cafeId);
-      // Mock or aggregated units sold from bill history
-      const unitsSold = item.unitsSoldLast30Days || Math.floor(Math.random() * 100) + 10;
+      const unitsSold = unitsById.get(String(item.menuItemId || item._id).toUpperCase()) || 0;
       totalUnitsSoldAllItems += unitsSold;
 
       if (econ.isCostAvailable && econ.contributionAmount !== null) {
@@ -573,24 +588,13 @@ class OwnerMenuPricingService {
    */
   async analyzePromotions(organisationId, options = {}) {
     if (!organisationId) throw new Error('ORGANISATION_ID_REQUIRED');
-    const { cafeId } = options;
+    void options;
 
+    // Campaigns are not recorded anywhere yet, so there is nothing to measure.
     return {
-      analysisStatus: 'EVALUATED_AGAINST_BASELINE',
+      analysisStatus: 'NO_CAMPAIGNS_RECORDED',
       baselineMethodology: 'Pre-campaign 14-day rolling average same-day comparison',
-      campaigns: [
-        {
-          campaignName: 'Artisanal Brew Festival',
-          baselineRevenue: 125000,
-          promoRevenue: 158000,
-          grossUplift: 33000,
-          discountAmount: 12000,
-          netUplift: 21000,
-          unitsSoldBaseline: 620,
-          unitsSoldPromo: 840,
-          cannibalisationStatus: 'UNAVAILABLE / INSUFFICIENT_SUBSTITUTION_DATA'
-        }
-      ]
+      campaigns: []
     };
   }
 }

@@ -8,7 +8,7 @@ import { icon } from "./icons.js";
 import { state, setState } from "./state.js";
 import { navigate } from "./router.js";
 import { forRole, unreadCount, markRead, markAllRead } from "./notifications.js";
-import { apiGet, apiPost, clearAllAuthTokens, clearApiCacheAndInFlight } from "./apiClient.js";
+import { apiGet, apiPost, clearAllAuthTokens, clearApiCacheAndInFlight, apiUpload } from "./apiClient.js";
 import { setSettingsActiveSection } from "./pages/admin/settingsShared.js";
 import { debounce } from "./utils/debounce.js";
 
@@ -2813,20 +2813,7 @@ export function openUniversalDocumentModal({
         formData.append('notes', notes || '');
         if (cafeId) formData.append('cafeId', cafeId);
 
-        const token = localStorage.getItem('zamorin_auth_token') || sessionStorage.getItem('zamorin_auth_token');
-        const headers = {};
-        if (token) headers['Authorization'] = `Bearer ${token}`;
-
-        const uploadRes = await fetch('/api/v1/documents/attach', {
-          method: 'POST',
-          headers,
-          credentials: 'include',
-          body: formData,
-        });
-        const json = await uploadRes.json();
-        if (!uploadRes.ok) {
-          throw new Error(json?.message || json?.error?.message || 'File upload failed.');
-        }
+        const json = await apiUpload('/documents/attach', formData);
         serverDoc = json?.data;
       } catch (srvErr) {
         console.warn('Backend document registration notice:', srvErr?.message);

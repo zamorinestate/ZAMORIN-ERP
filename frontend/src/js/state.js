@@ -45,6 +45,33 @@ export const state = {
   },
 };
 
+// Many screens read these names. They always follow the signed-in person and the
+// cafés the server says they may see.
+Object.defineProperties(state, {
+  currentUser: {
+    enumerable: false,
+    get() {
+      const user = state.auth?.user || state.user;
+      if (!user) return null;
+      const listed = (state.cafes || []).map((c) => c.cafeId).filter(Boolean);
+      return {
+        ...user,
+        role: String(user.role || "").toLowerCase(),
+        fullName: user.fullName || user.name || "",
+        assignedCafeIds: listed.length ? listed : user.assignedCafeIds || [],
+      };
+    },
+  },
+  assignedCafes: {
+    enumerable: false,
+    get: () => state.cafes || [],
+    set: (cafes) => {
+      // Performance cards carry extra figures; keep the full café list as the base.
+      if (Array.isArray(cafes) && cafes.length && !state.cafes?.length) state.cafes = cafes;
+    },
+  },
+});
+
 export function setState(patch) {
   Object.assign(state, patch);
   listeners.forEach((fn) => fn(state));

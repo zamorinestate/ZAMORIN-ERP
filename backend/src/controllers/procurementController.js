@@ -2356,13 +2356,20 @@ const getProcurementOverview = asyncHandler(async (request, response) => {
     filter.cafeId = { $in: request.auth.assignedCafeIds || [] };
   }
 
-  const orders = await PurchaseOrder.find(filter).lean();
-
   const openStatuses = ['SUBMITTED', 'APPROVED', 'ORDERED', 'PARTIALLY_RECEIVED'];
-  const openOrders = orders.filter((o) => openStatuses.includes(o.status));
-  const openCommitmentPaise = openOrders.reduce((sum, o) => sum + (o.totalAmountPaisa || 0), 0);
-  const awaitingApprovalCount = orders.filter((o) => o.status === 'SUBMITTED').length;
-  const deliveriesDueCount = orders.filter((o) => ['APPROVED', 'ORDERED', 'PARTIALLY_RECEIVED'].includes(o.status)).length;
+  const [byStatus, recentOrders] = await Promise.all([
+    PurchaseOrder.aggregate([
+      { $match: filter },
+      { $group: { _id: '$status', count: { $sum: 1 }, paisa: { $sum: '$totalPaisa' } } },
+    ]),
+    PurchaseOrder.find(filter).select('-__v -version').sort({ createdAt: -1 }).limit(5).lean(),
+  ]);
+  const total = (statuses, field) => byStatus
+    .filter((row) => !statuses || statuses.includes(row._id))
+    .reduce((sum, row) => sum + (row[field] || 0), 0);
+  const openCommitmentPaise = total(openStatuses, 'paisa');
+  const awaitingApprovalCount = total(['SUBMITTED'], 'count');
+  const deliveriesDueCount = total(['APPROVED', 'ORDERED', 'PARTIALLY_RECEIVED'], 'count');
 
   const actionItems = [];
   if (awaitingApprovalCount > 0) {
@@ -2386,14 +2393,14 @@ const getProcurementOverview = asyncHandler(async (request, response) => {
     success: true,
     data: {
       kpis: {
-        openOrdersCount: openOrders.length,
+        openOrdersCount: total(openStatuses, 'count'),
         openCommitmentPaise,
         deliveriesDueCount,
         awaitingApprovalCount,
-        totalOrdersCount: orders.length,
+        totalOrdersCount: total(null, 'count'),
       },
       actionItems,
-      recentOrders: orders.slice(0, 5),
+      recentOrders,
     },
     correlationId: request.correlationId || null,
   });
@@ -2814,59 +2821,6 @@ const convertRequisitionToPo = asyncHandler(async (request, response) => {
   return response.status(result.isIdempotentReplay ? 200 : 201).json({
     success: true,
     data: { purchaseOrder: orderObj, requisition: prqObj, isIdempotentReplay: !!result.isIdempotentReplay },
-    correlationId: request.correlationId || null,
-  });
-});
-
-/**
- * GET /procurement/rfqs
- * List RFQs and supplier quotes.
- */
-const listRfqs = asyncHandler(async (request, response) => {
-  return response.status(200).json({
-    success: true,
-    data: {
-      rfqs: [],
-    },
-    correlationId: request.correlationId || null,
-  });
-});
-
-/**
- * POST /procurement/rfqs
- * Create a new RFQ.
- */
-const createRfq = asyncHandler(async (request, response) => {
-  const { title, deadline, invitedVendorIds = [], notes = '' } = request.body || {};
-  if (!title) {
-    throw new ApiError(400, 'VALIDATION_ERROR', 'RFQ title is required.');
-  }
-
-  const rfqId = `RFQ-2026-${String(Math.floor(Math.random() * 9000) + 1000)}`;
-
-  await recordRequestAudit({
-    request,
-    module: 'PROCUREMENT',
-    action: 'CREATE_RFQ',
-    entityType: 'RFQ',
-    entityId: rfqId,
-    reason: notes || 'Supplier competitive sourcing RFQ',
-    result: 'SUCCESS',
-    riskClassification: 'LOW',
-  });
-
-  return response.status(201).json({
-    success: true,
-    data: {
-      rfq: {
-        rfqId,
-        title,
-        deadline: deadline || '2026-08-30',
-        invitedVendorIds,
-        status: 'OPEN',
-        createdAt: new Date().toISOString(),
-      },
-    },
     correlationId: request.correlationId || null,
   });
 });
@@ -5503,7 +5457,7 @@ const sendToAccounts = asyncHandler(async (request, response) => {
     grnReceiptsCount: (po.grnReceipts || []).length,
     matchStatus: po.threeWayMatch?.matchStatus || 'MATCHED',
     deliveryChallanIds: po.deliveryChallanIds || [],
-    supplierInvoiceNumber: supplierInvoiceNumber || po.invoices?.[0]?.invoiceNumber || 'INV-PENDING',
+    supplierInvoiceNumber: supplierInvoiceNumber || po.vendorInvoiceNumber || po.invoices?.[0]?.invoiceNumber || `INV-${po.purchaseOrderId}`,
     items: itemsPacket,
     supplierClaimedAmountPaisa: rawClaimPaisa,
     approvedPayableAmountPaisa: totalAcceptedPayablePaisa,
@@ -6042,8 +5996,6 @@ module.exports = {
   listPurchaseRequisitions,
   createPurchaseRequisition,
   convertRequisitionToPo,
-  listRfqs,
-  createRfq,
   listGoodsReceipts,
   createGoodsReceipt,
   getMatchingSummary,

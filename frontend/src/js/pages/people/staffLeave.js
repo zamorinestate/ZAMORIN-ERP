@@ -25,8 +25,10 @@ let cachedBalances = {
 };
 let cachedTypes = [];
 let cachedRequests = [];
-let cachedLedger = [];
-let currentCalendarMonth = "2026-08";
+let leaveSummary = {};
+let balanceRows = [];
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+let currentCalendarMonth = today().slice(0, 7);
 
 export function renderStaffLeave() {
   return `
@@ -183,13 +185,13 @@ function renderOverviewTab() {
                   <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
                     From Date *
                   </label>
-                  <input type="date" id="leave-start-date" class="z-input" style="width:100%;" value="${new Date().toISOString().substring(0, 10)}" />
+                  <input type="date" id="leave-start-date" class="z-input" style="width:100%;" value="${today()}" />
                 </div>
                 <div>
                   <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
                     To Date *
                   </label>
-                  <input type="date" id="leave-end-date" class="z-input" style="width:100%;" value="${new Date().toISOString().substring(0, 10)}" />
+                  <input type="date" id="leave-end-date" class="z-input" style="width:100%;" value="${today()}" />
                 </div>
               </div>
 
@@ -356,7 +358,7 @@ function renderCalendarTab() {
             ${fullMonthDisplay} My Leave &amp; Schedule Calendar
           </div>
           <div style="font-size:12px; color:var(--text-muted);">
-            Personal leaves, statutory holidays, and rostered weekly offs.
+            Your leave and national holidays. Weekly offs are on your roster.
           </div>
         </div>
         <div class="flex items-center gap-xs">
@@ -371,7 +373,6 @@ function renderCalendarTab() {
         <span class="flex items-center gap-xs"><span style="width:8px; height:8px; border-radius:50%; background:var(--color-accent-mint);"></span> Approved Leave</span>
         <span class="flex items-center gap-xs"><span style="width:8px; height:8px; border-radius:50%; background:var(--brand-gold);"></span> Pending Request</span>
         <span class="flex items-center gap-xs"><span style="width:8px; height:8px; border-radius:50%; background:var(--color-accent-coral);"></span> Statutory Holiday</span>
-        <span class="flex items-center gap-xs"><span style="width:8px; height:8px; border-radius:50%; background:var(--text-muted);"></span> Rostered Weekly Off</span>
       </div>
 
       <!-- Calendar Grid -->
@@ -409,8 +410,6 @@ function renderLeaveCalendarDays() {
       return s && e && dateKey >= s && dateKey <= e;
     });
 
-    const dayOfWeek = (new Date(Date.UTC(year, month - 1, d)).getUTCDay() + 6) % 7;
-
     if (req) {
       if (req.status === "APPROVED") {
         badgeColor = "var(--color-accent-mint)";
@@ -425,9 +424,9 @@ function renderLeaveCalendarDays() {
     } else if (d === 2 && month === 10) {
       badgeColor = "var(--color-accent-coral)";
       tooltip = "Gandhi Jayanti (Holiday)";
-    } else if (dayOfWeek === 1) { // Tuesday weekly off
-      badgeColor = "var(--text-muted)";
-      tooltip = "Rostered Weekly Off";
+    } else if (d === 26 && month === 1) {
+      badgeColor = "var(--color-accent-coral)";
+      tooltip = "Republic Day (Holiday)";
     }
 
     html += `
@@ -561,32 +560,25 @@ function renderBalancesTab() {
       <!-- Balance Transaction Ledger Card -->
       <div class="z-card" style="padding:22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle);">
         <div style="font-size:15px; font-weight:800; color:var(--text-primary); margin-bottom:14px;">
-          📜 Leave Balance Transaction Ledger (2026)
+          This year's leave
         </div>
         <div style="display:flex; flex-direction:column; gap:8px; font-size:12.5px;">
-          <div class="flex items-center justify-between" style="padding:10px 14px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
-            <div>
-              <div style="font-weight:700; color:var(--text-primary);">01 Aug 2026 · Monthly Accrual Credit</div>
-              <div style="font-size:11.5px; color:var(--text-muted);">+1.0 Casual Leave, +1.0 Sick Leave credited</div>
-            </div>
-            <span style="font-weight:700; color:var(--color-accent-mint);">+2.0 Days</span>
-          </div>
-
-          <div class="flex items-center justify-between" style="padding:10px 14px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
-            <div>
-              <div style="font-weight:700; color:var(--text-primary);">11 Jul 2026 · Approved Leave Deduction (LR-20260710-001)</div>
-              <div style="font-size:11.5px; color:var(--text-muted);">Casual Leave used (10–11 Jul 2026)</div>
-            </div>
-            <span style="font-weight:700; color:var(--color-accent-coral);">-2.0 Days</span>
-          </div>
-
-          <div class="flex items-center justify-between" style="padding:10px 14px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
-            <div>
-              <div style="font-weight:700; color:var(--text-primary);">01 Jan 2026 · Annual Carry-Forward from 2025</div>
-              <div style="font-size:11.5px; color:var(--text-muted);">Earned Leave carry-forward credited to balance</div>
-            </div>
-            <span style="font-weight:700; color:var(--brand-gold);">+4.0 Days</span>
-          </div>
+          ${balanceRows.map((row) => `
+            <div class="flex items-center justify-between" style="padding:10px 14px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
+              <div>
+                <div style="font-weight:700; color:var(--text-primary);">${row.displayName}</div>
+                <div style="font-size:11.5px; color:var(--text-muted);">${row.totalEntitled} days a year · ${row.usedYtd} used${row.pending ? ` · ${row.pending} waiting for approval` : ""}</div>
+              </div>
+              <span style="font-weight:700; color:var(--color-accent-mint);">${row.available} left</span>
+            </div>`).join("") || `<div style="padding:16px; text-align:center; color:var(--text-muted);">Your balances could not be loaded.</div>`}
+          ${cachedRequests.filter((r) => r.status === "APPROVED" && String(r.startDate).startsWith(today().slice(0, 4))).map((r) => `
+            <div class="flex items-center justify-between" style="padding:10px 14px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
+              <div>
+                <div style="font-weight:700; color:var(--text-primary);">${r.dates}</div>
+                <div style="font-size:11.5px; color:var(--text-muted);">${r.type} taken (${r.id})</div>
+              </div>
+              <span style="font-weight:700; color:var(--color-accent-coral);">-${r.days} days</span>
+            </div>`).join("")}
         </div>
       </div>
     </div>
@@ -601,11 +593,11 @@ function renderStatementTab() {
         <div class="flex items-center justify-between" style="margin-bottom:20px; padding-bottom:14px; border-bottom:1px solid var(--border-subtle);">
           <div>
             <div style="font-size:18px; font-weight:800; color:var(--text-primary);">Zamorin Estate Pvt. Ltd.</div>
-            <div style="font-size:12px; color:var(--text-muted);">Official Annual Leave &amp; Entitlement Statement (CY 2026)</div>
+            <div style="font-size:12px; color:var(--text-muted);">Leave statement for ${state.user?.name || "employee"}</div>
           </div>
           <div style="text-align:right;">
-            <div style="font-size:13px; font-weight:700; color:var(--brand-gold);">Year: 2026</div>
-            <div style="font-size:11px; color:var(--text-muted);">Ref: EMP-LV-2026</div>
+            <div style="font-size:13px; font-weight:700; color:var(--brand-gold);">Year: ${today().slice(0, 4)}</div>
+            <div style="font-size:11px; color:var(--text-muted);">As of ${today()}</div>
           </div>
         </div>
 
@@ -613,19 +605,19 @@ function renderStatementTab() {
         <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; margin-bottom:20px; text-align:center;">
           <div style="padding:10px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
             <div style="font-size:11px; color:var(--text-muted);">Casual Available</div>
-            <div style="font-size:16px; font-weight:700; color:var(--brand-gold);">4.5 Days</div>
+            <div style="font-size:16px; font-weight:700; color:var(--brand-gold);">${cachedBalances.casual} Days</div>
           </div>
           <div style="padding:10px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
             <div style="font-size:11px; color:var(--text-muted);">Sick Available</div>
-            <div style="font-size:16px; font-weight:700; color:var(--color-accent-mint);">6.0 Days</div>
+            <div style="font-size:16px; font-weight:700; color:var(--color-accent-mint);">${cachedBalances.sick} Days</div>
           </div>
           <div style="padding:10px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
             <div style="font-size:11px; color:var(--text-muted);">Earned Available</div>
-            <div style="font-size:16px; font-weight:700; color:var(--text-primary);">12.0 Days</div>
+            <div style="font-size:16px; font-weight:700; color:var(--text-primary);">${cachedBalances.earned} Days</div>
           </div>
           <div style="padding:10px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
             <div style="font-size:11px; color:var(--text-muted);">Total Used YTD</div>
-            <div style="font-size:16px; font-weight:700; color:var(--color-accent-coral);">5.5 Days</div>
+            <div style="font-size:16px; font-weight:700; color:var(--color-accent-coral);">${leaveSummary.totalUsedYtd || 0} Days</div>
           </div>
         </div>
 
@@ -652,8 +644,15 @@ export function wireStaffLeave(root) {
         apiGet("/leave/requests").catch(() => null),
       ]);
 
-      if (balRes?.data?.balances) {
-        cachedBalances = balRes.data.balances;
+      const balances = balRes?.data?.balances;
+      if (balances) {
+        const left = (code) => Number(balances[code]?.available) || 0;
+        balanceRows = Object.values(balances).filter((row) => row.isPaid && row.totalEntitled > 0);
+        leaveSummary = balRes.data.summary || {};
+        cachedBalances = {
+          casual: left("CASUAL"), sick: left("SICK"), earned: left("EARNED"), compOff: left("COMP_OFF"),
+          totalAvailable: balanceRows.reduce((sum, row) => sum + row.available, 0),
+        };
       }
       if (typesRes?.data?.types) {
         cachedTypes = typesRes.data.types;
@@ -661,20 +660,22 @@ export function wireStaffLeave(root) {
       if (reqRes?.data?.leaves) {
         cachedRequests = reqRes.data.leaves.map(l => ({
           id: l.leaveId || l.id,
-          type: l.leaveType || l.type,
+          type: cachedTypes.find((t) => t.code === l.leaveType)?.name || l.leaveType,
           dates: l.startDate === l.endDate ? l.startDate : `${l.startDate} to ${l.endDate}`,
-          days: l.daysCharged ?? l.days ?? 1,
+          days: l.requestedDays ?? 1,
           status: l.status,
           submitted: l.createdAt ? new Date(l.createdAt).toLocaleDateString() : (l.submitted || "Recent"),
-          canWithdraw: l.status === "PENDING",
+          canWithdraw: ["PENDING", "UNDER_REVIEW", "RECOMMENDED"].includes(l.status),
           canCancel: l.status === "APPROVED",
           reason: l.reason,
           startDate: l.startDate,
           endDate: l.endDate,
-          requestedDays: l.daysCharged ?? l.days ?? 1
+          requestedDays: l.requestedDays ?? 1
         }));
       }
 
+      const header = root.querySelector("#leave-header-mount");
+      if (header) header.innerHTML = renderHeader();
       refreshTabContent();
     } catch {}
   }
@@ -789,7 +790,7 @@ export function wireStaffLeave(root) {
           id: created.leaveId || created.id || `LR-${startDate.replace(/-/g, "")}`,
           type: typeName,
           dates: startDate === endDate ? startDate : `${startDate} to ${endDate}`,
-          days: created.daysCharged ?? (selectedDurationUnit === "FULL_DAY" ? 1.0 : 0.5),
+          days: created.requestedDays ?? (selectedDurationUnit === "FULL_DAY" ? 1.0 : 0.5),
           status: created.status || "PENDING",
           submitted: "Just now",
           canWithdraw: true,
@@ -797,7 +798,7 @@ export function wireStaffLeave(root) {
           reason: reason,
           startDate,
           endDate,
-          requestedDays: created.daysCharged ?? (selectedDurationUnit === "FULL_DAY" ? 1.0 : 0.5)
+          requestedDays: created.requestedDays ?? (selectedDurationUnit === "FULL_DAY" ? 1.0 : 0.5)
         };
         cachedRequests.unshift(newLeave);
         openLeaveReceiptModal(newLeave);
@@ -862,14 +863,8 @@ export function wireStaffLeave(root) {
     container.querySelectorAll(".btn-view-leave-detail").forEach((btn) => {
       btn.addEventListener("click", () => {
         const leaveId = btn.dataset.leaveId;
-        const req = cachedRequests.find(r => r.id === leaveId) || {
-          id: leaveId,
-          type: "Casual Leave",
-          dates: "29 Aug 2026",
-          days: 1.0,
-          reason: "Family personal function",
-          status: "PENDING REVIEW"
-        };
+        const req = cachedRequests.find((r) => r.id === leaveId);
+        if (!req) return;
         openLeaveDetailModal(req);
       });
     });
@@ -943,10 +938,10 @@ function openLeaveReceiptModal(leave) {
       </div>
 
       <div style="padding:14px; background:var(--bg-surface-2); border-radius:var(--radius-md); text-align:left; font-size:12.5px; display:flex; flex-direction:column; gap:8px; margin-bottom:20px;">
-        <div class="flex justify-between"><span>Request ID:</span><strong style="font-family:monospace; color:var(--brand-gold);">${leave.leaveId || "LR-20260824-001"}</strong></div>
-        <div class="flex justify-between"><span>Leave Type:</span><strong>${leave.leaveType || "Casual Leave"}</strong></div>
+        <div class="flex justify-between"><span>Request ID:</span><strong style="font-family:monospace; color:var(--brand-gold);">${leave.id || leave.leaveId}</strong></div>
+        <div class="flex justify-between"><span>Leave Type:</span><strong>${leave.type}</strong></div>
         <div class="flex justify-between"><span>Period:</span><strong>${leave.startDate} to ${leave.endDate}</strong></div>
-        <div class="flex justify-between"><span>Days Charged:</span><strong style="color:var(--color-accent-mint);">${leave.requestedDays || 2.0} Days</strong></div>
+        <div class="flex justify-between"><span>Days Charged:</span><strong style="color:var(--color-accent-mint);">${leave.requestedDays} Days</strong></div>
         <div class="flex justify-between"><span>Status:</span><strong style="color:var(--brand-gold);">Submitted / Under Review</strong></div>
       </div>
 
@@ -969,14 +964,7 @@ function openLeaveDetailModal(leaveInput) {
   let existing = document.getElementById("leave-detail-modal");
   if (existing) existing.remove();
 
-  const req = typeof leaveInput === "object" ? leaveInput : (cachedRequests.find(r => r.id === leaveInput) || {
-    id: leaveInput,
-    type: "Casual Leave",
-    dates: "29 Aug 2026",
-    days: 1.0,
-    reason: "Family personal function",
-    status: "PENDING"
-  });
+  const req = leaveInput;
 
   const modal = document.createElement("div");
   modal.id = "leave-detail-modal";

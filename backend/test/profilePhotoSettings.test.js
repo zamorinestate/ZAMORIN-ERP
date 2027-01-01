@@ -74,6 +74,7 @@ describe('Profile photo upload / remove (Settings SCR-023)', () => {
       fullName: 'Photo Owner',
       role: 'STAFF',
       accountStatus: 'ACTIVE',
+      mustChangePassword: false,
       assignedCafeIds: ['ZC-CAF-01'],
       primaryCafeId: 'ZC-CAF-01',
       passwordHash,

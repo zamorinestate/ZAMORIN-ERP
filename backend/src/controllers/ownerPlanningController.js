@@ -33,7 +33,7 @@ class OwnerPlanningController {
       const data = await OwnerPlanningService.getPlanningDashboard({
         organisationId,
         cafeId,
-        fiscalYear: fiscalYear || 'FY2026-27',
+        fiscalYear: fiscalYear || OwnerPlanningService.currentFiscalYear(),
       });
       return res.status(200).json({ success: true, data });
     } catch (err) {
@@ -100,7 +100,7 @@ class OwnerPlanningController {
       const data = await OwnerPlanningService.compareBudgetVsActual({
         organisationId,
         cafeId,
-        fiscalYear: fiscalYear || 'FY2026-27',
+        fiscalYear: fiscalYear || OwnerPlanningService.currentFiscalYear(),
       });
       return res.status(200).json({ success: true, data });
     } catch (err) {
@@ -369,7 +369,7 @@ class OwnerPlanningController {
       const exportDoc = await OwnerPlanningService.generatePlanningExport({
         organisationId,
         cafeId,
-        fiscalYear: fiscalYear || 'FY2026-27',
+        fiscalYear: fiscalYear || OwnerPlanningService.currentFiscalYear(),
         format: format || 'PDF',
       });
       return res.status(200).json(exportDoc);

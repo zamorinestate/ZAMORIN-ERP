@@ -16,6 +16,7 @@ const {
   getLiveAttendance,
   recordMasterManualAttendance,
   getEmployeeMonthlyCalendar,
+  getAttendanceSummary,
   getRoster,
   saveRoster,
   publishRoster,
@@ -37,6 +38,7 @@ const {
   previewRecalculation,
   getStaffHistory,
   requestStaffCorrection,
+  getMyCorrections,
   getPendingCorrections,
   reviewStaffCorrection,
   recordStaffAttestation,
@@ -65,6 +67,7 @@ router.post('/check-out', staffCheckOut);
 router.post('/break/start', staffStartBreak);
 router.post('/break/end', staffEndBreak);
 router.post('/corrections', requestStaffCorrection);
+router.get('/corrections/mine', getMyCorrections);
 router.get('/corrections/pending', getPendingCorrections);
 router.post('/corrections/:requestId/review', reviewStaffCorrection);
 router.post('/attestation', recordStaffAttestation);
@@ -93,6 +96,7 @@ router.post('/preview-recalculation', previewRecalculation);
 router.get('/calendar-360/:userId', getEmployeeMonthlyCalendar);
 
 // Shift Roster
+router.get('/summary', getAttendanceSummary);
 router.get('/roster', getRoster);
 router.post('/roster', saveRoster);
 router.post('/roster/:rosterId/publish', publishRoster);
