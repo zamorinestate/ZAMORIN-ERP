@@ -803,7 +803,7 @@ function openRequestLoanModal(onSuccess) {
 
           <div>
             <label style="font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">Requested Amount (₹) *</label>
-            <input type="number" id="rlmodal-amount" class="z-input" value="40000" min="5000" max="100000" step="5000" style="width:100%;" />
+            <input placeholder="e.g. 40000" type="number" id="rlmodal-amount" class="z-input" min="5000" max="100000" step="5000" style="width:100%;" />
           </div>
 
           <div>
@@ -891,7 +891,7 @@ function openRequestAdvanceModal(onSuccess) {
         <div style="display:flex; flex-direction:column; gap:14px; font-size:12.5px;">
           <div>
             <label style="font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">Requested Advance Amount (₹) *</label>
-            <input type="number" id="ramodal-amount" class="z-input" value="15000" min="1000" max="25000" step="1000" style="width:100%;" />
+            <input placeholder="e.g. 15000" type="number" id="ramodal-amount" class="z-input" min="1000" max="25000" step="1000" style="width:100%;" />
             <div style="font-size:11px; color:var(--text-muted); margin-top:2px;">Maximum eligible advance: ₹25,000.00 (50% of monthly salary)</div>
           </div>
 

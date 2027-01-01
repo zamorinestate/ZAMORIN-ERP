@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const mongoose = require('mongoose');
 const { ChartOfAccount } = require('../models/ChartOfAccount');
 const { Journal } = require('../models/Journal');
@@ -19,6 +20,8 @@ const { DashboardTarget } = require('../models/DashboardTarget');
 const { SequenceCounter } = require('../models/SequenceCounter');
 const { TaxInvoice } = require('../models/TaxInvoice');
 const gstTaxService = require('../services/gstTaxService');
+const financeStatementsService = require('../services/financeStatementsService');
+const vendorLedgerService = require('../services/vendorLedgerService');
 const zReportService = require('../services/zReportService');
 const { ApiError } = require('../utils/ApiError');
 const { asyncHandler } = require('../utils/asyncHandler');
@@ -164,13 +167,17 @@ const getFinanceOverview = asyncHandler(async (request, response) => {
 
   const expenseFilter = {
     ...scopedFilter,
-    status: { $in: ['APPROVED', 'PAID', 'POSTED'] },
+    status: { $in: ['APPROVED', 'PAID', 'POSTED', 'CLOSED'] },
   };
+  if (billFilter.businessDate) expenseFilter.businessDate = billFilter.businessDate;
 
   const payslipFilter = {
     ...scopedFilter,
     status: { $in: ['ISSUED', 'PAID'] },
   };
+  if (dateRange.from && dateRange.to) {
+    payslipFilter.periodKey = { $gte: dateRange.from.slice(0, 7), $lte: dateRange.to.slice(0, 7) };
+  }
 
   const sessionFilter = {
     ...scopedFilter,
@@ -278,7 +285,7 @@ const getFinanceOverview = asyncHandler(async (request, response) => {
   let totalPayrollPaisa = 0;
   let totalOvertimePaisa = 0;
   for (const p of payslips) {
-    totalPayrollPaisa += p.grossEarningsPaise || p.netPayablePaise || 0;
+    totalPayrollPaisa += p.earnings?.grossPayPaise || p.netPayPaise || p.grossEarningsPaise || p.netPayablePaise || 0;
     if (p.earnings && p.earnings.overtimePayPaise) {
       totalOvertimePaisa += p.earnings.overtimePayPaise;
     }
@@ -290,7 +297,8 @@ const getFinanceOverview = asyncHandler(async (request, response) => {
   let unreconciledDrawersCount = 0;
 
   for (const s of registerSessions) {
-    physicalCashInTillPaisa += s.closingCountPaisa || s.expectedCashPaisa || s.openingFloatPaisa || 0;
+    // Only a drawer that is open now still has cash in it.
+    if (s.status === 'OPEN') physicalCashInTillPaisa += s.expectedCashPaisa || s.openingFloatPaisa || 0;
     drawerVariancePaisa += s.cashVariancePaisa || 0;
     if (s.status === 'OPEN') {
       unreconciledDrawersCount++;
@@ -397,7 +405,7 @@ const getFinanceOverview = asyncHandler(async (request, response) => {
 
   for (const p of payslips) {
     if (cafeMap[p.cafeId]) {
-      cafeMap[p.cafeId].payrollCostPaisa += p.grossEarningsPaise || p.netPayablePaise || 0;
+      cafeMap[p.cafeId].payrollCostPaisa += p.earnings?.grossPayPaise || p.netPayPaise || p.grossEarningsPaise || p.netPayablePaise || 0;
       if (p.earnings && p.earnings.overtimePayPaise) {
         cafeMap[p.cafeId].overtimeCostPaisa += p.earnings.overtimePayPaise;
       }
@@ -449,7 +457,7 @@ const getFinanceOverview = asyncHandler(async (request, response) => {
       health,
       revenueMtdPaisa: c.netSalesPaisa,
       expensesMtdPaisa: c.expensesPaisa,
-      grossProfitPaisa: Math.max(0, c.netSalesPaisa - Math.round(c.netSalesPaisa * 0.32)),
+      grossProfitPaisa: null,
       payablesPaisa: 0,
       receivablesPaisa: 0,
       settlementStatus: c.drawerStatus === 'OPEN' ? 'UNRECONCILED' : 'RECONCILED',
@@ -464,12 +472,25 @@ const getFinanceOverview = asyncHandler(async (request, response) => {
   const payrollRatio = netSalesVal > 0 ? Number(((payrollVal / netSalesVal) * 100).toFixed(1)) : 0;
   const operatingContributionPct = Number((100 - expRatio - payrollRatio).toFixed(1));
 
+  const grossProfit = await financeStatementsService.buildGrossProfitByCafe({
+    organisationId,
+    cafeScope: allowedCafeIds && allowedCafeIds.length > 0 ? allowedCafeIds : null,
+    from: dateRange.from,
+    to: dateRange.to,
+  });
+  cafeBreakdown.forEach((cafe) => {
+    const row = grossProfit.byCafe[cafe.cafeId];
+    cafe.grossProfitPaisa = row ? cafe.revenueMtdPaisa - row.cogsPaisa : null;
+    cafe.payablesPaisa = apInvoices.filter((i) => i.cafeId === cafe.cafeId).reduce((sum, i) => sum + (i.outstandingPaisa || 0), 0);
+  });
+
   return response.status(200).json({
     kpis: {
       revenueMtdPaisa: netSalesPaisa,
       expensesMtdPaisa: totalExpensesPaisa,
-      grossProfitMtdPaisa: Math.max(0, netSalesPaisa - Math.round(netSalesPaisa * 0.32)),
-      netOperatingResultMtdPaisa: netSalesPaisa - totalExpensesPaisa,
+      grossProfitMtdPaisa: grossProfit.available ? netSalesPaisa - taxCollectedPaisa - grossProfit.cogsPaisa : null,
+      // GST belongs to the government, so it is not part of the result.
+      netOperatingResultMtdPaisa: netSalesPaisa - taxCollectedPaisa - totalExpensesPaisa - totalPayrollPaisa,
       totalBankBalancePaisa,
       payablesOutstandingPaisa: totalUnpaidPayablesPaisa,
       dueThisWeekPaisa: dueNext7DaysPayablesPaisa,
@@ -497,7 +518,7 @@ const getFinanceOverview = asyncHandler(async (request, response) => {
       asOf: new Date().toISOString(),
     },
     controlStrip: {
-      payablesDueCount: apInvoices.filter((i) => i.paymentStatus === 'UNPAID').length,
+      payablesDueCount: apInvoices.filter((i) => ['UNPAID', 'DUE', 'OVERDUE', 'PARTIALLY_PAID'].includes(i.paymentStatus)).length,
       receivablesOverdueCount: deptOrders.filter((d) => d.creditStatus === 'OVERDUE').length,
       bankUnreconciledCount: bankAccounts.filter((b) => !b.lastReconciledDate).length,
       journalsPendingCount: journals.filter((j) => j.status === 'PENDING_APPROVAL' || j.status === 'DRAFT').length,
@@ -529,11 +550,11 @@ const getFinanceOverview = asyncHandler(async (request, response) => {
       overdue: overduePayablesPaisa / 100,
     },
     budgets: {
-      revenueTarget: revenueTargetPaisa > 0 ? revenueTargetPaisa / 100 : Math.round(netSalesVal * 0.94),
+      revenueTarget: revenueTargetPaisa > 0 ? revenueTargetPaisa / 100 : 0,
       actualRevenue: netSalesVal,
-      expenseBudget: expenseBudgetPaisa > 0 ? expenseBudgetPaisa / 100 : Math.round(expensesVal * 1.04),
+      expenseBudget: expenseBudgetPaisa > 0 ? expenseBudgetPaisa / 100 : 0,
       actualExpense: expensesVal,
-      payrollBudget: payrollBudgetPaisa > 0 ? payrollBudgetPaisa / 100 : Math.round(payrollVal * 1.01),
+      payrollBudget: payrollBudgetPaisa > 0 ? payrollBudgetPaisa / 100 : 0,
       actualPayroll: payrollVal,
     },
   });
@@ -892,7 +913,7 @@ const createAPInvoice = asyncHandler(async (request, response) => {
   const totalPaisa = amountPaisa + taxPaisa;
 
   const count = await APInvoice.countDocuments({ organisationId });
-  const invoiceId = `AP-2026-${String(count + 1).padStart(5, '0')}`;
+  const invoiceId = `AP-${getIstBusinessDate().slice(0, 4)}-${String(count + 1).padStart(5, '0')}`;
 
   const invoice = await APInvoice.create({
     organisationId,
@@ -906,18 +927,35 @@ const createAPInvoice = asyncHandler(async (request, response) => {
     amountPaisa,
     taxPaisa,
     totalPaisa,
+    supplierClaimedAmountPaisa: totalPaisa,
+    approvedPayableAmountPaisa: totalPaisa,
+    outstandingPayableAmountPaisa: totalPaisa,
     paidPaisa: 0,
     outstandingPaisa: totalPaisa,
     cafeId: cafeId.trim().toUpperCase(),
     poReferenceId,
     expenseReferenceId,
     validationStatus: 'VALIDATED',
-    approvalStatus: 'PENDING',
+    // A manager's bill waits for the owner; the owner's own entry does not.
+    approvalStatus: request.auth.role === 'MASTER' ? 'APPROVED' : 'PENDING',
     accountingStatus: 'UNACCOUNTED',
     paymentStatus: 'UNPAID',
   });
 
+  // Puts the bill on the supplier's account, so it can be paid from there.
+  await vendorLedgerService.postBillToVendorLedger({ apInvoice: invoice, auth: request.auth });
+
   return response.status(201).json({ message: 'Accounts Payable invoice registered.', invoice });
+});
+
+const approveAPInvoice = asyncHandler(async (request, response) => {
+  const invoice = await APInvoice.findOneAndUpdate(
+    { organisationId: request.auth.organisationId, invoiceId: request.params.invoiceId, approvalStatus: 'PENDING' },
+    { $set: { approvalStatus: 'APPROVED' } },
+    { returnDocument: 'after' }
+  ).lean();
+  if (!invoice) throw new ApiError(409, 'INVOICE_NOT_PENDING', 'This bill is not waiting for approval.');
+  return response.status(200).json({ message: 'Bill approved.', invoice });
 });
 
 // 6. Payment Proposals & Runs
@@ -939,7 +977,7 @@ const createPaymentRun = asyncHandler(async (request, response) => {
   const totalAmountPaisa = invoices.reduce((sum, inv) => sum + inv.outstandingPaisa, 0);
 
   const count = await PaymentRun.countDocuments({ organisationId });
-  const paymentRunId = `PAY-RUN-2026-${String(count + 1).padStart(4, '0')}`;
+  const paymentRunId = `PAY-RUN-${getIstBusinessDate().slice(0, 4)}-${String(count + 1).padStart(4, '0')}`;
 
   const paymentRun = await PaymentRun.create({
     organisationId,
@@ -970,16 +1008,33 @@ const decidePaymentRun = asyncHandler(async (request, response) => {
     throw new ApiError(403, 'MAKER_CHECKER_VIOLATION', 'Preparer cannot approve their own payment proposal.');
   }
 
+  if (!['APPROVE', 'REJECT'].includes(decision)) {
+    throw new ApiError(400, 'VALIDATION_FAILED', 'Choose approve or reject.');
+  }
+  if (run.status !== 'PENDING_APPROVAL') {
+    throw new ApiError(409, 'PAYMENT_RUN_ALREADY_DECIDED', 'This payment run is already decided.');
+  }
+
   if (decision === 'APPROVE') {
+    // One payment per supplier, recorded on that supplier's account.
+    const invoices = await APInvoice.find({ organisationId, invoiceId: { $in: run.selectedInvoiceIds }, outstandingPayableAmountPaisa: { $gt: 0 } }).lean();
+    const bySupplier = new Map();
+    invoices.forEach((inv) => bySupplier.set(inv.vendorId, [...(bySupplier.get(inv.vendorId) || []), inv]));
+    for (const [vendorId, rows] of bySupplier) {
+      await vendorLedgerService.recordVendorPayment({
+        organisationId,
+        vendorId,
+        paymentAmountPaisa: rows.reduce((sum, inv) => sum + inv.outstandingPayableAmountPaisa, 0),
+        allocations: rows.map((inv) => ({ invoiceId: inv.invoiceId, amountPaisa: inv.outstandingPayableAmountPaisa })),
+        bankAccountId: run.bankAccountId,
+        idempotencyKey: `${run.paymentRunId}-${vendorId}`,
+        notes: `Payment run ${run.paymentRunId}`,
+        auth: request.auth,
+      });
+    }
     run.status = 'APPROVED';
     run.checkerUserId = userId;
     run.approvedAt = new Date();
-
-    // Mark associated invoices as scheduled/paid
-    await APInvoice.updateMany(
-      { organisationId, invoiceId: { $in: run.selectedInvoiceIds } },
-      { $set: { paymentStatus: 'PAID', paidPaisa: '$totalPaisa', outstandingPaisa: 0 } }
-    );
   } else {
     run.status = 'VOIDED';
   }
@@ -1034,7 +1089,7 @@ const recordCustomerReceipt = asyncHandler(async (request, response) => {
   const institutionalCreditService = require('../services/institutionalCreditService');
   const result = await institutionalCreditService.collectReceivableAtomic({
     organisationId,
-    cafeId: cafeId || request.auth.primaryCafeId || request.auth.assignedCafeIds?.[0] || 'ZC-0001',
+    cafeId: cafeId || request.auth.primaryCafeId || request.auth.assignedCafeIds?.[0] || null,
     receivableId,
     amountPaisa: effectiveAmountPaisa,
     paymentMethod,
@@ -1119,6 +1174,44 @@ const listMarketplaceSettlements = asyncHandler(async (request, response) => {
   return response.status(200).json({ settlements });
 });
 
+/** A payout statement typed in from Swiggy or Zomato. */
+const createMarketplaceSettlement = asyncHandler(async (request, response) => {
+  const { organisationId } = request.auth;
+  const { platform, cafeId, externalSettlementId, periodStart, periodEnd } = request.body;
+  if (!['ZOMATO', 'SWIGGY'].includes(platform) || !cafeId || !externalSettlementId || !periodStart || !periodEnd) {
+    throw new ApiError(400, 'VALIDATION_FAILED', 'Choose the app and café, and enter the statement number and dates.');
+  }
+  if (periodEnd < periodStart) throw new ApiError(400, 'VALIDATION_FAILED', 'The end date is before the start date.');
+  ensureCafeAccess(request, cafeId);
+  const amounts = {};
+  for (const key of ['grossSalesPaisa', 'discountsPaisa', 'commissionPaisa', 'platformFeesPaisa', 'taxWithheldPaisa']) {
+    const value = Math.round(Number(request.body[key]) || 0);
+    if (value < 0) throw new ApiError(400, 'VALIDATION_FAILED', 'Amounts cannot be negative.');
+    amounts[key] = value;
+  }
+  const netSettlementPaisa = amounts.grossSalesPaisa - amounts.discountsPaisa - amounts.commissionPaisa - amounts.platformFeesPaisa - amounts.taxWithheldPaisa;
+  if (amounts.grossSalesPaisa <= 0 || netSettlementPaisa < 0) {
+    throw new ApiError(400, 'VALIDATION_FAILED', 'Sales must be above zero, and the deductions cannot be more than the sales.');
+  }
+  const statementNumber = String(externalSettlementId).trim();
+  if (await MarketplaceSettlement.exists({ organisationId, platform, externalSettlementId: statementNumber })) {
+    throw new ApiError(409, 'SETTLEMENT_EXISTS', 'This statement is already entered.');
+  }
+  const settlement = await MarketplaceSettlement.create({
+    organisationId,
+    settlementId: `${platform}-${statementNumber}`.toUpperCase(),
+    platform,
+    externalSettlementId: statementNumber,
+    periodStart,
+    periodEnd,
+    cafeId: String(cafeId).trim().toUpperCase(),
+    ...amounts,
+    netSettlementPaisa,
+    status: 'EXPECTED',
+  });
+  return response.status(201).json({ message: 'Payout statement saved.', settlement });
+});
+
 const reconcileMarketplaceSettlement = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
   const { settlementId } = request.params;
@@ -1129,6 +1222,9 @@ const reconcileMarketplaceSettlement = asyncHandler(async (request, response) =>
     throw new ApiError(404, 'SETTLEMENT_NOT_FOUND', 'Marketplace settlement record not found.');
   }
 
+  const received = request.body.bankReceivedPaisa;
+  settlement.bankReceivedPaisa = received !== undefined ? Math.round(Number(received) || 0) : settlement.netSettlementPaisa;
+  settlement.variancePaisa = settlement.bankReceivedPaisa - settlement.netSettlementPaisa;
   settlement.status = 'RECONCILED';
   settlement.bankMatchReference = bankMatchReference || `MATCH-BANK-${Date.now()}`;
   await settlement.save();
@@ -1179,25 +1275,39 @@ const createBudget = asyncHandler(async (request, response) => {
     throw new ApiError(400, 'VALIDATION_FAILED', 'Category and budget amount are required.');
   }
 
-  const count = await BudgetPlan.countDocuments({ organisationId });
-  const budgetId = `BUD-${String(count + 1).padStart(4, '0')}`;
-
-  const plannedAmountPaisa = Math.round(Number(budget) * 100);
-  const plan = await BudgetPlan.create({
-    budgetId,
+  const scope = {
     organisationId,
     cafeId: cafeId ? cafeId.trim().toUpperCase() : null,
-    fiscalYear: fiscalYear || `FY${new Date().getFullYear()}-${String(new Date().getFullYear() + 1).slice(-2)}`,
-    periodType,
-    month: month ? Number(month) : null,
-    version: 1,
-    status: 'APPROVED',
-    lines: [{ category: String(category).trim().toUpperCase(), plannedAmountPaisa, notes: '' }],
-    totalPlannedPaisa: plannedAmountPaisa,
-    approvedByUserId: userId,
-    approvedAt: new Date(),
-    auditHistory: [{ action: 'CREATED', performedBy: userId, notes: 'Created via Finance workspace' }],
-  });
+    fiscalYear: fiscalYear || `FY${financeStatementsService.describePeriod().fiscalYear}`,
+  };
+  const line = { category: String(category).trim().toUpperCase(), plannedAmountPaisa: Math.round(Number(budget) * 100), notes: '' };
+  if (!(line.plannedAmountPaisa > 0)) throw new ApiError(400, 'VALIDATION_FAILED', 'Enter an amount above zero.');
+  const historyEntry = { action: 'CATEGORY_SET', performedBy: userId, notes: `${line.category} set to ${Number(budget)}` };
+
+  // One monthly plan per café and year holds every category, so setting a category again replaces it.
+  let plan = await BudgetPlan.findOne({ ...scope, periodType, month: month ? Number(month) : null, status: 'APPROVED', isLocked: { $ne: true } }).sort({ version: -1 });
+  if (plan) {
+    plan.lines = [...plan.lines.filter((row) => row.category !== line.category), line];
+    plan.totalPlannedPaisa = plan.lines.reduce((sum, row) => sum + row.plannedAmountPaisa, 0);
+    plan.auditHistory.push(historyEntry);
+    await plan.save();
+  } else {
+    const latest = await BudgetPlan.findOne(scope).sort({ version: -1 }).select('version').lean();
+    const count = await BudgetPlan.countDocuments({ organisationId });
+    plan = await BudgetPlan.create({
+      ...scope,
+      budgetId: `BUD-${String(count + 1).padStart(4, '0')}`,
+      periodType,
+      month: month ? Number(month) : null,
+      version: (latest?.version || 0) + 1,
+      status: 'APPROVED',
+      lines: [line],
+      totalPlannedPaisa: line.plannedAmountPaisa,
+      approvedByUserId: userId,
+      approvedAt: new Date(),
+      auditHistory: [historyEntry],
+    });
+  }
 
   return response.status(201).json({ message: 'Budget allocated.', budget: plan });
 });
@@ -1205,18 +1315,33 @@ const createBudget = asyncHandler(async (request, response) => {
 const getBudgetsAndAllocations = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
 
-  const plans = await BudgetPlan.find({ organisationId }).lean();
+  // The newest approved plan of each café counts. A yearly plan is spread over twelve months.
+  const currentMonth = Number(getIstBusinessDate().slice(5, 7));
+  const plans = (await BudgetPlan.find({
+    organisationId,
+    fiscalYear: `FY${financeStatementsService.describePeriod().fiscalYear}`,
+    status: { $in: ['APPROVED', 'LOCKED'] },
+  }).sort({ version: -1 }).lean()).filter((plan) => plan.periodType !== 'MONTHLY' || !plan.month || plan.month === currentMonth);
+  const newest = new Map();
+  plans
+    .sort((a, b) => Number(b.periodType === 'MONTHLY') - Number(a.periodType === 'MONTHLY') || b.version - a.version)
+    .forEach((plan) => { if (!newest.has(plan.cafeId)) newest.set(plan.cafeId, plan); });
   const budgetMap = {};
-  plans.forEach((plan) => {
+  newest.forEach((plan) => {
     (plan.lines || []).forEach((line) => {
-      const key = line.category;
-      if (!budgetMap[key]) budgetMap[key] = 0;
-      budgetMap[key] += Number(line.plannedAmountPaisa || 0);
+      const monthly = Number(line.plannedAmountPaisa || 0) / (plan.periodType === 'MONTHLY' ? 1 : 12);
+      budgetMap[line.category] = (budgetMap[line.category] || 0) + Math.round(monthly);
     });
   });
 
   const expenses = await Expense.aggregate([
-    { $match: { organisationId } },
+    {
+      $match: {
+        organisationId,
+        status: { $in: ['APPROVED', 'PAID', 'POSTED', 'CLOSED'] },
+        businessDate: { $gte: `${getIstBusinessDate().slice(0, 7)}-01`, $lte: getIstBusinessDate() },
+      },
+    },
     { $group: { _id: '$category', actualPaisa: { $sum: { $ifNull: ['$totalPaisa', { $multiply: ['$amount', 100] }] } } } },
   ]);
   const actualMap = {};
@@ -1239,36 +1364,23 @@ const getBudgetsAndAllocations = asyncHandler(async (request, response) => {
 });
 
 // 11. Tax & Statutory Review (GST & TDS)
-const getTaxReview = asyncHandler(async (request, response) => {
-  return response.status(200).json({
-    gstr1Readiness: { status: 'READY', outwardTaxablePaisa: 126000000, cgstPaisa: 3150000, sgstPaisa: 3150000, totalTaxPaisa: 6300000 },
-    gstr2bReconciliation: { totalInwardInvoices: 48, matchedCount: 46, mismatchCount: 2, itcEligiblePaisa: 4200000 },
-    tdsRegister: { totalDeductedPaisa: 380000, depositedPaisa: 380000, status: 'CURRENT' },
-  });
-});
+function monthFromQuery(request) {
+  const month = String(request.query?.month || '');
+  return financeStatementsService.describePeriod(/^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? `${month}-01` : undefined);
+}
+
+const getTaxReview = asyncHandler(async (request, response) => response.status(200).json(
+  await financeStatementsService.buildTaxReview({ organisationId: request.auth.organisationId, period: monthFromQuery(request) })
+));
 
 // 12. Period Close Workflow
 const getPeriodCloseStatus = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
-  const currentPeriod = await FinancialPeriod.findOne({ organisationId, status: 'OPEN' }).lean();
-
-  const closeChecklist = [
-    { task: 'POS & Billing Completeness', status: 'COMPLETED', blocker: false },
-    { task: 'Sales Audit & Revenue Assurance Cleared', status: 'COMPLETED', blocker: false },
-    { task: 'Expenses & Credit Ledger Posted', status: 'COMPLETED', blocker: false },
-    { task: 'Accounts Payable Invoices Accounted', status: 'COMPLETED', blocker: false },
-    { task: 'Bank Statements Reconciled', status: 'COMPLETED', blocker: false },
-    { task: 'Marketplace Settlements Matched', status: 'COMPLETED', blocker: false },
-    { task: 'Inventory Valuation Control Reconciled', status: 'COMPLETED', blocker: false },
-    { task: 'GST & Statutory Review Completed', status: 'COMPLETED', blocker: false },
-  ];
-
-  return response.status(200).json({
-    currentPeriod: currentPeriod || { periodId: 'FY2026-P05', periodName: 'August 2026', status: 'OPEN' },
-    closeChecklist,
-    readyToClose: true,
-    blockerCount: 0,
-  });
+  const [status, closedPeriods] = await Promise.all([
+    financeStatementsService.buildCloseStatus({ organisationId }),
+    FinancialPeriod.find({ organisationId, status: 'CLOSED' }).sort({ startDate: -1 }).limit(12).lean(),
+  ]);
+  return response.status(200).json({ ...status, closedPeriods });
 });
 
 const closeFinancialPeriod = asyncHandler(async (request, response) => {
@@ -1281,11 +1393,31 @@ const closeFinancialPeriod = asyncHandler(async (request, response) => {
     throw new ApiError(404, 'PERIOD_NOT_FOUND', 'Financial period not found.');
   }
 
+  if (period.status === 'CLOSED') {
+    throw new ApiError(409, 'PERIOD_ALREADY_CLOSED', 'This month is already closed.');
+  }
+
+  // The figures at the moment of closing, so later changes can be noticed.
+  let figures = null;
+  if (period.startDate && period.endDate) {
+    if (period.endDate >= getIstBusinessDate()) {
+      throw new ApiError(409, 'PERIOD_NOT_OVER', 'This month is not over yet. Close it after its last day.');
+    }
+    const { blockers } = await financeStatementsService.listCloseChecks({ organisationId, period });
+    if (blockers.length > 0) {
+      throw new ApiError(409, 'PERIOD_HAS_OPEN_WORK', `Finish this first: ${blockers.map((row) => `${row.task} (${row.detail})`).join(', ')}.`);
+    }
+    figures = await financeStatementsService.buildProfitAndLoss({ organisationId, from: period.startDate, to: period.endDate });
+  }
+
   period.status = 'CLOSED';
   period.closeSnapshot = {
     closedAt: new Date(),
     closedBy: userId,
-    trialBalanceHash: `TB-HASH-${Date.now()}`,
+    trialBalanceHash: crypto.createHash('sha256').update(JSON.stringify(figures || { periodId })).digest('hex'),
+    totalRevenuePaisa: figures?.revenue.totalRevenuePaisa || 0,
+    totalExpensePaisa: figures ? figures.costOfGoodsSold.totalCogsPaisa + figures.operatingExpenses.totalOpexPaisa : 0,
+    netResultPaisa: figures?.netOperatingProfitPaisa || 0,
     signOffNotes,
   };
   await period.save();
@@ -1323,52 +1455,9 @@ const reopenFinancialPeriod = asyncHandler(async (request, response) => {
 });
 
 // 13. Financial Statements
-const getFinancialStatements = asyncHandler(async (request, response) => {
-  const pnl = {
-    period: 'August 2026 (MTD)',
-    basis: 'Posted Accounting Ledger',
-    revenue: {
-      beverageSalesPaisa: 82000000,
-      foodSalesPaisa: 34000000,
-      retailMerchandisePaisa: 10000000,
-      totalRevenuePaisa: 126000000,
-    },
-    costOfGoodsSold: {
-      coffeeBeansPaisa: 22000000,
-      dairyFreshMilkPaisa: 11000000,
-      packagingPaisa: 7000000,
-      totalCogsPaisa: 40000000,
-    },
-    grossProfitPaisa: 86000000,
-    operatingExpenses: {
-      staffSalariesPaisa: 32000000,
-      storeRentUtilitiesPaisa: 18000000,
-      repairsMaintenancePaisa: 3500000,
-      marketingOpsPaisa: 4500000,
-      totalOpexPaisa: 58000000,
-    },
-    netOperatingProfitPaisa: 28000000,
-  };
-
-  const balanceSheet = {
-    asOf: getIstBusinessDate(),
-    assets: {
-      currentAssets: { cashAndBankPaisa: 45000000, accountsReceivablePaisa: 14000000, inventoryValuationPaisa: 28000000 },
-      nonCurrentAssets: { cafeEquipmentPaisa: 85000000, leaseholdImprovementsPaisa: 42000000 },
-      totalAssetsPaisa: 214000000,
-    },
-    liabilities: {
-      currentLiabilities: { accountsPayablePaisa: 38000000, statutoryTaxPayablePaisa: 6300000 },
-      totalLiabilitiesPaisa: 44300000,
-    },
-    equity: {
-      retainedEarningsPaisa: 169700000,
-      totalEquityPaisa: 169700000,
-    },
-  };
-
-  return response.status(200).json({ pnl, balanceSheet });
-});
+const getFinancialStatements = asyncHandler(async (request, response) => response.status(200).json(
+  await financeStatementsService.buildStatements({ organisationId: request.auth.organisationId, period: monthFromQuery(request) })
+));
 
 // 14. Finance Integrity Engine (18-point automated audit)
 const getFinanceIntegrity = asyncHandler(async (request, response) => {
@@ -2259,6 +2348,8 @@ module.exports = {
   getInstitutionalAccountStatement,
   updateInstitutionalCreditLimit,
   listMarketplaceSettlements,
+  createMarketplaceSettlement,
+  approveAPInvoice,
   reconcileMarketplaceSettlement,
   listBankAccounts,
   createBankAccount,

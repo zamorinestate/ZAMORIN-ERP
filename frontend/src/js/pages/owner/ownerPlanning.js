@@ -600,22 +600,22 @@ function openCreateBudgetModal() {
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
         <div>
           <label class="z-form-label" style="font-size:12px;font-weight:700;color:var(--text-muted,#94a3b8);">Sales Target (₹) *</label>
-          <input id="m-bdg-sales" type="number" value="5000000" class="z-input" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
+          <input placeholder="e.g. 5000000" id="m-bdg-sales" type="number" class="z-input" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
         </div>
         <div>
           <label class="z-form-label" style="font-size:12px;font-weight:700;color:var(--text-muted,#94a3b8);">Payroll Budget (₹) *</label>
-          <input id="m-bdg-payroll" type="number" value="1200000" class="z-input" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
+          <input placeholder="e.g. 1200000" id="m-bdg-payroll" type="number" class="z-input" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
         </div>
       </div>
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
         <div>
           <label class="z-form-label" style="font-size:12px;font-weight:700;color:var(--text-muted,#94a3b8);">Operating Expenses (₹)</label>
-          <input id="m-bdg-opex" type="number" value="800000" class="z-input" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
+          <input placeholder="e.g. 800000" id="m-bdg-opex" type="number" class="z-input" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
         </div>
         <div>
           <label class="z-form-label" style="font-size:12px;font-weight:700;color:var(--text-muted,#94a3b8);">Procurement / COGS (₹)</label>
-          <input id="m-bdg-proc" type="number" value="1600000" class="z-input" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
+          <input placeholder="e.g. 1600000" id="m-bdg-proc" type="number" class="z-input" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
         </div>
       </div>
 
@@ -790,7 +790,7 @@ function openCreateCapexModal() {
 
       <div>
         <label class="z-form-label" style="font-size:12px;font-weight:700;color:var(--text-muted,#94a3b8);">Estimated Cost (₹) *</label>
-        <input id="m-cpx-cost" type="number" value="350000" class="z-input" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
+        <input placeholder="e.g. 350000" id="m-cpx-cost" type="number" class="z-input" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
       </div>
 
       <div>

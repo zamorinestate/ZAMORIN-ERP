@@ -13,6 +13,15 @@ import { showToast, renderModuleErrorState, confirmAction } from '../../componen
 import { apiGet, apiPost, downloadFile } from '../../apiClient.js';
 import { navigate } from '../../router.js';
 
+
+/** The month that has just ended, which is the one being settled. */
+function lastMonth() {
+  const [year, month] = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }).split("-").map(Number);
+  const key = month === 1 ? `${year - 1}-12` : `${year}-${String(month - 1).padStart(2, "0")}`;
+  const end = new Date(Date.UTC(year, month - 1, 0)).getUTCDate();
+  return { key, start: `${key}-01`, end: `${key}-${end}` };
+}
+
 let activeTab = 'overview';
 let overviewData = null;
 let outletsList = [];
@@ -744,7 +753,7 @@ function showCreateOutletModal() {
           </div>
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Area (sq ft)</label>
-            <input type="number" id="out-area" class="z-input" value="120" style="width:100%;" />
+            <input placeholder="e.g. 120" type="number" id="out-area" class="z-input" style="width:100%;" />
           </div>
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:18px;">
@@ -1080,11 +1089,11 @@ function showCreateAgreementModal() {
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Share Percentage (%) *</label>
-            <input type="number" step="0.1" id="agr-share" class="z-input" required value="12.0" style="width:100%; font-family:var(--font-mono, monospace);" />
+            <input placeholder="e.g. 12.0" type="number" step="0.1" id="agr-share" class="z-input" required style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Monthly MG (₹)</label>
-            <input type="number" step="100" id="agr-mg" class="z-input" value="45000" style="width:100%; font-family:var(--font-mono, monospace);" />
+            <input placeholder="e.g. 45000" type="number" step="100" id="agr-mg" class="z-input" style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
         </div>
         <div style="margin-bottom:18px;">
@@ -1333,16 +1342,16 @@ function showSubmitSalesModal() {
         </div>
         <div style="margin-bottom:14px;">
           <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Gross Sales (₹) *</label>
-          <input type="number" step="0.01" id="ss-gross" class="z-input" required placeholder="50000.00" value="75000.00" style="width:100%; font-family:var(--font-mono, monospace);" />
+          <input type="number" step="0.01" id="ss-gross" class="z-input" required placeholder="50000.00" style="width:100%; font-family:var(--font-mono, monospace);" />
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:18px;">
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Discounts / Returns (₹)</label>
-            <input type="number" step="0.01" id="ss-disc" class="z-input" value="0.00" style="width:100%; font-family:var(--font-mono, monospace);" />
+            <input placeholder="e.g. 0.00" type="number" step="0.01" id="ss-disc" class="z-input" style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">GST / Tax (₹)</label>
-            <input type="number" step="0.01" id="ss-gst" class="z-input" value="3750.00" style="width:100%; font-family:var(--font-mono, monospace);" />
+            <input placeholder="e.g. 3750.00" type="number" step="0.01" id="ss-gst" class="z-input" style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px; padding-top:14px; border-top:1px solid var(--line);">
@@ -1522,11 +1531,11 @@ function showSimulateSettlementModal() {
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:18px;">
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Period Start *</label>
-            <input type="date" id="sim-start" class="z-input" required value="2026-08-01" style="width:100%; font-family:var(--font-mono, monospace);" />
+            <input type="date" id="sim-start" class="z-input" required value="${lastMonth().start}" style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Period End *</label>
-            <input type="date" id="sim-end" class="z-input" required value="2026-08-31" style="width:100%; font-family:var(--font-mono, monospace);" />
+            <input type="date" id="sim-end" class="z-input" required value="${lastMonth().end}" style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px; padding-top:14px; border-top:1px solid var(--line);">
@@ -1618,16 +1627,16 @@ function showCreateSettlementModal() {
         </div>
         <div style="margin-bottom:14px;">
           <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Period Key * (e.g. 2026-08)</label>
-          <input type="text" id="st-key" class="z-input" required value="2026-08" style="width:100%; font-family:var(--font-mono, monospace);" />
+          <input type="text" id="st-key" class="z-input" required value="${lastMonth().key}" style="width:100%; font-family:var(--font-mono, monospace);" />
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:18px;">
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Period Start *</label>
-            <input type="date" id="st-start" class="z-input" required value="2026-08-01" style="width:100%; font-family:var(--font-mono, monospace);" />
+            <input type="date" id="st-start" class="z-input" required value="${lastMonth().start}" style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Period End *</label>
-            <input type="date" id="st-end" class="z-input" required value="2026-08-31" style="width:100%; font-family:var(--font-mono, monospace);" />
+            <input type="date" id="st-end" class="z-input" required value="${lastMonth().end}" style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px; padding-top:14px; border-top:1px solid var(--line);">
@@ -1762,7 +1771,7 @@ function showRecordPaymentModal() {
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Amount (₹) *</label>
-            <input type="number" step="0.01" id="pay-amount" class="z-input" required placeholder="50000.00" value="58200.00" style="width:100%; font-family:var(--font-mono, monospace);" />
+            <input type="number" step="0.01" id="pay-amount" class="z-input" required placeholder="50000.00" style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Payment Mode</label>
@@ -1776,7 +1785,7 @@ function showRecordPaymentModal() {
         </div>
         <div style="margin-bottom:18px;">
           <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">UTR / Transaction Reference</label>
-          <input type="text" id="pay-utr" class="z-input" placeholder="e.g. UTR-2026-0814-9901" value="UTR-2026-0814-9901" style="width:100%; font-family:var(--font-mono, monospace);" />
+          <input type="text" id="pay-utr" class="z-input" placeholder="e.g. UTR-2026-0814-9901" style="width:100%; font-family:var(--font-mono, monospace);" />
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px; padding-top:14px; border-top:1px solid var(--line);">
           <button type="button" class="z-btn z-btn-secondary" id="btn-cancel-modal">Cancel</button>
@@ -1914,16 +1923,16 @@ function showLogRecoveryModal() {
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:14px;">
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Period Key *</label>
-            <input type="text" id="rec-period" class="z-input" value="2026-08" required style="width:100%; font-family:var(--font-mono, monospace);" />
+            <input type="text" id="rec-period" class="z-input" value="${lastMonth().key}" required style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Units Consumed</label>
-            <input type="number" step="0.1" id="rec-units" class="z-input" value="120" style="width:100%; font-family:var(--font-mono, monospace);" />
+            <input placeholder="e.g. 120" type="number" step="0.1" id="rec-units" class="z-input" style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
         </div>
         <div style="margin-bottom:18px;">
           <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Charge Amount (₹) *</label>
-          <input type="number" step="0.01" id="rec-amount" class="z-input" required value="1440.00" style="width:100%; font-family:var(--font-mono, monospace);" />
+          <input placeholder="e.g. 1440.00" type="number" step="0.01" id="rec-amount" class="z-input" required style="width:100%; font-family:var(--font-mono, monospace);" />
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px; padding-top:14px; border-top:1px solid var(--line);">
           <button type="button" class="z-btn z-btn-secondary" id="btn-cancel-modal">Cancel</button>
@@ -2098,11 +2107,11 @@ function showRecordDepositModal() {
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:18px;">
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Deposit Amount (₹) *</label>
-            <input type="number" step="100" id="dep-amount" class="z-input" required value="100000" style="width:100%; font-family:var(--font-mono, monospace);" />
+            <input placeholder="e.g. 100000" type="number" step="100" id="dep-amount" class="z-input" required style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Holding Bank Account</label>
-            <input type="text" id="dep-bank" class="z-input" value="Escrow Account #9921" style="width:100%;" />
+            <input placeholder="e.g. Escrow Account #9921" type="text" id="dep-bank" class="z-input" style="width:100%;" />
           </div>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px; padding-top:14px; border-top:1px solid var(--line);">
@@ -2177,12 +2186,12 @@ function showAddDisputeModal() {
           </div>
           <div>
             <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Disputed Amount (₹)</label>
-            <input type="number" step="0.01" id="disp-amount" class="z-input" value="12500" style="width:100%; font-family:var(--font-mono, monospace);" />
+            <input placeholder="e.g. 12500" type="number" step="0.01" id="disp-amount" class="z-input" style="width:100%; font-family:var(--font-mono, monospace);" />
           </div>
         </div>
         <div style="margin-bottom:18px;">
           <label style="display:block; font-size:12px; font-weight:700; margin-bottom:5px; color:var(--ink);">Reason / Summary *</label>
-          <textarea id="disp-reason" class="z-input" required rows="2" style="width:100%; resize:none;">Audit variance detected between register audit and POS returns.</textarea>
+          <textarea id="disp-reason" class="z-input" required rows="2" style="width:100%; resize:none;"></textarea>
         </div>
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:20px; padding-top:14px; border-top:1px solid var(--line);">
           <button type="button" class="z-btn z-btn-secondary" id="btn-cancel-modal">Cancel</button>

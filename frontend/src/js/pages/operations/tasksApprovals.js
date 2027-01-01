@@ -1691,7 +1691,7 @@ function openSubmitEvidenceModal(task, root) {
 
         <div>
           <label class="z-form-label" style="font-weight:700;font-size:12px;margin-bottom:4px;display:block;">Photo Proof (Filename / URL)</label>
-          <input type="text" id="ev-photo-url" class="z-input" placeholder="e.g. https://storage.local/evidence/opening-sanitisation.jpg" value="evidence-photo-${task.taskId}.jpg" style="width:100%;box-sizing:border-box;" />
+          <input type="text" id="ev-photo-url" class="z-input" placeholder="e.g. https://storage.local/evidence/opening-sanitisation.jpg" style="width:100%;box-sizing:border-box;" />
         </div>
 
         <div style="background:var(--surface-sunken);padding:10px 12px;border-radius:6px;border:1px solid var(--line);">
@@ -1702,14 +1702,14 @@ function openSubmitEvidenceModal(task, root) {
           <div style="grid-template-columns:1fr 1fr;gap:8px;display:grid;">
             <div>
               <label style="font-size:11px;color:var(--muted);display:block;">Latitude</label>
-              <input type="number" step="any" id="ev-lat" class="z-input input-sm" placeholder="11.2588" value="11.2588" style="width:100%;box-sizing:border-box;" />
+              <input type="number" step="any" id="ev-lat" class="z-input input-sm" style="width:100%;box-sizing:border-box;" />
             </div>
             <div>
               <label style="font-size:11px;color:var(--muted);display:block;">Longitude</label>
-              <input type="number" step="any" id="ev-lng" class="z-input input-sm" placeholder="75.7804" value="75.7804" style="width:100%;box-sizing:border-box;" />
+              <input type="number" step="any" id="ev-lng" class="z-input input-sm" style="width:100%;box-sizing:border-box;" />
             </div>
           </div>
-          <div id="ev-gps-status" style="font-size:11px;color:var(--muted);margin-top:4px;">Coordinates captured for site geofence validation.</div>
+          <div id="ev-gps-status" style="font-size:11px;color:var(--muted);margin-top:4px;">No location added yet.</div>
         </div>
 
         <div>

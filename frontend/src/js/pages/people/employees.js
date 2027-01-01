@@ -1537,12 +1537,12 @@ function openAssignTrainingModal() {
         </div>
         <div>
           <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Training Module Title *</label>
-          <input type="text" id="at-title" required value="FoSTaC Food Safety &amp; Hygiene Standards" style="width:100%; padding:8px 12px; border:1px solid rgba(0,0,0,0.15); border-radius:6px; font-size:13px;" />
+          <input placeholder="e.g. FoSTaC Food Safety &amp; Hygiene Standards" type="text" id="at-title" required style="width:100%; padding:8px 12px; border:1px solid rgba(0,0,0,0.15); border-radius:6px; font-size:13px;" />
         </div>
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
           <div>
             <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Training Provider</label>
-            <input type="text" id="at-provider" value="Zamorin Academy" style="width:100%; padding:8px 12px; border:1px solid rgba(0,0,0,0.15); border-radius:6px; font-size:13px;" />
+            <input placeholder="e.g. Zamorin Academy" type="text" id="at-provider" style="width:100%; padding:8px 12px; border:1px solid rgba(0,0,0,0.15); border-radius:6px; font-size:13px;" />
           </div>
           <div>
             <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Due Date *</label>
@@ -1780,7 +1780,7 @@ function openLetterGeneratorModal() {
         </div>
         <div>
           <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Document Title *</label>
-          <input type="text" id="gl-doc-name" required value="Employment Verification Certificate" style="width:100%; padding:8px 12px; border:1px solid rgba(0,0,0,0.15); border-radius:6px; font-size:13px;" />
+          <input placeholder="e.g. Employment Verification Certificate" type="text" id="gl-doc-name" required style="width:100%; padding:8px 12px; border:1px solid rgba(0,0,0,0.15); border-radius:6px; font-size:13px;" />
         </div>
 
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
@@ -1883,7 +1883,7 @@ export function openOnboardEmployeeModal() {
             </div>
             <div>
               <label style="font-size:11.5px; font-weight:600; display:block; margin-bottom:4px;">Designation</label>
-              <input type="text" id="oe-desig" value="Junior Barista" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px;" />
+              <input placeholder="e.g. Junior Barista" type="text" id="oe-desig" style="width:100%; padding:8px 10px; border:1px solid #cbd5e1; border-radius:6px; font-size:12.5px;" />
             </div>
             <div>
               <label style="font-size:11.5px; font-weight:600; display:block; margin-bottom:4px;">System Role</label>

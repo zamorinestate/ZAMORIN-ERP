@@ -745,7 +745,7 @@ function openLogFindingModal() {
     <div style="display:flex;flex-direction:column;gap:14px;">
       <div>
         <label class="z-form-label" style="font-size:12px;font-weight:700;color:var(--text-muted,#94a3b8);">Audit Reference ID *</label>
-        <input id="m-fnd-audit-id" type="text" class="z-input" value="AUD-0001" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
+        <input placeholder="e.g. AUD-0001" id="m-fnd-audit-id" type="text" class="z-input" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
       </div>
 
       <div>

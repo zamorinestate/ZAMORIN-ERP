@@ -895,7 +895,7 @@ function openNewOrderWizard(root) {
         </div>
         <div class="z-field">
           <label class="z-form-label" style="font-weight:600;font-size:12.5px;">Service Time Window</label>
-          <input type="text" id="dept-window" class="z-input" value="10:00 - 10:30 AM" />
+          <input placeholder="e.g. 10:00 - 10:30 AM" type="text" id="dept-window" class="z-input" />
         </div>
         <div class="z-field">
           <label class="z-form-label" style="font-weight:600;font-size:12.5px;">Estimated Headcount *</label>
@@ -1068,7 +1068,7 @@ function openConvertQuoteModal(quoteId, root) {
         </div>
         <div class="z-field">
           <label class="z-form-label" style="font-weight:600;font-size:12.5px;">Promised Time Window *</label>
-          <input type="text" id="convert-window" class="z-input" value="10:00 - 10:30 AM" required />
+          <input placeholder="e.g. 10:00 - 10:30 AM" type="text" id="convert-window" class="z-input" required />
         </div>
         <div class="z-field">
           <label class="z-form-label" style="font-weight:600;font-size:12.5px;">Café Location *</label>
@@ -1152,7 +1152,7 @@ function openAddInstitutionModal(root) {
         </div>
         <div class="z-field">
           <label class="z-form-label" style="font-weight:600;font-size:12.5px;">Approved Credit Limit (₹) *</label>
-          <input type="number" id="inst-credit-limit" class="z-input" min="10000" step="5000" value="150000" required />
+          <input placeholder="e.g. 150000" type="number" id="inst-credit-limit" class="z-input" min="10000" step="5000" required />
         </div>
         <div class="z-field">
           <label class="z-form-label" style="font-weight:600;font-size:12.5px;">Billing Cycle &amp; Terms *</label>

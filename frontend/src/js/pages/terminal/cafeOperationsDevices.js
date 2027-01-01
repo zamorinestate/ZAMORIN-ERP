@@ -162,7 +162,7 @@ function openPrepLabelStudioModal() {
           <div style="display:grid; grid-template-columns:1.5fr 1fr; gap:12px;">
             <div>
               <label style="font-weight:700; display:block; margin-bottom:3px;">Item / Preparation Name *</label>
-              <input type="text" id="label-item-name" class="z-input" value="Cold Brew Concentrate (Single Origin)" style="width:100%; box-sizing:border-box; font-size:12.5px; font-weight:700;" />
+              <input placeholder="e.g. Cold Brew Concentrate (Single Origin)" type="text" id="label-item-name" class="z-input" style="width:100%; box-sizing:border-box; font-size:12.5px; font-weight:700;" />
             </div>
             <div>
               <label style="font-weight:700; display:block; margin-bottom:3px;">Batch Number *</label>
@@ -186,18 +186,18 @@ function openPrepLabelStudioModal() {
             </div>
             <div>
               <label style="font-weight:700; display:block; margin-bottom:3px;">Net Weight / Vol</label>
-              <input type="text" id="label-net-wt" class="z-input" value="500 ml" style="width:100%; box-sizing:border-box; font-size:12px;" />
+              <input placeholder="e.g. 500 ml" type="text" id="label-net-wt" class="z-input" style="width:100%; box-sizing:border-box; font-size:12px;" />
             </div>
           </div>
 
           <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
             <div>
               <label style="font-weight:700; display:block; margin-bottom:3px;">Retail MRP (₹)</label>
-              <input type="number" id="label-mrp" class="z-input" value="380" min="0" style="width:100%; box-sizing:border-box; font-size:12px; font-weight:700;" />
+              <input placeholder="e.g. 380" type="number" id="label-mrp" class="z-input" min="0" style="width:100%; box-sizing:border-box; font-size:12px; font-weight:700;" />
             </div>
             <div>
               <label style="font-weight:700; display:block; margin-bottom:3px;">Prepared By Station / Person</label>
-              <input type="text" id="label-prep-by" class="z-input" value="Artisanal Roastery Lab" style="width:100%; box-sizing:border-box; font-size:12px;" />
+              <input placeholder="e.g. Artisanal Roastery Lab" type="text" id="label-prep-by" class="z-input" style="width:100%; box-sizing:border-box; font-size:12px;" />
             </div>
           </div>
 

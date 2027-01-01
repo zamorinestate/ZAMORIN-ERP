@@ -176,14 +176,29 @@ class OwnerMenuPricingService {
     }).lean();
     const evaluatedItems = [];
 
+    // Units really sold in the last 30 days, from paid bills.
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const soldRows = await Bill.aggregate([
+      {
+        $match: {
+          organisationId: String(organisationId),
+          ...(cafeId ? { cafeId: String(cafeId).trim().toUpperCase() } : {}),
+          createdAt: { $gte: since },
+          status: { $in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
+        },
+      },
+      { $unwind: '$lineItems' },
+      { $group: { _id: '$lineItems.menuItemId', units: { $sum: '$lineItems.quantity' } } },
+    ]);
+    const unitsById = new Map((soldRows || []).map((row) => [row._id, row.units]));
+
     let totalUnitsSoldAllItems = 0;
     let totalContributionAllItems = 0;
     let validItemsWithCostCount = 0;
 
     for (const item of menuItems) {
       const econ = await this.getItemEconomics(organisationId, item._id, cafeId);
-      // Mock or aggregated units sold from bill history
-      const unitsSold = item.unitsSoldLast30Days || Math.floor(Math.random() * 100) + 10;
+      const unitsSold = unitsById.get(String(item.menuItemId || item._id).toUpperCase()) || 0;
       totalUnitsSoldAllItems += unitsSold;
 
       if (econ.isCostAvailable && econ.contributionAmount !== null) {

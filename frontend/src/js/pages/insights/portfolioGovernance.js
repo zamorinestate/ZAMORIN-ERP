@@ -390,7 +390,7 @@ function renderScenariosTab() {
 
           <div>
             <label style="font-size:12px;color:var(--text-muted,var(--mute,#64748b));display:block;margin-bottom:4px;">Scenario Title</label>
-            <input id="p18-scn-name" type="text" class="z-input" value="Q4 Festive Expansion +15%" style="width:100%;padding:8px 10px;background:var(--surface-2,#f8fafc);border:1px solid var(--border-color,var(--line,#e2e8f0));color:var(--text-primary,var(--ink,#0f172a));border-radius:6px;font-size:13px;" />
+            <input placeholder="e.g. Q4 Festive Expansion +15%" id="p18-scn-name" type="text" class="z-input" style="width:100%;padding:8px 10px;background:var(--surface-2,#f8fafc);border:1px solid var(--border-color,var(--line,#e2e8f0));color:var(--text-primary,var(--ink,#0f172a));border-radius:6px;font-size:13px;" />
           </div>
 
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">

@@ -4972,7 +4972,7 @@ function openRegisterModal(root) {
             <p style="color:var(--muted);margin-bottom:10px;">No register currently open for this terminal.</p>
             <div>
               <label style="font-weight:700;display:block;margin-bottom:3px;text-align:left;">Opening Float (₹)</label>
-              <input type="number" id="opening-float-input" class="z-input" value="2000" style="font-size:13px;font-weight:700;margin-bottom:10px;" />
+              <input placeholder="e.g. 2000" type="number" id="opening-float-input" class="z-input" style="font-size:13px;font-weight:700;margin-bottom:10px;" />
             </div>
           </div>
         `}
@@ -4982,11 +4982,13 @@ function openRegisterModal(root) {
     cancelLabel: "Cancel",
     onSave: async () => {
       if (activeRegisterSession) {
-        const counted = Number(document.querySelector("#counted-cash-input")?.value) || 0;
+        const countedText = document.querySelector("#counted-cash-input")?.value ?? "";
+        const counted = Number(countedText);
+        if (countedText === "" || !(counted >= 0)) { showToast("Count the drawer and enter the amount first.", "error"); return false; }
         try {
           const res = await apiPost("/bills/register/session/close", {
             registerSessionId: activeRegisterSession.registerSessionId,
-            countedCashPaisa: counted * 100,
+            countedCashPaisa: Math.round(counted * 100),
             closingDeclarationNote: "Certified physical drawer count by cashier.",
           });
           activeRegisterSession = null;
@@ -4997,7 +4999,9 @@ function openRegisterModal(root) {
           return false;
         }
       } else {
-        const floatVal = Number(document.querySelector("#opening-float-input")?.value) || 0;
+        const floatText = document.querySelector("#opening-float-input")?.value ?? "";
+        const floatVal = Number(floatText);
+        if (floatText === "" || !(floatVal >= 0)) { showToast("Enter the cash in the drawer. Enter 0 if it is empty.", "error"); return false; }
         const cafeId = resolvePosCafeId();
         if (!cafeId) {
           showToast("Select a café before opening the register.", "danger");

@@ -45,7 +45,7 @@ export function renderCallCenter(subroute) {
 
           <div>
             <label style="display:block; font-size:12px; color:#94A3B8; margin-bottom:4px;">Customer Name</label>
-            <input id="input-caller-name" type="text" value="Amina Farooq" style="width:100%; box-sizing:border-box; background:#1E293B; border:1px solid #334155; border-radius:6px; color:#FFF; padding:8px 12px; font-size:13px;" />
+            <input placeholder="e.g. Amina Farooq" id="input-caller-name" type="text" style="width:100%; box-sizing:border-box; background:#1E293B; border:1px solid #334155; border-radius:6px; color:#FFF; padding:8px 12px; font-size:13px;" />
           </div>
 
           <div>

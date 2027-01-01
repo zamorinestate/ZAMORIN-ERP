@@ -49,6 +49,29 @@ function assertCafeAccess(request, cafeId) {
   }
 }
 
+/**
+ * Café filter for list screens. The Master and the owner may see every café;
+ * anybody else only ever sees the cafés they are assigned to.
+ */
+function cafeScopeFilter(request, cafeId) {
+  const wanted = String(cafeId || '').trim().toUpperCase();
+  if (wanted && wanted !== 'ALL') {
+    assertCafeAccess(request, wanted);
+    return { cafeId: wanted };
+  }
+  if (['MASTER', 'OWNER'].includes(request.auth.role)) return {};
+  return { cafeId: { $in: (request.auth.assignedCafeIds || []).map((id) => String(id).trim().toUpperCase()) } };
+}
+
+/** Adds the item's name and unit, so screens never have to show a bare code. */
+async function withItemNames(organisationId, rows) {
+  const ids = [...new Set(rows.map((row) => row.itemId).filter(Boolean))];
+  if (!ids.length) return rows;
+  const items = await GlobalInventoryItem.find({ organisationId, itemId: { $in: ids } }).select('itemId name baseUnit').lean();
+  const byId = new Map((items || []).map((item) => [item.itemId, item]));
+  return rows.map((row) => ({ ...row, itemName: byId.get(row.itemId)?.name || row.itemId, baseUnit: byId.get(row.itemId)?.baseUnit || row.baseUnit || '' }));
+}
+
 // 1. Overview Command Centre & Multi-Café Heatmap
 const getInventoryOverview = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
@@ -167,9 +190,9 @@ const getItem = asyncHandler(async (request, response) => {
     throw new ApiError(404, 'ITEM_NOT_FOUND', `Global inventory item ${itemId} not found.`);
   }
 
-  const cafeConfigs = await CafeInventoryConfig.find({ organisationId, itemId }).lean();
-  const lots = await InventoryLot.find({ organisationId, itemId, status: { $ne: 'DEPLETED' } }).lean();
-  const recentMovements = await StockMovement.find({ organisationId, itemId }).sort({ performedAt: -1 }).limit(20).lean();
+  const cafeConfigs = await CafeInventoryConfig.find({ organisationId, itemId, ...cafeScopeFilter(request) }).lean();
+  const lots = await InventoryLot.find({ organisationId, itemId, ...cafeScopeFilter(request), status: { $ne: 'DEPLETED' } }).lean();
+  const recentMovements = await StockMovement.find({ organisationId, itemId, ...cafeScopeFilter(request) }).sort({ performedAt: -1 }).limit(20).lean();
 
   return response.status(200).json({
     item,
@@ -666,15 +689,12 @@ const listMovements = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
   const { cafeId, itemId, movementType } = request.query;
 
-  if (cafeId) assertCafeAccess(request, cafeId);
-
-  const filter = { organisationId };
-  if (cafeId) filter.cafeId = cafeId.trim().toUpperCase();
+  const filter = { organisationId, ...cafeScopeFilter(request, cafeId) };
   if (itemId) filter.itemId = itemId.trim().toUpperCase();
   if (movementType) filter.movementType = movementType;
 
   const movements = await StockMovement.find(filter).sort({ performedAt: -1 }).limit(100).lean();
-  return response.status(200).json({ movements });
+  return response.status(200).json({ movements: await withItemNames(organisationId, movements) });
 });
 
 // 5. Receiving & Put-Away
@@ -759,13 +779,11 @@ const listTransfers = asyncHandler(async (request, response) => {
 
   const filter = { organisationId };
   if (status) filter.status = status;
-  if (cafeId) {
-    const c = cafeId.trim().toUpperCase();
-    filter.$or = [{ sourceCafeId: c }, { destCafeId: c }];
-  }
+  const scope = cafeScopeFilter(request, cafeId).cafeId;
+  if (scope) filter.$or = [{ sourceCafeId: scope }, { destCafeId: scope }];
 
   const transfers = await StockTransfer.find(filter).sort({ createdAt: -1 }).lean();
-  return response.status(200).json({ transfers });
+  return response.status(200).json({ transfers: await withItemNames(organisationId, transfers) });
 });
 
 const createTransfer = asyncHandler(async (request, response) => {
@@ -1052,26 +1070,18 @@ const listLots = asyncHandler(async (request, response) => {
   const { cafeId, itemId } = request.query;
 
   const filter = { organisationId, status: { $ne: 'DEPLETED' } };
-  if (cafeId && cafeId !== 'ALL') {
-    assertCafeAccess(request, cafeId);
-    filter.cafeId = cafeId.trim().toUpperCase();
-  } else if (request.auth.role !== 'MASTER') {
-    filter.cafeId = { $in: (request.auth.assignedCafeIds || []).map((id) => String(id).trim().toUpperCase()) };
-  }
+  Object.assign(filter, cafeScopeFilter(request, cafeId));
   if (itemId) filter.itemId = itemId.trim().toUpperCase();
 
   const lots = await InventoryLot.find(filter).sort({ expiryDate: 1 }).lean();
-  return response.status(200).json({ lots });
+  return response.status(200).json({ lots: await withItemNames(organisationId, lots) });
 });
 
 const getExpirySchedule = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
   const todayStr = new Date().toISOString().slice(0, 10);
 
-  const filter = { organisationId, status: 'AVAILABLE' };
-  if (request.auth.role !== 'MASTER') {
-    filter.cafeId = { $in: (request.auth.assignedCafeIds || []).map((id) => String(id).trim().toUpperCase()) };
-  }
+  const filter = { organisationId, status: 'AVAILABLE', ...cafeScopeFilter(request, request.query?.cafeId) };
   const lots = await InventoryLot.find(filter).sort({ expiryDate: 1 }).limit(2000).lean();
   return response.status(200).json({
     today: todayStr,
@@ -1238,12 +1248,7 @@ const listIncomingInspections = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
   const { cafeId, itemId, limit = 50 } = request.query || {};
 
-  const filter = { organisationId };
-  if (cafeId) {
-    const cleanCafe = cafeId.trim().toUpperCase();
-    assertCafeAccess(request, cleanCafe);
-    filter.cafeId = cleanCafe;
-  }
+  const filter = { organisationId, ...cafeScopeFilter(request, cafeId) };
   if (itemId) filter.itemId = itemId.trim().toUpperCase();
 
   const inspections = await IncomingInspection.find(filter)
@@ -1355,11 +1360,13 @@ const getFefoAlerts = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
   const { cafeId, thresholdDays = 7, businessDate } = request.query || {};
 
-  if (cafeId) assertCafeAccess(request, cafeId);
+  const scopedCafe = cafeId || resolveEffectiveCafeScope(request);
+  if (!scopedCafe || scopedCafe === 'ALL') throw new ApiError(400, 'CAFE_ID_REQUIRED', 'Choose a café first.');
+  assertCafeAccess(request, scopedCafe);
 
   const alerts = await FefoService.getExpiryAlerts({
     organisationId,
-    cafeId: cafeId ? cafeId.trim().toUpperCase() : 'CAFE-001',
+    cafeId: String(scopedCafe).trim().toUpperCase(),
     thresholdDays: Number(thresholdDays),
     businessDate,
   });
@@ -1427,6 +1434,17 @@ const triggerReplenishmentEvaluation = asyncHandler(async (request, response) =>
 
   if (role !== 'MASTER' && role !== 'CAFE_ADMIN') {
     throw new ApiError(403, 'AUTHORIZATION_DENIED', 'Unauthorized to trigger replenishment evaluation.');
+  }
+
+  if (role === 'MASTER' && cafeId === 'ALL' && !itemId) {
+    const cafes = await Cafe.find({ organisationId, status: 'ACTIVE' }).select('cafeId').limit(200).lean();
+    const sweepReports = [];
+    for (const cafe of cafes) {
+      sweepReports.push(await ReplenishmentRecommendationService.sweepCafe({
+        organisationId: organisationId.trim().toUpperCase(), cafeId: cafe.cafeId, actorId: userId || 'SYSTEM',
+      }));
+    }
+    return response.status(200).json({ success: true, sweepReports });
   }
 
   if (!cafeId) {
@@ -1498,7 +1516,7 @@ const listCycleCounts = asyncHandler(async (request, response) => {
   const { cafeId } = request.query;
 
   const filter = { organisationId };
-  if (cafeId) filter.cafeId = cafeId.trim().toUpperCase();
+  Object.assign(filter, cafeScopeFilter(request, cafeId));
 
   const rawCounts = await InventoryCycleCount.find(filter).sort({ createdAt: -1 }).lean();
   const isMaster = request.auth.role === 'MASTER' && Boolean(request.auth.isPrimaryMaster);
@@ -1758,6 +1776,17 @@ const ALLOWED_WASTAGE_REASONS = [
 ];
 
 // 11. Wastage & Adjustments (F041 / F173-F177)
+const listWastage = asyncHandler(async (request, response) => {
+  const filter = { organisationId: request.auth.organisationId, ...cafeScopeFilter(request, request.query?.cafeId) };
+  const records = await WastageRecord.find(filter).sort({ createdAt: -1 }).limit(100).lean();
+  const items = await GlobalInventoryItem.find({ organisationId: filter.organisationId, itemId: { $in: records.map((r) => r.itemId) } })
+    .select('itemId name baseUnit').lean();
+  const itemById = new Map(items.map((item) => [item.itemId, item]));
+  return response.status(200).json({
+    wastage: records.map((r) => ({ ...r, itemName: itemById.get(r.itemId)?.name || r.itemId, baseUnit: itemById.get(r.itemId)?.baseUnit || '' })),
+  });
+});
+
 const recordWastage = asyncHandler(async (request, response) => {
   const { organisationId, userId } = request.auth;
   const { cafeId, itemId, menuItemId, lotId, quantity, reasonCode, notes, evidenceFileId } = request.body;
@@ -1976,7 +2005,7 @@ const getInventoryIntegrity = asyncHandler(async (request, response) => {
 
   return response.status(200).json({
     status: issues.some((i) => i.severity === 'CRITICAL') ? 'CRITICAL' : issues.length > 0 ? 'WARNING' : 'HEALTHY',
-    checksEvaluated: 16,
+    checksEvaluated: 4,
     issuesFound: issues.length,
     issues,
   });
@@ -1991,10 +2020,10 @@ const listReservations = asyncHandler(async (request, response) => {
 
   const filter = { organisationId };
   if (status) filter.status = status;
-  if (cafeId) filter.cafeId = cafeId.trim().toUpperCase();
+  Object.assign(filter, cafeScopeFilter(request, cafeId));
 
   const reservations = await InventoryReservation.find(filter).sort({ createdAt: -1 }).lean();
-  return response.status(200).json({ reservations });
+  return response.status(200).json({ reservations: await withItemNames(organisationId, reservations) });
 });
 
 const createReservation = asyncHandler(async (request, response) => {
@@ -2119,11 +2148,11 @@ const getItem360 = asyncHandler(async (request, response) => {
   }
   const item = rawItem.toObject ? rawItem.toObject() : rawItem;
 
-  const cafeConfigs = await CafeInventoryConfig.find({ organisationId, itemId: item.itemId }).lean();
-  const lots = await InventoryLot.find({ organisationId, itemId: item.itemId, status: { $ne: 'DEPLETED' } }).lean();
-  const recentMovements = await StockMovement.find({ organisationId, itemId: item.itemId }).sort({ performedAt: -1 }).limit(30).lean();
-  const reservations = await InventoryReservation.find({ organisationId, itemId: item.itemId, status: 'ACTIVE' }).lean();
-  const wastage = await WastageRecord.find({ organisationId, itemId: item.itemId }).sort({ createdAt: -1 }).limit(10).lean();
+  const cafeConfigs = await CafeInventoryConfig.find({ organisationId, ...cafeScopeFilter(request), itemId: item.itemId }).lean();
+  const lots = await InventoryLot.find({ organisationId, ...cafeScopeFilter(request), itemId: item.itemId, status: { $ne: 'DEPLETED' } }).lean();
+  const recentMovements = await StockMovement.find({ organisationId, ...cafeScopeFilter(request), itemId: item.itemId }).sort({ performedAt: -1 }).limit(30).lean();
+  const reservations = await InventoryReservation.find({ organisationId, ...cafeScopeFilter(request), itemId: item.itemId, status: 'ACTIVE' }).lean();
+  const wastage = await WastageRecord.find({ organisationId, ...cafeScopeFilter(request), itemId: item.itemId }).sort({ createdAt: -1 }).limit(10).lean();
 
   const portfolioOnHand = cafeConfigs.reduce((acc, c) => acc + c.currentQuantityBase, 0);
   const portfolioAvailable = cafeConfigs.reduce((acc, c) => acc + c.availableQuantityBase, 0);
@@ -2152,22 +2181,44 @@ const getConsumptionRecipeVariance = asyncHandler(async (request, response) => {
   const { cafeId } = request.query;
 
   const filter = { organisationId };
-  if (cafeId) filter.cafeId = cafeId.trim().toUpperCase();
+  Object.assign(filter, cafeScopeFilter(request, cafeId));
 
-  const items = await GlobalInventoryItem.find({ organisationId, status: 'ACTIVE' }).limit(10).lean();
-  const varianceReport = items.map((i) => {
-    const theoretical = i.category === 'COFFEE_BEANS' ? 42.5 : i.category === 'DAIRY_FRESH' ? 120.0 : 8.5;
-    const actual = theoretical + (Math.random() > 0.5 ? 1.2 : -0.8);
+  // Last 30 days. Recipes say what sales should have used; wastage and count
+  // corrections are what went missing on top of that.
+  const USED = ['CONSUMPTION', 'PRODUCTION_CONSUMPTION', 'REVERSAL'];
+  const LOST = ['WASTAGE', 'COUNT_ADJUSTMENT'];
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+  const totals = await StockMovement.aggregate([
+    { $match: { ...filter, performedAt: { $gte: since }, movementType: { $in: [...USED, ...LOST] } } },
+    {
+      $group: {
+        _id: '$itemId',
+        used: { $sum: { $cond: [{ $in: ['$movementType', USED] }, '$quantityBase', 0] } },
+        lost: { $sum: { $cond: [{ $in: ['$movementType', LOST] }, '$quantityBase', 0] } },
+      },
+    },
+    { $sort: { lost: 1 } },
+    { $limit: 200 },
+  ]);
+  const items = await GlobalInventoryItem.find({ organisationId, itemId: { $in: totals.map((row) => row._id) } })
+    .select('itemId sku name baseUnit').lean();
+  const itemById = new Map(items.map((item) => [item.itemId, item]));
+  const round = (value, digits) => Number(value.toFixed(digits)) || 0;
+  const varianceReport = totals.map((row) => {
+    const item = itemById.get(row._id);
+    const theoretical = Math.max(0, -row.used);
+    const extra = -row.lost;
+    const variancePercent = theoretical > 0 ? round((extra / theoretical) * 100, 1) : null;
     return {
-      itemId: i.itemId,
-      sku: i.sku,
-      name: i.name,
-      baseUnit: i.baseUnit,
-      theoreticalUsage: Number(theoretical.toFixed(2)),
-      actualUsage: Number(actual.toFixed(2)),
-      varianceQty: Number((actual - theoretical).toFixed(2)),
-      variancePercent: Number((((actual - theoretical) / theoretical) * 100).toFixed(1)),
-      status: Math.abs(actual - theoretical) > 2 ? 'VARIANCE_REVIEW' : 'NORMAL',
+      itemId: row._id,
+      sku: item?.sku || row._id,
+      name: item?.name || row._id,
+      baseUnit: item?.baseUnit || '',
+      theoreticalUsage: round(theoretical, 3),
+      actualUsage: round(theoretical + extra, 3),
+      varianceQty: round(extra, 3),
+      variancePercent,
+      status: (variancePercent === null ? extra > 0 : Math.abs(variancePercent) > 5) ? 'VARIANCE_REVIEW' : 'NORMAL',
     };
   });
 
@@ -2180,7 +2231,7 @@ const getInventoryValuationReport = asyncHandler(async (request, response) => {
   const { cafeId } = request.query;
 
   const filter = { organisationId };
-  if (cafeId) filter.cafeId = cafeId.trim().toUpperCase();
+  Object.assign(filter, cafeScopeFilter(request, cafeId));
 
   const configs = await CafeInventoryConfig.find(filter).lean();
   const items = await GlobalInventoryItem.find({ organisationId }).lean();
@@ -2191,7 +2242,7 @@ const getInventoryValuationReport = asyncHandler(async (request, response) => {
     const itm = itemMap.get(c.itemId);
     const unitCostPaisa = itm?.unitCostPaisa || 0;
     const totalPaisa = c.currentQuantityBase * unitCostPaisa;
-    totalValuePaisa += totalPaisa;
+    totalValuePaisa += Math.round(totalPaisa);
 
     return {
       cafeId: c.cafeId,
@@ -2203,7 +2254,7 @@ const getInventoryValuationReport = asyncHandler(async (request, response) => {
       onHand: c.currentQuantityBase,
       available: c.availableQuantityBase,
       unitCostPaisa,
-      totalValuePaisa,
+      totalValuePaisa: Math.round(totalPaisa),
     };
   });
 
@@ -2451,6 +2502,7 @@ module.exports = {
   getCycleCount,
   submitCycleCount,
   approveCycleCount,
+  listWastage,
   recordWastage,
   recordBatchProduction,
   listBatchProductions,

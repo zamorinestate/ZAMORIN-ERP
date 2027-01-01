@@ -1086,7 +1086,7 @@ function openCreateRewardModal(root) {
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px;">
         <div class="z-form-group">
           <label class="z-form-label">Points Required*</label>
-          <input type="number" id="rew-points" class="z-input" placeholder="150" value="150" required>
+          <input type="number" id="rew-points" class="z-input" placeholder="150" required>
         </div>
         <div class="z-form-group">
           <label class="z-form-label">Reward Category</label>
@@ -1149,7 +1149,7 @@ function openCreateSegmentModal(root) {
         </div>
         <div class="z-form-group">
           <label class="z-form-label">Minimum Spend (₹)</label>
-          <input type="number" id="seg-spend" class="z-input" value="2500">
+          <input placeholder="e.g. 2500" type="number" id="seg-spend" class="z-input">
         </div>
       </div>
 

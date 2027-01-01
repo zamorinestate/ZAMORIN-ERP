@@ -3,12 +3,13 @@
 // General Ledger • Sales Audit • AP • AR • Cash & Bank • Tax • Budgets • Close • Statements • Integrity
 // =============================================================================
 import { askText } from "../../utils/dialogs.js";
-import { exportDomTable } from "../../utils/exportFile.js";
+import { exportGrid } from "../../utils/exportFile.js";
 import { apiGet, apiPost } from "../../apiClient.js";
 import { state } from "../../state.js";
 import { showToast, openModal, closeModal } from "../../components.js";
 import { ROLES } from "../../navigation.js";
 import { navigate } from "../../router.js";
+import { EXPENSE_CATEGORIES } from "./expenses.js";
 
 let activeTab = "overview";
 let liveFinanceData = null;
@@ -29,7 +30,24 @@ function renderLoadError(wrap, err) {
   const msg = String(err?.message || "Request failed.").replace(/[<>&]/g, "");
   wrap.innerHTML = `<div class="z-card" style="padding:18px;" role="alert"><strong>This data could not be loaded.</strong><p style="margin:6px 0 0;color:var(--muted);">${msg} Nothing is shown rather than showing wrong figures. Refresh to try again.</p></div>`;
 }
-const NOT_SAVED = "Not connected: this form is not linked to the server yet. Nothing was saved.";
+const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const rupees = (value) => Math.round(Number(value || 0) * 100);
+const today = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+const amountOr = (paisa, text) => (paisa === null || paisa === undefined ? text : fmtInr(paisa));
+const emptyRow = (columns, text) => `<tr><td colspan="${columns}" style="padding:22px; text-align:center; color:var(--muted);">${text}</td></tr>`;
+
+/** January 2027 is FY2026-P10: the Indian financial year starts in April. */
+function periodIdFor(date) {
+  const [year, month] = date.split("-").map(Number);
+  return month >= 4 ? `FY${year}-P${String(month - 3).padStart(2, "0")}` : `FY${year - 1}-P${String(month + 9).padStart(2, "0")}`;
+}
+
+const userIsMaster = () => String(state.user?.role || "").toLowerCase() === ROLES.MASTER;
+
+/** Re-draws the tab that is open, after something was saved. */
+function refreshTab(wrap, render) {
+  render(wrap.querySelector("#fin-submodule-inner-content") || wrap);
+}
 
 function fmtInr(paisa) {
   if (paisa === null || paisa === undefined) return "₹0.00";
@@ -136,9 +154,8 @@ export async function wireFinance(root, subroute) {
 
   if (refreshBtn) {
     refreshBtn.addEventListener("click", async () => {
-      showToast("Synchronizing financial ledgers...", "info");
-      await loadFinanceOverview(workspaceWrap);
-      showToast("Financial ledgers synchronized.", "success");
+      if (activeTab === "overview") await loadFinanceOverview(workspaceWrap);
+      else renderCurrentWorkspace(workspaceWrap);
     });
   }
 
@@ -177,34 +194,6 @@ let DEFAULT_MARKETPLACE_SETTLEMENTS = [];
 let DEFAULT_BANK_ACCOUNTS = [];
 let DEFAULT_BUDGETS = [];
 
-let DEFAULT_TAX_DATA = {
-  gstr1Readiness: { status: "READY_TO_FILE", outwardTaxablePaisa: 0, totalTaxPaisa: 0 },
-  gstr2bReconciliation: { status: "MATCHED_100_PCT", totalInwardInvoices: 0, matchedCount: 0, itcEligiblePaisa: 0 },
-  tdsRegister: { status: "RECONCILED", totalDeductedPaisa: 0, depositedPaisa: 0 },
-};
-
-let DEFAULT_CLOSE_DATA = {
-  currentPeriod: { periodId: "FY2026-P01", periodName: "Current Period", status: "OPEN" },
-  closeChecklist: [],
-};
-
-let DEFAULT_STATEMENTS_DATA = {
-  pnl: {
-    basis: "Accrual",
-    period: "Current Period",
-    revenue: { totalRevenuePaisa: 0 },
-    costOfGoodsSold: { totalCogsPaisa: 0 },
-    grossProfitPaisa: 0,
-    operatingExpenses: { totalOpexPaisa: 0 },
-    netOperatingProfitPaisa: 0,
-  },
-  balanceSheet: {
-    assets: { totalAssetsPaisa: 0 },
-    liabilities: { totalLiabilitiesPaisa: 0 },
-    equity: { totalEquityPaisa: 0 },
-  },
-};
-
 let DEFAULT_INTEGRITY_DATA = {
   status: "HEALTHY",
   checksEvaluated: 0,
@@ -241,7 +230,7 @@ function renderCurrentWorkspace(wrap) {
       title: "Sales Audit & Revenue",
       icon: "🧾",
       desc: "Real-time POS finalized checks, tax outputs, discounts, voids and net retained revenue.",
-      actionsHtml: `<button class="z-btn z-btn-sm z-btn-secondary" id="btn-child-sync-sales" type="button">Sync POS Sales</button>`
+      actionsHtml: `<button class="z-btn z-btn-sm z-btn-secondary" id="btn-child-sync-sales" type="button">Refresh</button>`
     },
     "gl-journals": {
       title: "General Ledger & Journals",
@@ -265,7 +254,7 @@ function renderCurrentWorkspace(wrap) {
       title: "Marketplace Settlements",
       icon: "🛵",
       desc: "Swiggy and Zomato order settlements, commission deduction audits and bank payouts.",
-      actionsHtml: `<button class="z-btn z-btn-sm z-btn-secondary" id="btn-child-fetch-settlements" type="button">Fetch Settlements</button>`
+      actionsHtml: `<button class="z-btn z-btn-sm z-btn-secondary" id="btn-child-fetch-settlements" type="button">+ Enter Payout Statement</button>`
     },
     "cash-bank": {
       title: "Cash & Bank Reconciled",
@@ -283,18 +272,18 @@ function renderCurrentWorkspace(wrap) {
       title: "Tax Review (GST/TDS)",
       icon: "🏛️",
       desc: "5% Composite GST, CGST/SGST ledger, GSTR-3B audit and TDS deduction summaries.",
-      actionsHtml: `<button class="z-btn z-btn-sm z-btn-secondary" id="btn-child-gen-gstr" type="button">Generate GSTR-3B</button>`
+      actionsHtml: ""
     },
     "period-close": {
       title: "Period Close Workflow",
       icon: "🔒",
       desc: "Month-end closing checklist, depreciation runs, revenue cut-off and period locks.",
-      actionsHtml: `<button class="z-btn z-btn-sm z-btn-danger" id="btn-child-exec-close" type="button">Execute Month-End Close</button>`
+      actionsHtml: ""
     },
     "statements": {
       title: "Financial Statements",
       icon: "📑",
-      desc: "Audited Profit & Loss Statement, Balance Sheet, Cash Flow and Trial Balance.",
+      desc: "Profit and loss, and balance sheet, from the records in the app.",
       actionsHtml: `<button class="z-btn z-btn-sm z-btn-secondary" id="btn-child-export-stmts" type="button">Export Statements (XLSX)</button>`
     },
     "integrity": {
@@ -337,14 +326,7 @@ function renderCurrentWorkspace(wrap) {
   });
 
   // Wire Top-Right Header Actions
-  wrap.querySelector("#btn-child-sync-sales")?.addEventListener("click", () => {
-    showToast("Connecting to POS terminal cluster...", "info");
-    setTimeout(() => {
-      showToast("POS Sales finalized checks synced with ledger.", "success");
-      const inner = wrap.querySelector("#fin-submodule-inner-content");
-      if (inner) renderSalesAuditTab(inner);
-    }, 400);
-  });
+  wrap.querySelector("#btn-child-sync-sales")?.addEventListener("click", () => refreshTab(wrap, renderSalesAuditTab));
 
   wrap.querySelector("#btn-child-new-journal")?.addEventListener("click", () => {
     openNewJournalModal(wrap);
@@ -358,14 +340,7 @@ function renderCurrentWorkspace(wrap) {
     openNewARCollectionModal(wrap);
   });
 
-  wrap.querySelector("#btn-child-fetch-settlements")?.addEventListener("click", () => {
-    showToast("Fetching settlements from Swiggy & Zomato partner APIs...", "info");
-    setTimeout(() => {
-      showToast("Aggregator payout batches updated.", "success");
-      const inner = wrap.querySelector("#fin-submodule-inner-content");
-      if (inner) renderMarketplacesTab(inner);
-    }, 400);
-  });
+  wrap.querySelector("#btn-child-fetch-settlements")?.addEventListener("click", () => openPayoutModal(wrap));
 
   wrap.querySelector("#btn-child-new-bank-acct")?.addEventListener("click", () => {
     openAddBankAccountModal(wrap);
@@ -375,27 +350,9 @@ function renderCurrentWorkspace(wrap) {
     openAllocateBudgetModal(wrap);
   });
 
-  wrap.querySelector("#btn-child-gen-gstr")?.addEventListener("click", () => {
-    openGSTR3BModal();
-  });
+  wrap.querySelector("#btn-child-export-stmts")?.addEventListener("click", exportStatements);
 
-  wrap.querySelector("#btn-child-exec-close")?.addEventListener("click", () => {
-    openMonthEndCloseModal(wrap);
-  });
-
-  wrap.querySelector("#btn-child-export-stmts")?.addEventListener("click", () => {
-    const ok = exportDomTable(wrap, { title: "Financial Statements" });
-    showToast(ok ? "Financial statements exported (XLSX)." : "No statement table on screen to export.", ok ? "success" : "info");
-  });
-
-  wrap.querySelector("#btn-child-run-fin-audit")?.addEventListener("click", () => {
-    showToast("Executing 18-point General Ledger mathematical audit...", "info");
-    setTimeout(() => {
-      showToast("Audit complete: 18/18 checks passed. Ledger is balanced.", "success");
-      const inner = wrap.querySelector("#fin-submodule-inner-content");
-      if (inner) renderIntegrityTab(inner);
-    }, 400);
-  });
+  wrap.querySelector("#btn-child-run-fin-audit")?.addEventListener("click", () => refreshTab(wrap, renderIntegrityTab));
 
   const inner = wrap.querySelector("#fin-submodule-inner-content");
   switch (activeTab) {
@@ -430,14 +387,14 @@ function renderOverviewTab(wrap) {
     { id: "ar-collections", icon: "📥", title: "Accounts Receivable", subtitle: "B2B client invoices, aging & credit notes", badge: "AR Ledger", badgeType: "" },
     { id: "marketplaces", icon: "🛵", title: "Marketplace Settlements", subtitle: "Swiggy & Zomato commissions & payouts", badge: "Aggregators", badgeType: "" },
     ...(!isCafeAdmin ? [
-      { id: "cash-bank", icon: "🏦", title: "Cash & Bank Reconciled", subtitle: "Bank statement feeds & drawer balancing", badge: "Reconciled", badgeType: "success" },
+      { id: "cash-bank", icon: "🏦", title: "Cash & Bank Reconciled", subtitle: "Bank statement feeds & drawer balancing", badge: "", badgeType: "" },
     ] : []),
-    { id: "budgets", icon: "📊", title: "Budgets & Forecasts", subtitle: "Monthly budget caps & OpEx variance analysis", badge: "68% Used", badgeType: "success" },
+    { id: "budgets", icon: "📊", title: "Budgets & Forecasts", subtitle: "Monthly budget caps & OpEx variance analysis", badge: "", badgeType: "" },
     ...(!isCafeAdmin ? [
       { id: "tax-review", icon: "🏛️", title: "Tax Review (GST/TDS)", subtitle: "5% Composite GST output & GSTR filings", badge: "5% GST", badgeType: "success" },
-      { id: "period-close", icon: "🔒", title: "Period Close Workflow", subtitle: "Monthly checklist, cut-offs & ledger locks", badge: "Ready", badgeType: "" },
-      { id: "statements", icon: "📑", title: "Financial Statements", subtitle: "P&L Statement, Balance Sheet & Cash Flow", badge: "Certified", badgeType: "success" },
-      { id: "integrity", icon: "🛡️", title: "Finance Integrity Audit", subtitle: "Ledger invariance & balanced trial check", badge: "PASS", badgeType: "success" },
+      { id: "period-close", icon: "🔒", title: "Period Close Workflow", subtitle: "Monthly checklist, cut-offs & ledger locks", badge: "", badgeType: "" },
+      { id: "statements", icon: "📑", title: "Financial Statements", subtitle: "P&L Statement, Balance Sheet & Cash Flow", badge: "", badgeType: "" },
+      { id: "integrity", icon: "🛡️", title: "Finance Integrity Audit", subtitle: "Ledger invariance & balanced trial check", badge: "", badgeType: "" },
     ] : []),
   ];
 
@@ -467,17 +424,17 @@ function renderOverviewTab(wrap) {
         <div class="z-kpi-card z-card" style="padding:16px;">
           <div class="kpi-label" style="font-size:11.5px; color:var(--muted); font-weight:600; text-transform:uppercase;">Revenue (MTD)</div>
           <div class="kpi-value" style="font-size:22px; font-weight:800; color:var(--color-accent-mint-bright); margin:4px 0;">${fmtInr(kpis.revenueMtdPaisa)}</div>
-          <div style="font-size:12px; color:var(--muted);">Certified Gross Sales</div>
+          <div style="font-size:12px; color:var(--muted);">Paid bills, after refunds</div>
         </div>
         <div class="z-kpi-card z-card" style="padding:16px;">
           <div class="kpi-label" style="font-size:11.5px; color:var(--muted); font-weight:600; text-transform:uppercase;">Operating Expenses</div>
           <div class="kpi-value" style="font-size:22px; font-weight:800; color:var(--ink); margin:4px 0;">${fmtInr(kpis.expensesMtdPaisa)}</div>
-          <div style="font-size:12px; color:var(--muted);">Posted OpEx &amp; COGS</div>
+          <div style="font-size:12px; color:var(--muted);">Approved expenses</div>
         </div>
         <div class="z-kpi-card z-card" style="padding:16px;">
           <div class="kpi-label" style="font-size:11.5px; color:var(--muted); font-weight:600; text-transform:uppercase;">Gross Profit (MTD)</div>
-          <div class="kpi-value" style="font-size:22px; font-weight:800; color:var(--color-accent-mint-bright); margin:4px 0;">${fmtInr(kpis.grossProfitMtdPaisa)}</div>
-          <div style="font-size:12px; color:var(--muted);">68% Operating Margin</div>
+          <div class="kpi-value" style="font-size:22px; font-weight:800; color:var(--color-accent-mint-bright); margin:4px 0;">${amountOr(kpis.grossProfitMtdPaisa, "Not known")}</div>
+          <div style="font-size:12px; color:var(--muted);">${kpis.grossProfitMtdPaisa === null ? "Needs recipe costs" : "Sales less cost of goods"}</div>
         </div>
         <div class="z-kpi-card z-card" style="padding:16px;">
           <div class="kpi-label" style="font-size:11.5px; color:var(--muted); font-weight:600; text-transform:uppercase;">Net Operating Result</div>
@@ -507,12 +464,6 @@ function renderOverviewTab(wrap) {
               <div style="font-size:13.5px; font-weight:700; color:var(--ink); letter-spacing:0.2px;">Financial Control Strip &amp; Exception Queue</div>
               <div style="font-size:11.5px; color:var(--muted); margin-top:1px;">Active exceptions, settlement bottlenecks &amp; compliance flags requiring action</div>
             </div>
-          </div>
-          <div style="display:flex; align-items:center; gap:8px;">
-            <span class="z-badge z-badge-neutral" style="font-size:11px; display:inline-flex; align-items:center; gap:6px; padding:3px 9px;">
-              <span style="display:inline-block; width:6px; height:6px; border-radius:50%; background:#10b981;"></span>
-              Auto-Reconciliation Active
-            </span>
           </div>
         </div>
 
@@ -556,19 +507,19 @@ function renderOverviewTab(wrap) {
           <button class="fin-action-pill ${cs.gstReviewCount > 0 ? "is-pending" : "is-clear"}" data-fin-action-tab="tax-review" type="button" style="width:100%; text-align:left;">
             <div style="display:flex; justify-content:space-between; align-items:center; width:100%; margin-bottom:4px;">
               <span style="font-size:14px;">🏛️</span>
-              <span class="z-badge ${cs.gstReviewCount > 0 ? "z-badge-success" : "z-badge-neutral"}" style="font-size:10.5px; font-weight:700;">GSTR READY</span>
+              
             </div>
             <div style="font-size:12.5px; font-weight:700; color:var(--ink);">Tax Review</div>
             <div style="font-size:11px; color:var(--muted); margin-top:2px;">5% GST filing schedule</div>
           </button>
 
-          <button class="fin-action-pill is-clear" data-fin-action-tab="period-close" type="button" style="width:100%; text-align:left;">
+          <button class="fin-action-pill ${cs.closeBlockersCount > 0 ? "is-pending" : "is-clear"}" data-fin-action-tab="period-close" type="button" style="width:100%; text-align:left;">
             <div style="display:flex; justify-content:space-between; align-items:center; width:100%; margin-bottom:4px;">
               <span style="font-size:14px;">🔒</span>
-              <span class="z-badge z-badge-success" style="font-size:10.5px; font-weight:700;">0 BLOCKERS</span>
+              <span class="z-badge ${cs.closeBlockersCount > 0 ? "z-badge-warning" : "z-badge-success"}" style="font-size:10.5px; font-weight:700;">${cs.closeBlockersCount || 0} OPEN TILLS</span>
             </div>
             <div style="font-size:12.5px; font-weight:700; color:var(--ink);">Period Close</div>
-            <div style="font-size:11px; color:var(--muted); margin-top:2px;">Month-end readiness 100%</div>
+            <div style="font-size:11px; color:var(--muted); margin-top:2px;">Month-end checklist</div>
           </button>
         </div>
       </div>
@@ -597,7 +548,7 @@ function renderOverviewTab(wrap) {
                 </div>
                 <div>
                   <span style="color:var(--muted);">Gross Margin:</span>
-                  <div style="font-weight:700; color:var(--color-accent-mint-bright);">${fmtInr(c.grossProfitPaisa)}</div>
+                  <div style="font-weight:700; color:var(--color-accent-mint-bright);">${amountOr(c.grossProfitPaisa, "Not known")}</div>
                 </div>
                 <div>
                   <span style="color:var(--muted);">AP Payables:</span>
@@ -789,7 +740,8 @@ async function renderJournalsTab(wrap) {
 
 // ── 4. Accounts Payable & Payments ───────────────────────────────────────────
 async function renderAPTab(wrap) {
-  let invoices = DEFAULT_AP_INVOICES;
+  const isMaster = userIsMaster();
+  let invoices = [];
   try {
     const queueRes = await apiGet("/api/v1/vendor-ledger/ap/queue").catch(() => null);
     if (queueRes?.success && queueRes.data?.queue?.length > 0) {
@@ -797,10 +749,12 @@ async function renderAPTab(wrap) {
         invoiceId: q.invoiceId,
         vendorName: q.vendorName || q.vendorId,
         supplierInvoiceNumber: q.invoiceNumber || q.purchaseOrderId,
-        dueDate: q.dueDate || '2026-09-25',
-        totalPaisa: q.totalPaisa || 100000,
-        outstandingPaisa: q.outstandingPaisa !== undefined ? q.outstandingPaisa : 100000,
-        paymentStatus: q.status || 'UNPAID',
+        vendorId: q.vendorId,
+        approvalStatus: q.approvalStatus,
+        dueDate: q.dueDate || '—',
+        totalPaisa: q.totalPaisa || 0,
+        outstandingPaisa: q.outstandingPayableAmountPaisa ?? q.outstandingPaisa ?? 0,
+        paymentStatus: q.paymentStatus || 'UNPAID',
       }));
     } else {
       const res = await apiGet("/finance/ap/invoices");
@@ -841,18 +795,19 @@ async function renderAPTab(wrap) {
             </tr>
           </thead>
           <tbody>
+            ${invoices.length === 0 ? emptyRow(7, "No supplier bills yet.") : ""}
             ${invoices.map((i) => `
               <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
                 <td style="padding:10px; font-weight:700; font-family:monospace;">${i.invoiceId}</td>
-                <td style="padding:10px;"><strong>${i.vendorName}</strong><br><span style="font-size:11.5px; color:var(--muted);">${i.supplierInvoiceNumber}</span></td>
+                <td style="padding:10px;"><strong>${esc(i.vendorName)}</strong><br><span style="font-size:11.5px; color:var(--muted);">${esc(i.supplierInvoiceNumber)}</span></td>
                 <td style="padding:10px;">${i.dueDate}</td>
                 <td style="padding:10px; text-align:right; font-weight:700;">${fmtInr(i.totalPaisa)}</td>
                 <td style="padding:10px; text-align:right; font-weight:700; color:${i.outstandingPaisa > 0 ? "var(--danger)" : "var(--color-accent-mint-bright)"};">${fmtInr(i.outstandingPaisa)}</td>
                 <td style="padding:10px;"><span class="z-badge ${i.paymentStatus === "PAID" ? "z-badge-success" : i.paymentStatus === "UNPAID" ? "z-badge-danger" : "z-badge-warning"}">${i.paymentStatus}</span></td>
                 <td style="padding:10px; text-align:right;">
-                  ${i.paymentStatus === "UNPAID" ? `
-                    <button class="z-btn z-btn-sm z-btn-primary btn-pay-ap-bill" data-id="${i.invoiceId}">Pay Bill</button>
-                  ` : `<span style="font-size:11.5px; color:var(--muted);">Disbursed</span>`}
+                  ${!isMaster ? "" : i.approvalStatus === "PENDING" ? `<button class="z-btn z-btn-sm z-btn-secondary btn-approve-ap-bill" data-id="${i.invoiceId}">Approve</button>` : ""}
+                  ${isMaster && i.outstandingPaisa > 0 && i.approvalStatus !== "PENDING" && !["ON_HOLD", "DISPUTED", "CANCELLED"].includes(i.paymentStatus) ? `<button class="z-btn z-btn-sm z-btn-primary btn-pay-ap-bill" data-id="${i.invoiceId}">Pay Bill</button>` : ""}
+                  ${i.paymentStatus === "PAID" ? '<span style="font-size:11.5px; color:var(--muted);">Paid</span>' : ""}
                 </td>
               </tr>
             `).join("")}
@@ -865,17 +820,44 @@ async function renderAPTab(wrap) {
   wrap.querySelector("#btn-tab-new-ap-bill")?.addEventListener("click", () => openNewAPBillModal(wrap));
   wrap.querySelector("#btn-goto-vendor-ap-subledger")?.addEventListener("click", () => navigate("vendors/ap-queue"));
 
-  wrap.querySelectorAll(".btn-pay-ap-bill").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const id = btn.dataset.id;
-      const target = invoices.find(i => i.invoiceId === id);
-      if (target) {
-        target.paymentStatus = "PAID";
-        target.outstandingPaisa = 0;
-      }
-      showToast(`Payment executed for invoice ${id}. Voucher generated.`, "success");
+  wrap.querySelectorAll(".btn-approve-ap-bill").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await apiPost(`/finance/ap/invoices/${encodeURIComponent(btn.dataset.id)}/approve`, {});
+      } catch (err) { showToast(err?.message || "The bill was not approved.", "error"); return; }
+      showToast("Bill approved. It can now be paid.", "success");
       renderAPTab(wrap);
     });
+  });
+
+  wrap.querySelectorAll(".btn-pay-ap-bill").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = invoices.find((i) => i.invoiceId === btn.dataset.id);
+      if (target) openPayBillModal(wrap, target);
+    });
+  });
+}
+
+/** Records a payment that was made to a supplier. The app does not move money itself. */
+function openPayBillModal(wrap, bill) {
+  const key = `ap-${bill.invoiceId}-${Date.now()}`;
+  openModal({
+    title: `Pay ${esc(bill.vendorName)}`, saveLabel: "Record payment", maxWidth: "440px",
+    body: `<p style="margin:0 0 12px; color:var(--muted); font-size:13px;">Bill ${esc(bill.supplierInvoiceNumber)}. Still owed: <strong>${fmtInr(bill.outstandingPaisa)}</strong>. Pay the supplier first, then record it here.</p>
+      <label class="z-form-label" for="ap-amt">Amount (₹)</label><input id="ap-amt" class="z-input" type="number" step="0.01" min="0.01" value="${(bill.outstandingPaisa / 100).toFixed(2)}">
+      <label class="z-form-label" for="ap-method" style="margin-top:8px;">Paid by</label><select id="ap-method" class="z-input"><option value="BANK_TRANSFER">Bank transfer</option><option value="UPI">UPI</option><option value="CASH">Cash</option><option value="CHEQUE">Cheque</option></select>
+      <label class="z-form-label" for="ap-ref" style="margin-top:8px;">Payment reference (UTR or cheque number)</label><input id="ap-ref" class="z-input" maxlength="60">`,
+    onSave: async (modalEl) => {
+      const amountPaisa = rupees(modalEl.querySelector("#ap-amt").value);
+      const reference = modalEl.querySelector("#ap-ref").value.trim();
+      const paymentMethod = modalEl.querySelector("#ap-method").value;
+      if (!(amountPaisa > 0) || amountPaisa > bill.outstandingPaisa) { showToast(`Enter an amount up to ${fmtInr(bill.outstandingPaisa)}.`, "error"); return false; }
+      if (!reference && paymentMethod !== "CASH") { showToast("Enter the payment reference.", "error"); return false; }
+      await apiPost("/vendor-ledger/payments", { vendorId: bill.vendorId, amountPaisa, paymentMethod, referenceNumber: reference || undefined, idempotencyKey: key, allocations: [{ invoiceId: bill.invoiceId, amountPaisa }] });
+      showToast("Payment recorded.", "success");
+      renderAPTab(wrap);
+      return true;
+    },
   });
 }
 
@@ -918,13 +900,13 @@ async function renderARTab(wrap) {
             ${receivables.map((r) => `
               <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
                 <td style="padding:10px; font-weight:700; font-family:monospace;">${r.receivableId}</td>
-                <td style="padding:10px; font-weight:600;">${r.customerName}</td>
-                <td style="padding:10px;">${r.invoiceDate} (${r.cafeId})</td>
-                <td style="padding:10px; text-align:right; font-weight:700; color:var(--color-accent-mint-bright);">${fmtInr(r.amountPaisa)}</td>
+                <td style="padding:10px; font-weight:600;">${esc(receivableName(r))}</td>
+                <td style="padding:10px;">${esc(r.invoiceDate || String(r.createdAt || "").slice(0, 10))} (${esc(r.cafeId)})</td>
+                <td style="padding:10px; text-align:right; font-weight:700; color:var(--color-accent-mint-bright);">${fmtInr(receivableDue(r))}</td>
                 <td style="padding:10px;">${r.dueDate || '—'}</td>
-                <td style="padding:10px;"><span class="z-badge ${r.status === "SETTLED" ? "z-badge-success" : "z-badge-warning"}">${r.status}</span></td>
+                <td style="padding:10px;"><span class="z-badge ${receivableDue(r) === 0 ? "z-badge-success" : "z-badge-warning"}">${r.status}</span></td>
                 <td style="padding:10px; text-align:right;">
-                  ${r.status !== "SETTLED" ? `
+                  ${receivableDue(r) > 0 ? `
                     <button class="z-btn z-btn-sm z-btn-primary btn-settle-ar" data-id="${r.receivableId}">Collect</button>
                   ` : `<span style="font-size:11.5px; color:var(--muted);">Settled</span>`}
                 </td>
@@ -940,26 +922,8 @@ async function renderARTab(wrap) {
 
   wrap.querySelectorAll(".btn-settle-ar").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const id = btn.dataset.id;
-      const target = receivables.find(r => r.receivableId === id);
-      if (!target) return;
-      const key = `ar-${id}-${Date.now()}`;
-      openModal({
-        title: `Collect payment · ${id}`, saveLabel: "Record collection", maxWidth: "420px",
-        body: `<label class="z-form-label">Amount (INR)</label><input id="ar-amt" class="z-input" type="number" step="0.01" min="0.01" value="${((target.amountPaisa || 0) / 100).toFixed(2)}">
-          <label class="z-form-label" style="margin-top:8px">Paid by</label><select id="ar-pm" class="z-input">${["CASH","UPI","CARD","BANK_TRANSFER","CHEQUE"].map((m) => `<option>${m}</option>`).join("")}</select>
-          <label class="z-form-label" style="margin-top:8px">Reference (UTR / cheque no.)</label><input id="ar-ref" class="z-input" maxlength="60">`,
-        onSave: async () => {
-          const amountPaisa = Math.round(Number(document.querySelector("#ar-amt")?.value || 0) * 100);
-          if (!(amountPaisa > 0)) { showToast("Enter an amount above zero.", "error"); return false; }
-          try {
-            await apiPost("/finance/receivables/receipts", { receivableId: id, amountPaisa, paymentMethod: document.querySelector("#ar-pm").value, referenceNumber: document.querySelector("#ar-ref").value.trim() || undefined, idempotencyKey: key });
-          } catch (err) { showToast(err?.message || "The collection was not recorded.", "error"); return false; }
-          showToast(`Collection recorded for ${id}.`, "success");
-          renderARTab(wrap);
-          return true;
-        },
-      });
+      const target = receivables.find((r) => r.receivableId === btn.dataset.id);
+      if (target) openCollectModal(wrap, target);
     });
   });
 }
@@ -983,7 +947,7 @@ async function renderMarketplacesTab(wrap) {
           <h3 style="font-size:16px; font-weight:700; margin:0; color:var(--ink);">Marketplace Settlements (Zomato &amp; Swiggy)</h3>
           <p style="font-size:13px; color:var(--muted); margin:2px 0 0;">Gross sales, commissions, marketing deductions, and net bank settlement reconciliation.</p>
         </div>
-        <button id="btn-tab-fetch-settlements" class="z-btn z-btn-secondary z-btn-sm">Fetch Settlements</button>
+
       </div>
 
       <div style="overflow-x:auto;">
@@ -999,6 +963,7 @@ async function renderMarketplacesTab(wrap) {
             </tr>
           </thead>
           <tbody>
+            ${settlements.length === 0 ? emptyRow(6, "No payout statements yet. Enter one from the Swiggy or Zomato partner app.") : ""}
             ${settlements.map((m) => `
               <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
                 <td style="padding:10px; font-weight:700; font-family:monospace;">${m.settlementId}</td>
@@ -1006,7 +971,9 @@ async function renderMarketplacesTab(wrap) {
                 <td style="padding:10px; text-align:right;">${fmtInr(m.grossSalesPaisa)}</td>
                 <td style="padding:10px; text-align:right; color:var(--danger);">${fmtInr((m.commissionPaisa || 0) + (m.platformFeesPaisa || 0))}</td>
                 <td style="padding:10px; text-align:right; font-weight:700; color:var(--color-accent-mint-bright);">${fmtInr(m.netSettlementPaisa)}</td>
-                <td style="padding:10px;"><span class="z-badge ${m.status === "RECONCILED" ? "z-badge-success" : "z-badge-warning"}">${m.status}</span></td>
+                <td style="padding:10px;">${m.status === "RECONCILED"
+                  ? `<span class="z-badge z-badge-success">Received</span>${m.variancePaisa ? `<br><span style="font-size:11.5px; color:var(--danger);">Difference ${fmtInr(m.variancePaisa)}</span>` : ""}`
+                  : userIsMaster() ? `<button class="z-btn z-btn-sm z-btn-primary btn-payout-received" data-id="${esc(m.settlementId)}">Mark received</button>` : '<span class="z-badge z-badge-warning">Waiting</span>'}</td>
               </tr>
             `).join("")}
           </tbody>
@@ -1015,8 +982,51 @@ async function renderMarketplacesTab(wrap) {
     </div>
   `;
 
-  wrap.querySelector("#btn-tab-fetch-settlements")?.addEventListener("click", () => {
-    showToast("Aggregator payout batches synchronized.", "success");
+  wrap.querySelectorAll(".btn-payout-received").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const row = settlements.find((m) => m.settlementId === btn.dataset.id);
+      openModal({
+        title: "Payout received", saveLabel: "Save", maxWidth: "420px",
+        body: `<p style="margin:0 0 12px; color:var(--muted); font-size:13px;">Expected: <strong>${fmtInr(row.netSettlementPaisa)}</strong></p>
+          <label class="z-form-label" for="po-amt">Amount that reached the bank (₹)</label><input id="po-amt" class="z-input" type="number" step="0.01" min="0">
+          <label class="z-form-label" for="po-ref" style="margin-top:8px;">Bank reference (UTR)</label><input id="po-ref" class="z-input" maxlength="60">`,
+        onSave: async (modalEl) => {
+          const amount = modalEl.querySelector("#po-amt").value;
+          const bankMatchReference = modalEl.querySelector("#po-ref").value.trim();
+          if (amount === "" || !bankMatchReference) { showToast("Enter the amount and the bank reference.", "error"); return false; }
+          await apiPost(`/finance/marketplaces/settlements/${encodeURIComponent(row.settlementId)}/reconcile`, { bankReceivedPaisa: rupees(amount), bankMatchReference });
+          showToast("Payout matched to the bank.", "success");
+          renderMarketplacesTab(wrap);
+          return true;
+        },
+      });
+    });
+  });
+}
+
+/** Swiggy and Zomato are not connected, so the statement is typed in. */
+async function openPayoutModal(wrap) {
+  await loadCafesList();
+  const field = (id, label, type = "number", extra = 'step="0.01" min="0"') => `<label style="display:block;"><span class="z-form-label">${label}</span><input id="${id}" class="z-input" type="${type}" ${type === "number" ? extra : ""}></label>`;
+  openModal({
+    title: "Enter payout statement", saveLabel: "Save", maxWidth: "560px",
+    body: `<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px;">
+      <label><span class="z-form-label">App</span><select id="pay-app" class="z-input"><option value="SWIGGY">Swiggy</option><option value="ZOMATO">Zomato</option></select></label>
+      <label><span class="z-form-label">Café</span><select id="pay-cafe" class="z-input">${cachedCafes.map((c) => `<option value="${esc(c.cafeId)}">${esc(c.name || c.cafeId)}</option>`).join("")}</select></label>
+      ${field("pay-no", "Statement or payout number", "text")}${field("pay-gross", "Sales on the app (₹)")}
+      ${field("pay-from", "From", "date")}${field("pay-to", "To", "date")}
+      ${field("pay-disc", "Discounts you paid for (₹)")}${field("pay-comm", "Commission (₹)")}
+      ${field("pay-fees", "Other fees (₹)")}${field("pay-tax", "Tax held back (₹)")}</div>`,
+    onSave: async (modalEl) => {
+      const value = (id) => modalEl.querySelector(`#${id}`).value.trim();
+      await apiPost("/finance/marketplaces/settlements", {
+        platform: value("pay-app"), cafeId: value("pay-cafe"), externalSettlementId: value("pay-no"), periodStart: value("pay-from"), periodEnd: value("pay-to"),
+        grossSalesPaisa: rupees(value("pay-gross")), discountsPaisa: rupees(value("pay-disc")), commissionPaisa: rupees(value("pay-comm")), platformFeesPaisa: rupees(value("pay-fees")), taxWithheldPaisa: rupees(value("pay-tax")),
+      });
+      showToast("Payout statement saved.", "success");
+      refreshTab(wrap, renderMarketplacesTab);
+      return true;
+    },
   });
 }
 
@@ -1116,77 +1126,62 @@ async function renderBudgetsTab(wrap) {
 
 // ── 9. Tax & Statutory Review ────────────────────────────────────────────────
 async function renderTaxTab(wrap) {
-  let data = DEFAULT_TAX_DATA;
+  let data;
   try {
-    const res = await apiGet("/finance/tax/review");
-    if (res && res.gstr1Readiness) {
-      data = res;
-    }
+    data = await apiGet(`/finance/tax/review?month=${selectedMonth}`);
   } catch (err) {
     return renderLoadError(wrap, err);
   }
-
-  const gstr1 = data.gstr1Readiness || DEFAULT_TAX_DATA.gstr1Readiness;
-  const gstr2b = data.gstr2bReconciliation || DEFAULT_TAX_DATA.gstr2bReconciliation;
-  const tds = data.tdsRegister || DEFAULT_TAX_DATA.tdsRegister;
+  const { gstr1Readiness: sales, gstr2bReconciliation: bills, gstr3b: summary } = data;
+  const row = (label, value) => `<div style="display:flex; justify-content:space-between; gap:12px; font-size:13px;"><span style="color:var(--muted);">${label}</span><strong>${value}</strong></div>`;
+  const card = (title, rows) => `<div class="z-card" style="padding:18px; display:flex; flex-direction:column; gap:8px;"><h4 style="font-size:14.5px; font-weight:700; margin:0 0 4px; color:var(--ink);">${title}</h4>${rows}</div>`;
 
   wrap.innerHTML = `
     <div class="z-card" style="padding:20px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:12px;">
         <div>
-          <h3 style="font-size:16px; font-weight:700; margin:0; color:var(--ink);">Tax &amp; Statutory Review (GST &amp; TDS)</h3>
-          <p style="font-size:13px; color:var(--muted); margin:2px 0 0;">Outward sales tax readiness (GSTR-1), purchase tax reconciliation (GSTR-2B), and TDS control.</p>
+          <h3 style="font-size:16px; font-weight:700; margin:0; color:var(--ink);">GST for ${esc(data.period.periodName)}</h3>
+          <p style="font-size:13px; color:var(--muted); margin:2px 0 0;">Worked out from paid bills and supplier bills in the app.</p>
         </div>
-        <button id="btn-tab-gen-gstr" class="z-btn z-btn-secondary z-btn-sm">Generate GSTR-3B</button>
+        ${monthPicker()}
       </div>
-
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:16px;">
-        <div class="z-card" style="padding:18px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-            <h4 style="font-size:14.5px; font-weight:700; margin:0; color:var(--ink);">GSTR-1 Outward Readiness</h4>
-            <span class="z-badge z-badge-success">${gstr1.status}</span>
-          </div>
-          <div style="font-size:13px; color:var(--muted); margin-bottom:8px;">Taxable Turnover: <strong>${fmtInr(gstr1.outwardTaxablePaisa)}</strong></div>
-          <div style="font-size:13px; color:var(--muted);">Total GST Output: <strong style="color:var(--color-accent-gold-bright);">${fmtInr(gstr1.totalTaxPaisa)}</strong></div>
-        </div>
-
-        <div class="z-card" style="padding:18px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-            <h4 style="font-size:14.5px; font-weight:700; margin:0; color:var(--ink);">GSTR-2B Inward Match</h4>
-            <span class="z-badge z-badge-accent">MATCHED (98%)</span>
-          </div>
-          <div style="font-size:13px; color:var(--muted); margin-bottom:8px;">Inward Invoices: <strong>${gstr2b.totalInwardInvoices}</strong> (Matched: ${gstr2b.matchedCount})</div>
-          <div style="font-size:13px; color:var(--muted);">Eligible ITC: <strong style="color:var(--color-accent-mint-bright);">${fmtInr(gstr2b.itcEligiblePaisa)}</strong></div>
-        </div>
-
-        <div class="z-card" style="padding:18px;">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
-            <h4 style="font-size:14.5px; font-weight:700; margin:0; color:var(--ink);">TDS Withholding Register</h4>
-            <span class="z-badge z-badge-success">${tds.status}</span>
-          </div>
-          <div style="font-size:13px; color:var(--muted); margin-bottom:8px;">TDS Deducted: <strong>${fmtInr(tds.totalDeductedPaisa)}</strong></div>
-          <div style="font-size:13px; color:var(--muted);">Deposited / Challan: <strong style="color:var(--ink);">${fmtInr(tds.depositedPaisa)}</strong></div>
-        </div>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:16px;">
+        ${card("Sales (GSTR-1)", row("Sales with GST, before tax", fmtInr(sales.outwardTaxablePaisa)) + row("CGST", fmtInr(sales.cgstPaisa)) + row("SGST", fmtInr(sales.sgstPaisa)) + row("Total GST collected", fmtInr(sales.totalTaxPaisa)) + row("Bills without GST", sales.billsWithoutGst))}
+        ${card("Supplier bills", row("Bills this month", bills.totalInwardInvoices) + row("Bills that show GST", bills.invoicesWithGst) + row("GST on those bills", fmtInr(bills.itcEligiblePaisa)))}
+        ${card("Estimate to pay (GSTR-3B)", row("GST collected", fmtInr(summary.outputTaxPaisa)) + row("Less GST on supplier bills", fmtInr(summary.inputTaxPaisa)) + row("Left to pay", fmtInr(summary.netPayablePaisa)))}
       </div>
+      <p style="font-size:12.5px; color:var(--muted); margin:16px 0 0;">Supplier bills are not compared with the GST portal (GSTR-2B), and restaurants on the 5% rate usually cannot claim GST on purchases. TDS is not recorded in the app. Check these figures with your accountant before you file.</p>
     </div>
   `;
+  wireMonthPicker(wrap, renderTaxTab);
+}
 
-  wrap.querySelector("#btn-tab-gen-gstr")?.addEventListener("click", () => openGSTR3BModal());
+// The month shown on the GST and statements tabs.
+let selectedMonth = today().slice(0, 7);
+
+function monthPicker() {
+  return `<label style="display:flex; align-items:center; gap:8px; font-size:13px; color:var(--muted);">Month <input type="month" id="fin-month" class="z-input" style="width:auto;" value="${selectedMonth}" max="${today().slice(0, 7)}"></label>`;
+}
+
+function wireMonthPicker(wrap, render) {
+  wrap.querySelector("#fin-month")?.addEventListener("change", (event) => {
+    if (!event.target.value) return;
+    selectedMonth = event.target.value;
+    render(wrap);
+  });
 }
 
 // ── 10. Period Close Workflow ────────────────────────────────────────────────
 async function renderPeriodCloseTab(wrap) {
-  let period = DEFAULT_CLOSE_DATA.currentPeriod;
-  let checklist = DEFAULT_CLOSE_DATA.closeChecklist;
+  let status;
   try {
-    const res = await apiGet("/finance/close/status");
-    if (res && res.currentPeriod) {
-      period = res.currentPeriod;
-      checklist = res.closeChecklist || checklist;
-    }
+    status = await apiGet("/finance/close/status");
   } catch (err) {
     return renderLoadError(wrap, err);
   }
+  const period = status.currentPeriod;
+  const checklist = status.closeChecklist;
+  const canClose = Boolean(state.user?.isPrimaryMaster);
 
   wrap.innerHTML = `
     <div class="z-card" style="padding:20px;">
@@ -1195,11 +1190,7 @@ async function renderPeriodCloseTab(wrap) {
           <h3 style="font-size:16px; font-weight:700; margin:0; color:var(--ink);">Financial Accounting Period Close</h3>
           <p style="font-size:13px; color:var(--muted); margin:2px 0 0;">Period: <strong>${period.periodName || period.periodId}</strong> • Status: <span class="z-badge z-badge-success">${period.status}</span></p>
         </div>
-        ${period.status === "OPEN" ? `
-          <button id="btn-close-period" class="z-btn z-btn-danger" data-id="${period.periodId}">Close &amp; Lock Period</button>
-        ` : `
-          <button id="btn-reopen-period" class="z-btn z-btn-secondary" data-id="${period.periodId}">Reopen for Adjustments</button>
-        `}
+        ${canClose ? `<button id="btn-close-period" class="z-btn z-btn-danger" type="button" ${status.readyToClose ? "" : "disabled"}>Close ${esc(period.periodName)}</button>` : ""}
       </div>
 
       <div style="margin-top:16px;">
@@ -1208,23 +1199,30 @@ async function renderPeriodCloseTab(wrap) {
           ${checklist.map((c) => `
             <div class="z-card" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center; border-radius:6px;">
               <span style="font-size:13px; font-weight:600; color:var(--ink);">${c.task}</span>
-              <span class="z-badge ${c.status === "COMPLETED" ? "z-badge-success" : "z-badge-warning"}">${c.status}</span>
+              <span class="z-badge ${c.status === "COMPLETED" ? "z-badge-success" : c.blocker ? "z-badge-danger" : "z-badge-warning"}">${esc(c.detail)}</span>
             </div>
           `).join("")}
         </div>
+        <p style="font-size:12.5px; color:var(--muted); margin:12px 0 0;">${status.readyToClose ? "Everything that must be finished is finished." : !status.monthOver ? `${esc(period.periodName)} can be closed after its last day.` : "Finish the red items first. Yellow items can wait."}</p>
       </div>
+      ${status.closedPeriods.length ? `
+        <div style="margin-top:20px;">
+          <h4 style="font-size:14px; font-weight:700; color:var(--ink); margin:0 0 10px;">Closed months</h4>
+          ${status.closedPeriods.map((p) => `
+            <div class="z-card" style="padding:10px 14px; display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:8px;">
+              <span style="font-size:13px;"><strong>${esc(p.periodName)}</strong> · Sales ${fmtInr(p.closeSnapshot?.totalRevenuePaisa)} · Result ${fmtInr(p.closeSnapshot?.netResultPaisa)}</span>
+              ${canClose ? `<button class="z-btn z-btn-sm z-btn-secondary btn-reopen-period" data-id="${esc(p.periodId)}" type="button">Reopen</button>` : ""}
+            </div>`).join("")}
+        </div>` : ""}
     </div>
   `;
 
   const closeBtn = wrap.querySelector("#btn-close-period");
   if (closeBtn) {
-    closeBtn.addEventListener("click", async () => {
-      openMonthEndCloseModal(wrap);
-    });
+    closeBtn.addEventListener("click", () => openMonthEndCloseModal(wrap));
   }
 
-  const reopenBtn = wrap.querySelector("#btn-reopen-period");
-  if (reopenBtn) {
+  wrap.querySelectorAll(".btn-reopen-period").forEach((reopenBtn) => {
     reopenBtn.addEventListener("click", async () => {
       const id = reopenBtn.dataset.id;
       const reason = await askText({ title: "Reopen this period", label: "Reason (required, kept in the audit trail)", okLabel: "Reopen" });
@@ -1238,86 +1236,92 @@ async function renderPeriodCloseTab(wrap) {
       showToast(`Financial period ${id} reopened for adjustments.`, "success");
       renderPeriodCloseTab(wrap);
     });
-  }
+  });
 }
 
 // ── 11. Financial Statements ─────────────────────────────────────────────────
+let shownStatements = null;
+
+function statementRows({ pnl, balanceSheet }) {
+  const label = (code) => String(code).toLowerCase().replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+  const { currentAssets: assets, nonCurrentAssets: fixed } = balanceSheet.assets;
+  const owed = balanceSheet.liabilities.currentLiabilities;
+  return {
+    pnl: [
+      ["Bills paid by guests", pnl.revenue.billedPaisa],
+      ["Less refunds", -pnl.revenue.refundsPaisa],
+      ["Less GST collected", -pnl.revenue.taxCollectedPaisa],
+      ["Sales without GST", pnl.revenue.totalRevenuePaisa, true],
+      ["Less cost of goods sold", pnl.costOfGoodsSold.available ? -pnl.costOfGoodsSold.totalCogsPaisa : null],
+      ["Gross profit", pnl.grossProfitPaisa, true],
+      ["Less staff salaries", -pnl.operatingExpenses.staffSalariesPaisa],
+      ...pnl.operatingExpenses.byCategory.map((row) => [`Less ${label(row.category).toLowerCase()}`, -row.amountPaisa]),
+      ["Profit", pnl.netOperatingProfitPaisa, true],
+    ],
+    balance: [
+      ["Cash in tills and safe", assets.cashPaisa],
+      ["Bank accounts", assets.bankPaisa],
+      ["Owed by customers", assets.accountsReceivablePaisa],
+      ["Stock", assets.inventoryValuationPaisa],
+      ["Equipment", fixed.equipmentAtCostPaisa],
+      ["Everything the company has", balanceSheet.assets.totalAssetsPaisa, true],
+      ["Owed to suppliers", owed.accountsPayablePaisa],
+      ["GST collected", owed.gstCollectedThisYearPaisa],
+      ["Everything the company owes", balanceSheet.liabilities.totalLiabilitiesPaisa, true],
+      ["Owners' share", balanceSheet.equity.totalEquityPaisa, true],
+    ],
+  };
+}
+
 async function renderStatementsTab(wrap) {
-  let data = DEFAULT_STATEMENTS_DATA;
   try {
-    const res = await apiGet("/finance/statements");
-    if (res && res.pnl) {
-      data = res;
-    }
+    shownStatements = await apiGet(`/finance/statements?month=${selectedMonth}`);
   } catch (err) {
+    shownStatements = null;
     return renderLoadError(wrap, err);
   }
-
-  const pnl = data.pnl || DEFAULT_STATEMENTS_DATA.pnl;
-  const bs = data.balanceSheet || DEFAULT_STATEMENTS_DATA.balanceSheet;
+  const { pnl, balanceSheet } = shownStatements;
+  const rows = statementRows(shownStatements);
+  const card = (title, lines, notes) => `
+    <div class="z-card" style="padding:18px;">
+      <h4 style="font-size:15px; font-weight:700; color:var(--ink); margin:0 0 12px; border-bottom:1px solid var(--border-color); padding-bottom:8px;">${title}</h4>
+      <div style="display:flex; flex-direction:column; gap:8px; font-size:13px;">
+        ${lines.map(([name, paisa, strong]) => `<div style="display:flex; justify-content:space-between; gap:12px; ${strong ? "font-weight:700; border-top:1px dashed var(--border-color); padding-top:6px;" : ""}"><span>${esc(name)}</span><span>${amountOr(paisa, "Not known")}</span></div>`).join("")}
+      </div>
+      ${notes.map((note) => `<p style="font-size:12px; color:var(--muted); margin:10px 0 0;">${esc(note)}</p>`).join("")}
+    </div>`;
 
   wrap.innerHTML = `
     <div class="z-card" style="padding:20px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; flex-wrap:wrap; gap:12px;">
         <div>
-          <h3 style="font-size:16px; font-weight:700; margin:0; color:var(--ink);">Authoritative Financial Statements</h3>
-          <p style="font-size:13px; color:var(--muted); margin:2px 0 0;">Basis: ${pnl.basis} • Period: ${pnl.period}</p>
+          <h3 style="font-size:16px; font-weight:700; margin:0; color:var(--ink);">Profit and loss, and balance sheet</h3>
+          <p style="font-size:13px; color:var(--muted); margin:2px 0 0;">${esc(pnl.basis)}. Not audited.</p>
         </div>
-        <button id="btn-tab-export-stmts" class="z-btn z-btn-secondary z-btn-sm">Export Statements (XLSX)</button>
+        ${monthPicker()}
       </div>
-
-      <div style="display:grid; grid-template-columns:1fr 1fr; gap:20px;">
-        <!-- Profit & Loss Statement -->
-        <div class="z-card" style="padding:18px;">
-          <h4 style="font-size:15px; font-weight:700; color:var(--ink); margin:0 0 12px; border-bottom:1px solid var(--border-color); padding-bottom:8px;">Statement of Profit &amp; Loss</h4>
-          <div style="display:flex; flex-direction:column; gap:8px; font-size:13px;">
-            <div style="display:flex; justify-content:space-between;">
-              <span>Total Operating Revenue</span>
-              <strong style="color:var(--color-accent-mint-bright);">${fmtInr(pnl.revenue?.totalRevenuePaisa)}</strong>
-            </div>
-            <div style="display:flex; justify-content:space-between;">
-              <span>Cost of Goods Sold (COGS)</span>
-              <strong style="color:var(--danger);">${fmtInr(pnl.costOfGoodsSold?.totalCogsPaisa)}</strong>
-            </div>
-            <div style="display:flex; justify-content:space-between; font-weight:700; border-top:1px dashed var(--border-color); padding-top:6px;">
-              <span>Gross Profit</span>
-              <span>${fmtInr(pnl.grossProfitPaisa)}</span>
-            </div>
-            <div style="display:flex; justify-content:space-between;">
-              <span>Operating Expenses (OpEx)</span>
-              <strong style="color:var(--danger);">${fmtInr(pnl.operatingExpenses?.totalOpexPaisa)}</strong>
-            </div>
-            <div style="display:flex; justify-content:space-between; font-weight:800; font-size:14.5px; border-top:2px solid var(--border-color); padding-top:8px; color:var(--color-accent-mint-bright);">
-              <span>Net Operating Profit</span>
-              <span>${fmtInr(pnl.netOperatingProfitPaisa)}</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- Balance Sheet Summary -->
-        <div class="z-card" style="padding:18px;">
-          <h4 style="font-size:15px; font-weight:700; color:var(--ink); margin:0 0 12px; border-bottom:1px solid var(--border-color); padding-bottom:8px;">Balance Sheet Summary</h4>
-          <div style="display:flex; flex-direction:column; gap:8px; font-size:13px;">
-            <div style="display:flex; justify-content:space-between;">
-              <span>Current &amp; Non-Current Assets</span>
-              <strong style="color:var(--ink);">${fmtInr(bs.assets?.totalAssetsPaisa)}</strong>
-            </div>
-            <div style="display:flex; justify-content:space-between;">
-              <span>Total Liabilities</span>
-              <strong style="color:var(--danger);">${fmtInr(bs.liabilities?.totalLiabilitiesPaisa)}</strong>
-            </div>
-            <div style="display:flex; justify-content:space-between; font-weight:700; border-top:1px dashed var(--border-color); padding-top:6px;">
-              <span>Owners Equity &amp; Retained Earnings</span>
-              <span style="color:var(--color-accent-gold-bright);">${fmtInr(bs.equity?.totalEquityPaisa)}</span>
-            </div>
-          </div>
-        </div>
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:20px;">
+        ${card(`Profit and loss, ${esc(pnl.period)}`, rows.pnl, pnl.notes)}
+        ${card(`Balance sheet today, ${esc(balanceSheet.asOf)}`, rows.balance, balanceSheet.notes)}
       </div>
     </div>
   `;
+  wireMonthPicker(wrap, renderStatementsTab);
+}
 
-  wrap.querySelector("#btn-tab-export-stmts")?.addEventListener("click", () => {
-    showToast("Certified Financial Statements exported.", "success");
+function exportStatements() {
+  if (!shownStatements) { showToast("Wait for the statements to load, then try again.", "info"); return; }
+  const rows = statementRows(shownStatements);
+  const line = ([name, paisa]) => [name, paisa === null ? "Not known" : (paisa / 100).toFixed(2)];
+  exportGrid({
+    title: "Statements",
+    filename: `statements-${selectedMonth}`,
+    headers: ["Line", "Amount (₹)"],
+    rows: [
+      [`Profit and loss, ${shownStatements.pnl.period}`, ""], ...rows.pnl.map(line),
+      ["", ""], [`Balance sheet, ${shownStatements.balanceSheet.asOf}`, ""], ...rows.balance.map(line),
+      ["", ""], ...[...shownStatements.pnl.notes, ...shownStatements.balanceSheet.notes].map((note) => [note, ""]),
+    ],
   });
 }
 
@@ -1340,7 +1344,7 @@ async function renderIntegrityTab(wrap) {
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:12px;">
         <div>
           <h3 style="font-size:16px; font-weight:700; margin:0; color:var(--ink);">Finance Integrity &amp; Reconciliation Engine</h3>
-          <p style="font-size:13px; color:var(--muted); margin:2px 0 0;">18-point automated audit of unbalanced journals, AP/AR discrepancies, and bank reconciliation exceptions.</p>
+          <p style="font-size:13px; color:var(--muted); margin:2px 0 0;">Looks for journals that do not balance, bills on hold, disputed payouts, missing till postings and bank accounts never matched to a statement.</p>
         </div>
         <button id="btn-tab-run-audit" class="z-btn z-btn-secondary z-btn-sm">Run Audit Verification</button>
       </div>
@@ -1349,11 +1353,11 @@ async function renderIntegrityTab(wrap) {
         <span class="z-badge ${res.status === "HEALTHY" ? "z-badge-success" : res.status === "CRITICAL" ? "z-badge-danger" : "z-badge-warning"}" style="font-size:13px; padding:4px 12px;">
           SYSTEM STATUS: ${res.status}
         </span>
-        <span style="font-size:13px; color:var(--muted);">${res.checksEvaluated} checks evaluated • ${res.issuesFound} issues flagged</span>
+        <span style="font-size:13px; color:var(--muted);">${res.issuesFound} found</span>
       </div>
 
       <div style="display:flex; flex-direction:column; gap:10px;">
-        ${issues.length === 0 ? `<div class="z-card" style="padding:16px; color:var(--color-accent-mint-bright); font-weight:600;">✓ All 18 financial accounting integrity checks passed with zero discrepancies. General Ledger is invariant.</div>` : ''}
+        ${issues.length === 0 ? `<div class="z-card" style="padding:16px; color:var(--color-accent-mint-bright); font-weight:600;">✓ No problems found.</div>` : ''}
         ${issues.map((i) => `
           <div class="z-card" style="padding:12px 16px; border-left:4px solid ${i.severity === "CRITICAL" ? "var(--danger)" : "var(--color-accent-gold-bright)"};">
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
@@ -1367,12 +1371,7 @@ async function renderIntegrityTab(wrap) {
     </div>
   `;
 
-  wrap.querySelector("#btn-tab-run-audit")?.addEventListener("click", () => {
-    showToast("Running automated ledger mathematical integrity checks...", "info");
-    setTimeout(() => {
-      showToast("Verification complete: 18/18 checks passed.", "success");
-    }, 400);
-  });
+  wrap.querySelector("#btn-tab-run-audit")?.addEventListener("click", () => renderIntegrityTab(wrap));
 }
 
 // ── MODALS ───────────────────────────────────────────────────────────────────
@@ -1389,11 +1388,7 @@ async function openNewJournalModal(wrap) {
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
           <div>
             <label class="z-form-label" style="font-size:12px; font-weight:600;">Journal Date</label>
-            <input type="date" name="journalDate" class="z-input" required value="${new Date().toISOString().slice(0, 10)}">
-          </div>
-          <div>
-            <label class="z-form-label" style="font-size:12px; font-weight:600;">Period ID</label>
-            <input type="text" name="periodId" class="z-input" required value="FY2026-P05">
+            <input type="date" name="journalDate" class="z-input" required value="${today()}">
           </div>
         </div>
 
@@ -1414,20 +1409,20 @@ async function openNewJournalModal(wrap) {
           <div style="font-size:13px; font-weight:700; margin-bottom:8px; color:var(--ink);">Double-Entry Lines (Debits = Credits)</div>
 
           <div style="display:grid; grid-template-columns:2fr 1fr 1fr; gap:8px; margin-bottom:6px;">
-            <input type="text" name="acc1" class="z-input" placeholder="Debit Account Code (e.g. 6020-OPEX-RENT)" value="6020-OPEX-RENT" required>
-            <input type="number" name="dr1" class="z-input" placeholder="Debit (₹)" value="15000" required>
+            <input type="text" name="acc1" class="z-input" placeholder="Debit Account Code (e.g. 6020-OPEX-RENT)" required>
+            <input type="number" name="dr1" class="z-input" placeholder="Debit (₹)" required>
             <input type="number" name="cr1" class="z-input" placeholder="Credit (₹)" value="0" readonly>
           </div>
 
           <div style="display:grid; grid-template-columns:2fr 1fr 1fr; gap:8px;">
-            <input type="text" name="acc2" class="z-input" placeholder="Credit Account Code (e.g. 1020-BANK-HDFC)" value="1020-BANK-HDFC" required>
+            <input type="text" name="acc2" class="z-input" placeholder="Credit Account Code (e.g. 1020-BANK-HDFC)" required>
             <input type="number" name="dr2" class="z-input" placeholder="Debit (₹)" value="0" readonly>
-            <input type="number" name="cr2" class="z-input" placeholder="Credit (₹)" value="15000" required>
+            <input type="number" name="cr2" class="z-input" placeholder="Credit (₹)" required>
           </div>
         </div>
 
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
-          <button type="button" class="z-btn z-btn-secondary" onclick="document.querySelector('#modal-root').innerHTML=''">Cancel</button>
+          <button type="button" class="z-btn z-btn-secondary" data-modal-cancel>Cancel</button>
           <button type="submit" class="z-btn z-btn-primary">Create Draft Journal</button>
         </div>
       </form>
@@ -1452,7 +1447,7 @@ async function openNewJournalModal(wrap) {
 
       const payload = {
         journalDate: fd.get("journalDate"),
-        periodId: fd.get("periodId"),
+        periodId: periodIdFor(fd.get("journalDate")),
         description: fd.get("description"),
         cafeId: fd.get("cafeId") || null,
         lines,
@@ -1463,7 +1458,7 @@ async function openNewJournalModal(wrap) {
       try {
         await apiPost("/finance/journals", payload);
         showToast("Balanced draft journal created.", "success");
-        document.querySelector("#modal-root").innerHTML = "";
+        closeModal();
         const inner = wrap.querySelector("#fin-submodule-inner-content");
         if (inner) renderJournalsTab(inner);
       } catch (err) {
@@ -1476,6 +1471,11 @@ async function openNewJournalModal(wrap) {
 // 2. Record AP Bill Modal
 async function openNewAPBillModal(wrap) {
   await loadCafesList();
+  let vendors = [];
+  try {
+    const res = await apiGet("/vendors");
+    vendors = res?.vendors || res?.data?.vendors || [];
+  } catch (err) { showToast(err?.message || "The supplier list could not be loaded.", "error"); return; }
   const cafeOpts = cachedCafes.map(c => `<option value="${c.cafeId || c.code || c.id || c._id}">${c.name || 'Outlet'} (${c.cafeId || c.code || ''})</option>`).join('');
 
   const modalHtml = `
@@ -1484,7 +1484,7 @@ async function openNewAPBillModal(wrap) {
       <form id="form-new-ap-bill">
         <div style="margin-bottom:12px;">
           <label class="z-form-label" style="font-size:12px; font-weight:600;">Vendor / Supplier Name</label>
-          <input type="text" name="vendorName" class="z-input" required placeholder="e.g. Vendor or Supplier Legal Entity Name" value="">
+          <select name="vendorId" class="z-input" required>${vendors.length ? vendors.map((v) => `<option value="${esc(v.vendorId)}">${esc(v.name)}</option>`).join("") : '<option value="">Add the supplier under Vendors first</option>'}</select>
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
@@ -1500,8 +1500,16 @@ async function openNewAPBillModal(wrap) {
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
           <div>
-            <label class="z-form-label" style="font-size:12px; font-weight:600;">Bill Amount (₹)</label>
-            <input type="number" name="amount" class="z-input" required value="24500">
+            <label class="z-form-label" style="font-size:12px; font-weight:600;">Amount without GST (₹)</label>
+            <input type="number" name="amount" class="z-input" min="0.01" step="0.01" required>
+          </div>
+          <div>
+            <label class="z-form-label" style="font-size:12px; font-weight:600;">GST on the bill (₹)</label>
+            <input type="number" name="tax" class="z-input" min="0" step="0.01" placeholder="0">
+          </div>
+          <div>
+            <label class="z-form-label" style="font-size:12px; font-weight:600;">Bill Date</label>
+            <input type="date" name="invoiceDate" class="z-input" required value="${today()}">
           </div>
           <div>
             <label class="z-form-label" style="font-size:12px; font-weight:600;">Café Allocation</label>
@@ -1512,7 +1520,7 @@ async function openNewAPBillModal(wrap) {
         </div>
 
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
-          <button type="button" class="z-btn z-btn-secondary" onclick="document.querySelector("#modal-root").innerHTML=''">Cancel</button>
+          <button type="button" class="z-btn z-btn-secondary" data-modal-cancel>Cancel</button>
           <button type="submit" class="z-btn z-btn-primary">Save AP Bill</button>
         </div>
       </form>
@@ -1526,21 +1534,23 @@ async function openNewAPBillModal(wrap) {
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(form);
-      const vendorName = (fd.get("vendorName") || "").trim();
+      const vendor = vendors.find((v) => v.vendorId === fd.get("vendorId"));
+      if (!vendor) { showToast("Choose the supplier.", "error"); return; }
       const payload = {
-        vendorId: vendorName.toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/^-|-$/g, "") || "VENDOR",
-        vendorName,
+        vendorId: vendor.vendorId,
+        vendorName: vendor.name,
         supplierInvoiceNumber: fd.get("invoiceNum"),
-        invoiceDate: new Date().toISOString().slice(0, 10),
+        invoiceDate: fd.get("invoiceDate"),
         dueDate: fd.get("dueDate"),
         amount: Number(fd.get("amount") || 0),
+        tax: Number(fd.get("tax") || 0),
         cafeId: fd.get("cafeId"),
       };
 
       try {
         await apiPost("/finance/ap/invoices", payload);
         showToast("AP Supplier Bill registered and booked in ledger.", "success");
-        document.querySelector("#modal-root").innerHTML = "";
+        closeModal();
         const inner = wrap.querySelector("#fin-submodule-inner-content");
         if (inner) renderAPTab(inner);
       } catch (err) {
@@ -1550,64 +1560,44 @@ async function openNewAPBillModal(wrap) {
   }
 }
 
-// 3. Record AR Collection Modal
-function openNewARCollectionModal(wrap) {
-  const modalHtml = `
-    <div style="padding:6px;">
-      <h3 style="font-size:18px; font-weight:800; margin:0 0 16px; color:var(--ink);">Record Accounts Receivable Collection</h3>
-      <form id="form-new-ar-collection">
-        <div style="margin-bottom:12px;">
-          <label class="z-form-label" style="font-size:12px; font-weight:600;">Corporate / Catering Client</label>
-          <input type="text" name="customerName" class="z-input" required placeholder="e.g. Goldman Sachs Catering Event" value="Razorpay Tech Park Café Subsidies">
-        </div>
+// 3. Collect from a customer who owes money
+async function openNewARCollectionModal(wrap) {
+  let open = [];
+  try {
+    const res = await apiGet("/finance/receivables");
+    open = (res?.receivables || []).filter((r) => receivableDue(r) > 0);
+  } catch (err) { showToast(err?.message || "The list could not be loaded.", "error"); return; }
+  if (!open.length) { showToast("No customer owes money right now.", "info"); return; }
+  openModal({
+    title: "Who paid?", saveLabel: "Next", maxWidth: "460px",
+    body: `<label class="z-form-label" for="ar-pick">Customer and bill</label><select id="ar-pick" class="z-input">${open.map((r) => `<option value="${esc(r.receivableId)}">${esc(receivableName(r))} · ${esc(r.receivableId)} · ${fmtInr(receivableDue(r))}</option>`).join("")}</select>`,
+    onSave: (modalEl) => {
+      const target = open.find((r) => r.receivableId === modalEl.querySelector("#ar-pick").value);
+      setTimeout(() => openCollectModal(wrap, target), 0);
+      return true;
+    },
+  });
+}
 
-        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
-          <div>
-            <label class="z-form-label" style="font-size:12px; font-weight:600;">Collection Amount (₹)</label>
-            <input type="number" name="amount" class="z-input" required value="35000">
-          </div>
-          <div>
-            <label class="z-form-label" style="font-size:12px; font-weight:600;">Receiving Bank Account</label>
-            <select name="bank" class="z-input">
-              <option value="HDFC">HDFC Bank Primary (•••• 4491)</option>
-              <option value="ICICI">ICICI Bank Operations (•••• 8820)</option>
-            </select>
-          </div>
-        </div>
+const receivableDue = (r) => (["COLLECTED", "SETTLED", "WRITTEN_OFF", "CANCELLED"].includes(r.status) ? 0 : r.outstandingAmountPaisa ?? r.amountPaisa ?? 0);
+const receivableName = (r) => r.accountName || r.customerName || r.accountId || "Customer";
 
-        <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
-          <button type="button" class="z-btn z-btn-secondary" onclick="document.querySelector('#modal-root').innerHTML=''">Cancel</button>
-          <button type="submit" class="z-btn z-btn-primary">Book AR Collection</button>
-        </div>
-      </form>
-    </div>
-  `;
-
-  openModal(modalHtml);
-
-  const form = document.querySelector("#form-new-ar-collection");
-  if (form) {
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      const fd = new FormData(form);
-      const amtPaisa = Math.round(Number(fd.get("amount") || 0) * 100);
-
-      const newAR = {
-        receivableId: `AR-2026-${String(DEFAULT_RECEIVABLES.length + 213).padStart(4, "0")}`,
-        customerName: fd.get("customerName"),
-        invoiceDate: new Date().toISOString().slice(0, 10),
-        cafeId: state.currentCafeId || state.selectedCafeId || "",
-        amountPaisa: amtPaisa,
-        status: "SETTLED",
-        dueDate: new Date().toISOString().slice(0, 10),
-      };
-
-      showToast("Use the Collect button on a receivable row. Nothing was saved from this form.", "error"); return;
-      document.querySelector("#modal-root").innerHTML = "";
-      const inner = wrap.querySelector("#fin-submodule-inner-content");
-      if (inner) renderARTab(inner);
-    });
-  }
+function openCollectModal(wrap, target) {
+  const key = `ar-${target.receivableId}-${Date.now()}`;
+  openModal({
+    title: `Collect from ${esc(receivableName(target))}`, saveLabel: "Record collection", maxWidth: "420px",
+    body: `<label class="z-form-label" for="ar-amt">Amount (₹)</label><input id="ar-amt" class="z-input" type="number" step="0.01" min="0.01" value="${(receivableDue(target) / 100).toFixed(2)}">
+      <label class="z-form-label" for="ar-pm" style="margin-top:8px">Paid by</label><select id="ar-pm" class="z-input">${[["CASH", "Cash"], ["UPI", "UPI"], ["CARD", "Card"], ["BANK_TRANSFER", "Bank transfer"], ["CHEQUE", "Cheque"]].map(([value, name]) => `<option value="${value}">${name}</option>`).join("")}</select>
+      <label class="z-form-label" for="ar-ref" style="margin-top:8px">Reference (UTR or cheque number)</label><input id="ar-ref" class="z-input" maxlength="60">`,
+    onSave: async (modalEl) => {
+      const amountPaisa = rupees(modalEl.querySelector("#ar-amt").value);
+      if (!(amountPaisa > 0)) { showToast("Enter an amount above zero.", "error"); return false; }
+      await apiPost("/finance/receivables/receipts", { receivableId: target.receivableId, cafeId: target.cafeId, amountPaisa, paymentMethod: modalEl.querySelector("#ar-pm").value, referenceNumber: modalEl.querySelector("#ar-ref").value.trim() || undefined, idempotencyKey: key });
+      showToast("Collection recorded.", "success");
+      refreshTab(wrap, renderARTab);
+      return true;
+    },
+  });
 }
 
 // 4. Add Bank Account Modal
@@ -1618,37 +1608,37 @@ function openAddBankAccountModal(wrap) {
       <form id="form-new-bank-acct">
         <div style="margin-bottom:12px;">
           <label class="z-form-label" style="font-size:12px; font-weight:600;">Account Alias</label>
-          <input type="text" name="alias" class="z-input" required placeholder="e.g. Calicut Beach Outlet Petty Bank" value="Calicut Beach Petty Bank Float">
+          <input type="text" name="alias" class="z-input" required placeholder="e.g. Calicut Beach Outlet Petty Bank">
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
           <div>
             <label class="z-form-label" style="font-size:12px; font-weight:600;">Bank Name</label>
-            <input type="text" name="bankName" class="z-input" required value="Axis Bank Ltd">
+            <input placeholder="e.g. Axis Bank Ltd" type="text" name="bankName" class="z-input" required>
           </div>
           <div>
             <label class="z-form-label" style="font-size:12px; font-weight:600;">Masked Account #</label>
-            <input type="text" name="accountNum" class="z-input" required value="•••• •••• 5590">
+            <input type="text" name="accountNum" class="z-input" required placeholder="Last 4 digits, e.g. 5590" maxlength="24">
           </div>
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
           <div>
             <label class="z-form-label" style="font-size:12px; font-weight:600;">Opening Book Balance (₹)</label>
-            <input type="number" name="balance" class="z-input" required value="50000">
+            <input placeholder="e.g. 50000" type="number" name="balance" class="z-input" required>
           </div>
           <div>
             <label class="z-form-label" style="font-size:12px; font-weight:600;">IFSC Code</label>
-            <input type="text" name="ifscCode" class="z-input" required value="UTIB0001234">
+            <input placeholder="e.g. UTIB0001234" type="text" name="ifscCode" class="z-input" required>
           </div>
           <div>
             <label class="z-form-label" style="font-size:12px; font-weight:600;">GL Account Code</label>
-            <input type="text" name="glCode" class="z-input" required value="1024-BANK-AXIS">
+            <input placeholder="e.g. 1024-BANK-AXIS" type="text" name="glCode" class="z-input" required>
           </div>
         </div>
 
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
-          <button type="button" class="z-btn z-btn-secondary" onclick="document.querySelector('#modal-root').innerHTML=''">Cancel</button>
+          <button type="button" class="z-btn z-btn-secondary" data-modal-cancel>Cancel</button>
           <button type="submit" class="z-btn z-btn-primary">Register Bank Account</button>
         </div>
       </form>
@@ -1675,7 +1665,7 @@ function openAddBankAccountModal(wrap) {
       try {
         await apiPost("/finance/bank-accounts", payload);
         showToast("Authorized bank account registered in chart of accounts.", "success");
-        document.querySelector("#modal-root").innerHTML = "";
+        closeModal();
         const inner = wrap.querySelector("#fin-submodule-inner-content");
         if (inner) renderCashBankTab(inner);
       } catch (err) {
@@ -1693,16 +1683,16 @@ function openAllocateBudgetModal(wrap) {
       <form id="form-new-budget">
         <div style="margin-bottom:12px;">
           <label class="z-form-label" style="font-size:12px; font-weight:600;">Expense Category</label>
-          <input type="text" name="category" class="z-input" required placeholder="e.g. Barista Training & Education" value="Barista Training & Specialty Cupping">
+          <select name="category" class="z-input" required>${EXPENSE_CATEGORIES.map(([value, name]) => `<option value="${value}">${name}</option>`).join("")}</select>
         </div>
 
         <div style="margin-bottom:12px;">
           <label class="z-form-label" style="font-size:12px; font-weight:600;">Monthly Budget Cap (₹)</label>
-          <input type="number" name="budget" class="z-input" required value="250000">
+          <input placeholder="e.g. 250000" type="number" name="budget" class="z-input" required>
         </div>
 
         <div style="display:flex; justify-content:flex-end; gap:10px; margin-top:16px;">
-          <button type="button" class="z-btn z-btn-secondary" onclick="document.querySelector('#modal-root').innerHTML=''">Cancel</button>
+          <button type="button" class="z-btn z-btn-secondary" data-modal-cancel>Cancel</button>
           <button type="submit" class="z-btn z-btn-primary">Set Budget Cap</button>
         </div>
       </form>
@@ -1724,7 +1714,7 @@ function openAllocateBudgetModal(wrap) {
       try {
         await apiPost("/finance/budgets", payload);
         showToast("Departmental budget cap allocated.", "success");
-        document.querySelector("#modal-root").innerHTML = "";
+        closeModal();
         const inner = wrap.querySelector("#fin-submodule-inner-content");
         if (inner) renderBudgetsTab(inner);
       } catch (err) {
@@ -1734,63 +1724,26 @@ function openAllocateBudgetModal(wrap) {
   }
 }
 
-// 6. GSTR-3B Modal
-function openGSTR3BModal() {
-  const modalHtml = `
-    <div style="padding:6px;">
-      <h3 style="font-size:18px; font-weight:800; margin:0 0 16px; color:var(--ink);">GSTR-3B Composite 5% GST Summary</h3>
-      <div class="z-card" style="padding:14px; margin-bottom:14px; font-size:13px; display:flex; flex-direction:column; gap:8px;">
-        <div style="display:flex; justify-content:space-between;">
-          <span>Outward Taxable Supplies (Gross Sales):</span>
-          <strong>₹1,48,520.00</strong>
-        </div>
-        <div style="display:flex; justify-content:space-between;">
-          <span>5% Composite Tax Output:</span>
-          <strong style="color:var(--color-accent-gold-bright);">₹7,426.00</strong>
-        </div>
-        <div style="display:flex; justify-content:space-between;">
-          <span>Eligible Input Tax Credit (ITC):</span>
-          <strong style="color:var(--color-accent-mint-bright);">₹3,125.00</strong>
-        </div>
-        <div style="display:flex; justify-content:space-between; font-weight:700; border-top:1px dashed var(--border-color); padding-top:6px;">
-          <span>Net GST Payable via Electronic Cash Ledger:</span>
-          <strong>₹4,301.00</strong>
-        </div>
-      </div>
-      <div style="display:flex; justify-content:flex-end; gap:10px;">
-        <button type="button" class="z-btn z-btn-secondary" onclick="document.querySelector('#modal-root').innerHTML=''">Close</button>
-        <button type="button" class="z-btn z-btn-primary" onclick="showToast('GSTR-3B JSON exported for GSTN Portal upload.', 'success'); document.querySelector('#modal-root').innerHTML='';">Download Filing JSON</button>
-      </div>
-    </div>
-  `;
-  openModal(modalHtml);
-}
-
-// 7. Month-End Close Modal
-function openMonthEndCloseModal(wrap) {
-  const modalHtml = `
-    <div style="padding:6px;">
-      <h3 style="font-size:18px; font-weight:800; margin:0 0 12px; color:var(--danger);">Execute Month-End Period Close</h3>
-      <p style="font-size:13px; color:var(--muted); margin:0 0 16px;">This authoritative action will lock all subledgers for <strong>FY2026-P05 (August 2026)</strong>. No further edits or retroactive postings can be made without Master unlocking.</p>
-      
-      <div style="margin-bottom:14px;">
-        <label class="z-form-label" style="font-size:12px; font-weight:600;">Sign-Off &amp; Audit Notes</label>
-        <input type="text" id="close-notes-input" class="z-input" placeholder="e.g. Month-end reconciled with physical bank statements and physical inventory counts" value="All stores reconciled, till cash verified, bank balances matched.">
-      </div>
-
-      <div style="display:flex; justify-content:flex-end; gap:10px;">
-        <button type="button" class="z-btn z-btn-secondary" onclick="document.querySelector('#modal-root').innerHTML=''">Cancel</button>
-        <button type="button" class="z-btn z-btn-danger" id="btn-confirm-exec-close">Confirm &amp; Lock Period</button>
-      </div>
-    </div>
-  `;
-  openModal(modalHtml);
-
-  document.querySelector("#btn-confirm-exec-close")?.addEventListener("click", () => {
-    DEFAULT_CLOSE_DATA.currentPeriod.status = "CLOSED";
-    showToast("Financial Period FY2026-P05 has been formally closed and locked.", "success");
-    document.querySelector("#modal-root").innerHTML = "";
-    const inner = wrap.querySelector("#fin-submodule-inner-content");
-    if (inner) renderPeriodCloseTab(inner);
+// 6. Month-End Close
+async function openMonthEndCloseModal(wrap) {
+  let status;
+  try {
+    status = await apiGet("/finance/close/status");
+  } catch (err) { showToast(err?.message || "The checklist could not be loaded.", "error"); return; }
+  const period = status.currentPeriod;
+  if (!status.readyToClose) {
+    showToast(status.monthOver ? "Finish the red items on the checklist first." : `${period.periodName} can be closed after its last day.`, "info");
+    return;
+  }
+  openModal({
+    title: `Close ${esc(period.periodName)}`, saveLabel: "Close the month", maxWidth: "460px",
+    body: `<p style="margin:0 0 12px; font-size:13px;">After this, no journal can be added to ${esc(period.periodName)} unless you reopen it with a reason.</p>
+      <label class="z-form-label" for="close-notes-input">Notes</label><input type="text" id="close-notes-input" class="z-input" maxlength="300">`,
+    onSave: async (modalEl) => {
+      await apiPost(`/finance/close/periods/${encodeURIComponent(period.periodId)}/close`, { signOffNotes: modalEl.querySelector("#close-notes-input").value.trim() });
+      showToast(`${period.periodName} is closed.`, "success");
+      refreshTab(wrap, renderPeriodCloseTab);
+      return true;
+    },
   });
 }

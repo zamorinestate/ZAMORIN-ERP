@@ -200,7 +200,7 @@ function openDelegationModal() {
       </div>
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Max Monetary Limit (₹)</label>
-        <input type="number" id="del-amt" value="25000" style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
+        <input placeholder="e.g. 25000" type="number" id="del-amt" style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
       </div>
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Reason & Justification *</label>
@@ -248,7 +248,7 @@ function openMeetingModal() {
     <form id="form-new-mtg" style="display:flex;flex-direction:column;gap:14px;">
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Meeting Title *</label>
-        <input type="text" id="mtg-ttl" value="Q3 Strategic Review & Capex Meeting" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
+        <input placeholder="e.g. Q3 Strategic Review & Capex Meeting" type="text" id="mtg-ttl" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
       </div>
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Meeting Type *</label>

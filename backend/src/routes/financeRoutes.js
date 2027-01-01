@@ -27,6 +27,8 @@ const {
   getInstitutionalAccountStatement,
   updateInstitutionalCreditLimit,
   listMarketplaceSettlements,
+  createMarketplaceSettlement,
+  approveAPInvoice,
   reconcileMarketplaceSettlement,
   listBankAccounts,
   createBankAccount,
@@ -137,6 +139,12 @@ router.post(
   createAPInvoice
 );
 
+router.post(
+  '/ap/invoices/:invoiceId/approve',
+  authorize('FINANCE:WRITE', { allowedRoles: ['MASTER'] }),
+  approveAPInvoice
+);
+
 // 6. Payment Proposals & Runs
 router.get(
   '/payments/runs',
@@ -206,6 +214,12 @@ router.put(
 );
 
 // 8. Marketplace Settlements
+router.post(
+  '/marketplaces/settlements',
+  authorize('FINANCE:WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }),
+  createMarketplaceSettlement
+);
+
 router.get(
   '/marketplaces/settlements',
   authorize('FINANCE:READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),

@@ -467,6 +467,7 @@ test('OWN-SCR-003 / SCR-005: Sales Bills & Tax Receipts Governance Suite', async
 
     sub.mock.method(Bill, 'findOne', () => mockChainableQuery(authorizedBill));
 
+    sub.mock.method(Cafe, 'findOne', () => mockChainableQuery({ cafeId: cafeA, name: 'Test Cafe' }));
     const res = createMockResponse();
     await getBill(
       { auth: { ...ownerAuth }, params: { billId: 'BILL-001' } },

@@ -3209,7 +3209,7 @@ export function wireVendors(container, subroute) {
           <p style="font-size:12.5px;color:var(--muted);">Applying an existing vendor advance reallocates pre-paid cash to this AP bill with ZERO additional cash outflow.</p>
           <div>
             <label class="form-label">Advance Amount to Apply (₹) *</label>
-            <input type="number" step="0.01" id="apply-adv-amount" class="form-control" placeholder="500.00" value="500.00" required />
+            <input type="number" step="0.01" id="apply-adv-amount" class="form-control" placeholder="500.00" required />
           </div>
           <div style="text-align:right;margin-top:10px;">
             <button type="submit" class="btn btn-primary">Apply Advance</button>

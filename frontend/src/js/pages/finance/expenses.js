@@ -9,7 +9,7 @@ import {
 import { apiGet, apiPost, apiUpload, apiBlob } from "../../apiClient.js";
 import { navigate } from "../../router.js";
 
-const CATEGORIES = [
+export const EXPENSE_CATEGORIES = [
   ["RENT_OCCUPANCY", "Rent"],
   ["ELECTRICITY", "Electricity"],
   ["WATER", "Water"],
@@ -24,6 +24,7 @@ const CATEGORIES = [
   ["STAFF_WELFARE", "Staff welfare"],
   ["OTHER", "Other"],
 ];
+const CATEGORIES = EXPENSE_CATEGORIES;
 const SOURCES = [
   ["CASH", "Cash from the till", "CASH"],
   ["PETTY_CASH", "Petty cash box", "CASH"],
