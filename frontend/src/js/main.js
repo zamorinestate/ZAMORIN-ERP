@@ -1164,6 +1164,11 @@ startNotConnected(); startPosPhase3(); installAlertShim();
   const clearStartupNotice = showStartupNoticeWhenSlow();
   try {
     const payload = await apiGet("/auth/me");
+    if (payload?.data?.user?.mustChangePassword) {
+      const user = payload.data.user;
+      mountAuthScreen("password_change", { organisationId: user.organisationId, email: user.email, user });
+      return;
+    }
     if (payload?.data?.user) {
       applyAuthenticatedUser(payload.data.user, urlHash);
       if (pathname === "/login" || pathname === "/login2") {

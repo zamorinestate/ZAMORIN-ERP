@@ -113,6 +113,16 @@ async function authenticate(
       );
     }
 
+    // A temporary password only opens the screen that replaces it
+    if (user.mustChangePassword && !/^\/api\/v1\/auth(\/|$|\?)/.test(request.originalUrl || '')) {
+      return response.status(403).json({
+        error: {
+          code: 'PASSWORD_CHANGE_REQUIRED',
+          message: 'Choose your own password before you use the app.',
+        },
+      });
+    }
+
     const assignedCafeIds = [
       ...new Set(
         (user.assignedCafeIds || [])

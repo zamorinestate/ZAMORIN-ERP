@@ -389,7 +389,7 @@ export function renderCafePerformanceCardsHtml(cafes = []) {
                   ${c.badge === "TOP" ? `<span title="Top Performing Location" style="font-size:12px;">🏆</span>` : ""}
                   ${c.badge === "BOTTOM" && cafes.length > 2 ? `<span title="Underperforming Location" style="font-size:12px;">⚠️</span>` : ""}
                 </div>
-                <span style="font-size:12px;color:var(--muted);">${c.cafeId} · ${c.city}</span>
+                <span style="font-size:12px;color:var(--muted);">${[c.cafeId, c.city].filter(Boolean).join(" · ")}</span>
               </div>
               ${healthBadges[c.health] || healthBadges.HEALTHY}
             </div>
