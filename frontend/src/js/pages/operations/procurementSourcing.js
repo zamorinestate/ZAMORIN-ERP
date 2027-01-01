@@ -434,12 +434,15 @@ export function renderReturns(container) {
         body: grid(
           fieldHtml("Take the credit off this bill", `<select class="z-input" id="set-bill" style="width:100%;"><option value="">No credit will come</option>${bills.map((b, index) => `<option value="${esc(b.invoiceId)}" ${index ? "" : "selected"}>${esc(b.supplierInvoiceNumber || b.invoiceId)}, ${rupees(b.outstandingPayableAmountPaisa)} unpaid</option>`).join("")}</select>`) +
           fieldHtml("Supplier's credit note number", input("set-note")) +
-          `<p style="grid-column:1/-1;margin:0;font-size:13px;color:var(--muted);">${bills.length ? `${rupees(row.valuePaisa)} is taken off what you owe ${esc(row.vendorName)}.` : `${esc(row.vendorName)} has no unpaid bill to take the credit off.`}</p>`
+          fieldHtml("Amount on the credit note (₹)", input("set-amount", `type="number" min="0.01" step="0.01" value="${(Math.min(row.valuePaisa, bills[0]?.outstandingPayableAmountPaisa ?? row.valuePaisa) / 100).toFixed(2)}"`)) +
+          `<p style="grid-column:1/-1;margin:0;font-size:13px;color:var(--muted);">${bills.length ? `The goods were valued at ${rupees(row.valuePaisa)}. The credit note amount is taken off what you owe ${esc(row.vendorName)}.` : `${esc(row.vendorName)} has no unpaid bill to take the credit off.`}</p>`
         ),
         onSave: async () => {
           const invoiceId = valueOf("set-bill");
           if (invoiceId && !valueOf("set-note")) { showToast("Enter the credit note number.", "error"); return false; }
-          await apiPost(`/procurement/returns/${row.returnId}/settle`, { invoiceId, creditNoteNumber: invoiceId ? valueOf("set-note") : "" });
+          const creditPaisa = Math.round(Number(valueOf("set-amount")) * 100);
+          if (invoiceId && !(creditPaisa > 0)) { showToast("Enter the amount on the credit note.", "error"); return false; }
+          await apiPost(`/procurement/returns/${row.returnId}/settle`, { invoiceId, ...(invoiceId ? { creditNoteNumber: valueOf("set-note"), creditPaisa } : { creditNoteNumber: "" }) });
           showToast("Return settled.", "success");
           reload();
           return true;
@@ -459,11 +462,15 @@ export async function openReturnForm(reload) {
     const name = (lot) => catalogue.find((item) => item.itemId === lot.itemId)?.name || lot.itemId;
     select.innerHTML = `<option value="">${lots.length ? "Choose the batch" : "No stock batches at this café"}</option>${lots.map((lot) => `<option value="${esc(lot.lotId)}">${esc(name(lot))}: ${Number(lot.quantityBase.toFixed(3))}, expires ${esc(lot.expiryDate)}</option>`).join("")}`;
   };
-  const suggest = () => {
+  const orders = {};
+  const suggest = async () => {
     const lot = lots.find((row) => row.lotId === valueOf("ret-lot"));
     const item = catalogue.find((row) => row.itemId === lot?.itemId);
     document.getElementById("ret-vendor-box").style.display = lot && !lot.vendorId ? "" : "none";
-    const price = item?.approvedVendors?.find((row) => row.vendorId === lot?.vendorId)?.pricePaisa || item?.authorizedPricePaisa || 0;
+    const orderId = lot?.procurementReference || "";
+    if (orderId && !(orderId in orders)) orders[orderId] = (await apiGet(`/procurement/orders/${encodeURIComponent(orderId)}`).catch(() => null))?.data?.order || null;
+    if (valueOf("ret-lot") !== (lot?.lotId || "")) return;
+    const price = orders[orderId]?.lineItems?.find((line) => line.itemId === lot?.itemId)?.unitPricePaisa || item?.approvedVendors?.find((row) => row.vendorId === lot?.vendorId)?.pricePaisa || item?.authorizedPricePaisa || 0;
     document.getElementById("ret-value").value = lot && price ? ((lot.quantityBase * price) / 100).toFixed(2) : "";
   };
   openModal({

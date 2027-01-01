@@ -8,7 +8,7 @@
 import { state } from "../../state.js";
 import { navigate } from "../../router.js";
 import { icon } from "../../icons.js";
-import { apiGet, apiPost, API_BASE_URL, getAccessToken } from "../../apiClient.js";
+import { apiGet, apiPost, apiUpload } from "../../apiClient.js";
 import { showToast } from "../../components.js";
 import { setSettingsActiveSection } from "../admin/settingsShared.js";
 import { openVerificationModal } from "../../modules/attendance/staffAttendance.js";
@@ -1193,17 +1193,7 @@ function openDocumentUploadModal(emp) {
       formData.append("category", category);
       if (expiry) formData.append("expiryDate", expiry);
 
-      const token = getAccessToken();
-      const res = await fetch(`${API_BASE_URL}/employees/me/documents/upload`, {
-        method: "POST",
-        body: formData,
-        credentials: "include",
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.message || "Failed to upload document.");
-      }
+      await apiUpload("/employees/me/documents/upload", formData);
       close();
       showToast("Document uploaded securely and queued for verification.");
     } catch (err) {

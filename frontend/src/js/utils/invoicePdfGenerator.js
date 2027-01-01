@@ -295,9 +295,7 @@ export function generateInvoicePdf(bill, cafeBranding = {}) {
 export async function fetchCanonicalBillPdf(billId, fallbackBill = null, cafeBranding = {}) {
   try {
     const response = await fetch(`/api/v1/bills/${encodeURIComponent(billId)}/pdf`, {
-      headers: {
-        'Authorization': `Bearer ${localStorage.getItem('zamorin_token') || ''}`,
-      },
+      credentials: 'include',
     });
     if (response.ok) {
       const blob = await response.blob();

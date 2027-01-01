@@ -2356,13 +2356,20 @@ const getProcurementOverview = asyncHandler(async (request, response) => {
     filter.cafeId = { $in: request.auth.assignedCafeIds || [] };
   }
 
-  const orders = await PurchaseOrder.find(filter).lean();
-
   const openStatuses = ['SUBMITTED', 'APPROVED', 'ORDERED', 'PARTIALLY_RECEIVED'];
-  const openOrders = orders.filter((o) => openStatuses.includes(o.status));
-  const openCommitmentPaise = openOrders.reduce((sum, o) => sum + (o.totalAmountPaisa || 0), 0);
-  const awaitingApprovalCount = orders.filter((o) => o.status === 'SUBMITTED').length;
-  const deliveriesDueCount = orders.filter((o) => ['APPROVED', 'ORDERED', 'PARTIALLY_RECEIVED'].includes(o.status)).length;
+  const [byStatus, recentOrders] = await Promise.all([
+    PurchaseOrder.aggregate([
+      { $match: filter },
+      { $group: { _id: '$status', count: { $sum: 1 }, paisa: { $sum: '$totalPaisa' } } },
+    ]),
+    PurchaseOrder.find(filter).select('-__v -version').sort({ createdAt: -1 }).limit(5).lean(),
+  ]);
+  const total = (statuses, field) => byStatus
+    .filter((row) => !statuses || statuses.includes(row._id))
+    .reduce((sum, row) => sum + (row[field] || 0), 0);
+  const openCommitmentPaise = total(openStatuses, 'paisa');
+  const awaitingApprovalCount = total(['SUBMITTED'], 'count');
+  const deliveriesDueCount = total(['APPROVED', 'ORDERED', 'PARTIALLY_RECEIVED'], 'count');
 
   const actionItems = [];
   if (awaitingApprovalCount > 0) {
@@ -2386,14 +2393,14 @@ const getProcurementOverview = asyncHandler(async (request, response) => {
     success: true,
     data: {
       kpis: {
-        openOrdersCount: openOrders.length,
+        openOrdersCount: total(openStatuses, 'count'),
         openCommitmentPaise,
         deliveriesDueCount,
         awaitingApprovalCount,
-        totalOrdersCount: orders.length,
+        totalOrdersCount: total(null, 'count'),
       },
       actionItems,
-      recentOrders: orders.slice(0, 5),
+      recentOrders,
     },
     correlationId: request.correlationId || null,
   });
@@ -5450,7 +5457,7 @@ const sendToAccounts = asyncHandler(async (request, response) => {
     grnReceiptsCount: (po.grnReceipts || []).length,
     matchStatus: po.threeWayMatch?.matchStatus || 'MATCHED',
     deliveryChallanIds: po.deliveryChallanIds || [],
-    supplierInvoiceNumber: supplierInvoiceNumber || po.invoices?.[0]?.invoiceNumber || 'INV-PENDING',
+    supplierInvoiceNumber: supplierInvoiceNumber || po.vendorInvoiceNumber || po.invoices?.[0]?.invoiceNumber || `INV-${po.purchaseOrderId}`,
     items: itemsPacket,
     supplierClaimedAmountPaisa: rawClaimPaisa,
     approvedPayableAmountPaisa: totalAcceptedPayablePaisa,

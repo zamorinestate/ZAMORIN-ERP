@@ -6,7 +6,7 @@
 // immutable HR letter protection.
 // =============================================================================
 
-import { apiGet, apiDelete } from "../../apiClient.js";
+import { apiGet, apiDelete, apiUpload } from "../../apiClient.js";
 import { state } from "../../state.js";
 import { icon } from "../../icons.js";
 import { showToast } from "../../components.js";
@@ -335,15 +335,7 @@ export function wireStaffDocuments(container) {
     submitBtn.textContent = "Uploading...";
 
     try {
-      const res = await fetch("/api/v1/employees/me/documents/upload", {
-        method: "POST",
-        credentials: "include",
-        body: formData,
-      });
-      const data = await res.json();
-      if (!res.ok || !data.success) {
-        throw new Error(data?.error?.message || data?.message || "Failed to upload document.");
-      }
+      await apiUpload("/employees/me/documents/upload", formData);
       showToast("Document uploaded successfully.", "success");
       closeModal();
       await loadDocuments(container);

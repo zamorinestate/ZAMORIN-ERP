@@ -578,6 +578,8 @@ export function mapErrorToUserMessage(code, status, fallbackMessage) {
     case "FORBIDDEN":
     case "CAFE_ACCESS_DENIED":
       return "You do not have permission to perform this action.";
+    case "SCANNER_UNAVAILABLE":
+      return "File uploads are off until the virus scanner is set up for this app. Nothing was saved.";
     case "NETWORK_UNAVAILABLE":
     case "FETCH_ERROR":
       return "The server could not be reached. Please check your network connection.";

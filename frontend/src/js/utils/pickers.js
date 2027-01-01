@@ -74,6 +74,6 @@ function fillPickers() {
     select.dataset.ready = "1";
     fill(select);
     const from = select.dataset.cafeFrom && document.querySelector(select.dataset.cafeFrom);
-    from?.addEventListener("change", () => fill(select));
+    if (from) from.addEventListener("change", () => fill(select));
   });
 }

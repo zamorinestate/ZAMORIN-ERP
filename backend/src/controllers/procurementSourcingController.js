@@ -1,6 +1,7 @@
 'use strict';
 
-const { asyncHandler, ApiError } = require('../middleware/errorHandler');
+const { asyncHandler } = require('../utils/asyncHandler');
+const { ApiError } = require('../utils/ApiError');
 const { SupplierRfq, SupplierAgreement, VendorReturn } = require('../models/ProcurementSourcing');
 const { PurchaseRequisition } = require('../models/PurchaseRequisition');
 const { PurchaseOrder } = require('../models/PurchaseOrder');
@@ -285,6 +286,8 @@ const settleReturn = asyncHandler(async (request, response) => {
   const invoiceId = text(request.body?.invoiceId);
   const key = { organisationId, returnId: upper(request.params.returnId) };
   if (Boolean(creditNoteNumber) !== Boolean(invoiceId)) fail(400, 'VALIDATION_ERROR', 'Enter the credit note number and choose the bill.');
+  const creditPaisa = request.body?.creditPaisa === undefined ? null : Number(request.body.creditPaisa);
+  if (invoiceId && creditPaisa !== null && !(Number.isInteger(creditPaisa) && creditPaisa > 0)) fail(400, 'VALIDATION_ERROR', 'Enter the amount on the credit note.');
   // Claimed first, so two people cannot both apply the same credit.
   const record = await VendorReturn.findOneAndUpdate(
     { ...key, status: 'CREDIT_EXPECTED' },
@@ -296,11 +299,15 @@ const settleReturn = asyncHandler(async (request, response) => {
     try {
       await vendorLedgerService.applyVendorCreditNote({
         organisationId, vendorId: record.vendorId, invoiceId, creditNoteId: creditNoteNumber,
-        amountPaisa: record.valuePaisa, reason: `Goods returned, ${record.returnId}`, auth: request.auth,
+        amountPaisa: creditPaisa ?? record.valuePaisa, reason: `Goods returned, ${record.returnId}`, auth: request.auth,
       });
     } catch (error) {
       await VendorReturn.updateOne(key, { $set: { status: 'CREDIT_EXPECTED', creditNoteNumber: '', settledAt: null, settledByUserId: null } });
       throw error;
+    }
+    if (creditPaisa !== null) {
+      await VendorReturn.updateOne(key, { $set: { creditPaisa } });
+      record.creditPaisa = creditPaisa;
     }
   }
   await audit(request, 'SETTLE_VENDOR_RETURN', 'VENDOR_RETURN', record.returnId, record.cafeId, { status: record.status, creditNoteNumber, invoiceId });

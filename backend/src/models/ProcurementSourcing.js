@@ -75,6 +75,7 @@ const vendorReturnSchema = new mongoose.Schema(
     purchaseOrderId: { type: String, uppercase: true, trim: true, default: '' },
     reason: { type: String, required: true, trim: true, maxlength: 500 },
     valuePaisa: { ...paisa, validate: isWhole },
+    creditPaisa: { type: Number, min: 0, default: null },
     status: { type: String, enum: ['CREDIT_EXPECTED', 'CREDIT_RECEIVED', 'NO_CREDIT'], default: 'CREDIT_EXPECTED' },
     creditNoteNumber: { type: String, trim: true, default: '' },
     settledAt: { type: Date, default: null },

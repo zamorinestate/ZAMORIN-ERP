@@ -9,7 +9,7 @@
  * - Multi-version replacement history
  */
 
-import { apiPost, apiGet } from '../apiClient.js';
+import { apiPost, apiGet, apiUpload } from '../apiClient.js';
 import { showToast } from '../components.js';
 
 class UniversalAttachmentModal {
@@ -264,7 +264,6 @@ class UniversalAttachmentModal {
         formData.append('documentNumber', overlay.querySelector('#attDocNumInput')?.value || '');
         formData.append('supplierOrEntity', overlay.querySelector('#attSupplierInput')?.value || '');
 
-        const token = localStorage.getItem('zamorin_auth_token') || sessionStorage.getItem('zamorin_auth_token');
 
         if (this.activeConfig.documentId) {
           const reason = overlay.querySelector('#attChangeReasonInput')?.value?.trim();
@@ -276,24 +275,10 @@ class UniversalAttachmentModal {
           }
           formData.append('changeReason', reason);
 
-          const res = await fetch(`/api/v1/documents/${this.activeConfig.documentId}/replace-version`, {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}` },
-            credentials: 'include',
-            body: formData,
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.message || 'Version replacement failed');
+          await apiUpload(`/documents/${this.activeConfig.documentId}/replace-version`, formData);
           showToast('New version uploaded successfully.', 'mint');
         } else {
-          const res = await fetch('/api/v1/documents/attach', {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${token}` },
-            credentials: 'include',
-            body: formData,
-          });
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.message || 'Attachment upload failed');
+          await apiUpload('/documents/attach', formData);
           showToast('Document attached successfully.', 'mint');
         }
 

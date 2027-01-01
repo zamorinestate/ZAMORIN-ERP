@@ -1068,7 +1068,11 @@ const getExpirySchedule = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
   const todayStr = new Date().toISOString().slice(0, 10);
 
-  const lots = await InventoryLot.find({ organisationId, status: 'AVAILABLE' }).sort({ expiryDate: 1 }).lean();
+  const filter = { organisationId, status: 'AVAILABLE' };
+  if (request.auth.role !== 'MASTER') {
+    filter.cafeId = { $in: (request.auth.assignedCafeIds || []).map((id) => String(id).trim().toUpperCase()) };
+  }
+  const lots = await InventoryLot.find(filter).sort({ expiryDate: 1 }).limit(2000).lean();
   return response.status(200).json({
     today: todayStr,
     lots,
