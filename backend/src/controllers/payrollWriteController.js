@@ -1,5 +1,6 @@
 'use strict';
 
+const { LoanAdvanceService } = require('../services/loanAdvanceService');
 const {
   PayrollRun,
 } = require('../models/PayrollRun');
@@ -1120,7 +1121,39 @@ const createPayrollRunPayslip =
     }
   );
 
+/**
+ * Figures to start a payslip with: the employee's fixed pay from their last
+ * payslip, and the loan instalments due this month.
+ */
+const getPayslipSuggestion = asyncHandler(async (request, response) => {
+  requirePayrollManagementAccess(request);
+  const { organisationId } = request.auth;
+  const payrollRun = await findManagedDraftPayrollRun(request, normalizePayrollRunId(request.params.payrollRunId));
+  const employeeUserId = normalizeEmployeeUserId(request.params.employeeUserId);
+  const [last, loans] = await Promise.all([
+    Payslip.findOne({ organisationId, employeeUserId, payrollRunId: { $ne: payrollRun.payrollRunId }, status: { $ne: 'VOIDED' } })
+      .sort({ periodKey: -1, createdAt: -1 })
+      .select('periodKey earnings deductions')
+      .lean(),
+    LoanAdvanceService.listDueRecoveries({ organisationId, employeeUserIds: [employeeUserId], periodKey: payrollRun.periodKey }),
+  ]);
+  const pick = (source, fields) => Object.fromEntries(fields.map((field) => [field, source?.[field] || 0]));
+  return response.status(200).json({
+    success: true,
+    data: {
+      copiedFromPeriod: last?.periodKey || null,
+      earnings: pick(last?.earnings, ['basicPayPaise', 'houseRentAllowancePaise', 'otherAllowancePaise']),
+      deductions: {
+        ...pick(last?.deductions, ['providentFundPaise', 'employeeStateInsurancePaise', 'professionalTaxPaise', 'incomeTaxPaise']),
+        loanAdvanceDeductionPaise: loans.reduce((sum, loan) => sum + loan.duePaise, 0),
+      },
+      loans,
+    },
+  });
+});
+
 module.exports = {
+  getPayslipSuggestion,
   createPayrollRun,
   createPayrollRunPayslip,
 };

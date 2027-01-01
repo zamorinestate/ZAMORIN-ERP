@@ -1,5 +1,6 @@
 'use strict';
 
+const { LoanAdvanceService } = require('../services/loanAdvanceService');
 const {
   PayrollRun,
 } = require('../models/PayrollRun');
@@ -409,6 +410,14 @@ const voidPayrollRun = asyncHandler(
         'PAYROLL_VOID_CONFLICT',
         'Final payslip void state is incomplete or inconsistent.'
       );
+    }
+
+    if (payrollRun.paidAt) {
+      await LoanAdvanceService.returnFromVoidedPayroll({
+        organisationId: request.auth.organisationId,
+        payrollRunId,
+        performerUserId: request.auth.userId,
+      });
     }
 
     await recordRequestAudit({

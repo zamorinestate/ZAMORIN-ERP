@@ -1,5 +1,6 @@
 'use strict';
 
+const { LoanAdvanceService } = require('../services/loanAdvanceService');
 const {
   PayrollRun,
 } = require('../models/PayrollRun');
@@ -793,6 +794,19 @@ const payPayrollRun = asyncHandler(
       );
     }
 
+    const withLoans = finalPayslips.filter(
+      (payslip) => payslip.deductions?.loanAdvanceDeductionPaise > 0
+    );
+    const loanRecoveries = withLoans.length === 0
+      ? []
+      : await LoanAdvanceService.collectFromPaidPayslips({
+          organisationId: request.auth.organisationId,
+          payrollRunId,
+          periodKey: payrollRun.periodKey,
+          payslips: withLoans,
+          performerUserId: request.auth.userId,
+        });
+
     await recordRequestAudit({
       request,
       module: 'PAYROLL',
@@ -858,6 +872,7 @@ const payPayrollRun = asyncHandler(
           finalPayslips.length,
         newlyPaidPayslipCount:
           newlyPaidCount,
+        loanRecoveryCount: loanRecoveries.length,
         paidAt: finalRun.paidAt,
         paidBy: finalRun.paidBy,
         paymentReference:

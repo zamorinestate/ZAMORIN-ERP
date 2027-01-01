@@ -99,6 +99,22 @@ const listMyLoanAdvances = asyncHandler(async (request, response) => {
   const nextPayrollDeductionPaise = activeLoans.reduce((sum, l) => sum + (l.monthlyInstalmentPaise || 0), 0);
   const totalRepaidPaise = userLoansList.reduce((sum, l) => sum + (l.totalRepaidPaise || 0), 0);
   const activeAdvances = activeLoans.filter((l) => l.requestType === 'SALARY_ADVANCE');
+  const rawSchedules = userLoansList.length === 0 ? [] : await LoanRepaymentSchedule.find({
+    organisationId,
+    loanAdvanceId: { $in: userLoansList.map((l) => l.loanAdvanceId) },
+  });
+  const schedules = (Array.isArray(rawSchedules) ? rawSchedules : [])
+    .map((row) => ({
+      loanAdvanceId: row.loanAdvanceId,
+      instalmentNumber: row.instalmentNumber,
+      duePayrollPeriod: row.duePayrollPeriod,
+      expectedTotalPaise: row.expectedTotalPaise,
+      actualPaidPaise: row.actualPaidPaise || 0,
+      balanceAfterPaise: row.balanceAfterPaise,
+      status: row.status,
+    }))
+    .sort((a, b) => a.duePayrollPeriod.localeCompare(b.duePayrollPeriod) || a.instalmentNumber - b.instalmentNumber);
+  const nextInstalment = schedules.find((row) => !['PAID', 'CANCELLED'].includes(row.status));
 
   return response.status(200).json({
     success: true,
@@ -112,6 +128,7 @@ const listMyLoanAdvances = asyncHandler(async (request, response) => {
         requestedAmountRupees: Number((l.requestedAmountPaise / 100).toFixed(2)),
         principalPaise: l.principalPaise || l.requestedAmountPaise,
         outstandingPrincipalPaise: l.outstandingPrincipalPaise,
+        totalRepaidPaise: l.totalRepaidPaise || 0,
         outstandingPrincipalRupees: Number((l.outstandingPrincipalPaise / 100).toFixed(2)),
         arrearsPaise: l.arrearsPaise,
         arrearsRupees: Number((l.arrearsPaise / 100).toFixed(2)),
@@ -123,13 +140,14 @@ const listMyLoanAdvances = asyncHandler(async (request, response) => {
         requestReason: l.requestReason,
         currency: 'INR',
       })),
+      schedules,
       kpis: {
         activeLoansCount: activeLoans.length,
         totalOutstandingPaise,
         totalOutstandingRupees: Number((totalOutstandingPaise / 100).toFixed(2)),
         nextPayrollDeductionPaise,
         nextPayrollDeductionRupees: Number((nextPayrollDeductionPaise / 100).toFixed(2)),
-        nextDeductionDate: '31 Aug 2026',
+        nextDeductionPeriod: nextInstalment?.duePayrollPeriod || null,
         totalRepaidPaise,
         totalRepaidRupees: Number((totalRepaidPaise / 100).toFixed(2)),
         activeAdvancesCount: activeAdvances.length,
@@ -589,6 +607,7 @@ const verifyManualRepayment = asyncHandler(async (request, response) => {
         loan.status = 'REPAID';
       }
       await loan.save();
+      await LoanAdvanceService.refreshScheduleStatuses({ organisationId, loanAdvanceId: txn.loanAdvanceId });
     }
   } else {
     txn.status = 'REVERSED';

@@ -717,6 +717,39 @@ function bindPayslipEditor({
 
   renderEditor();
 
+  // A new payslip starts with last month's fixed pay and the loan instalment due.
+  const suggestFigures = async (form) => {
+    const employeeUserId = form.elements.employeeUserId.value;
+    if (!employeeUserId) return;
+    let data;
+    try {
+      const payload = await apiGet(`/payroll/runs/${encodeURIComponent(payrollRun.payrollRunId)}/payslip-suggestions/${encodeURIComponent(employeeUserId)}`);
+      data = payload?.data;
+    } catch {
+      return; // The form can still be filled by hand.
+    }
+    if (!data || !form.isConnected || form.elements.employeeUserId.value !== employeeUserId) return;
+    for (const section of ["earnings", "deductions"]) {
+      for (const [name, paise] of Object.entries(data[section])) {
+        const input = form.elements[`${section}.${name}`];
+        if (input) input.value = (paise / 100).toFixed(2);
+      }
+    }
+    const notes = [];
+    if (data.copiedFromPeriod) notes.push(`Fixed pay is copied from ${data.copiedFromPeriod}.`);
+    for (const loan of data.loans) notes.push(`${loan.loanAdvanceId}: ${formatMoney(loan.duePaise)} is due, ${formatMoney(loan.outstandingPaise)} is still owed.`);
+    form.querySelector("[data-payslip-suggestion]")?.remove();
+    if (!notes.length) return;
+    const note = document.createElement("div");
+    note.dataset.payslipSuggestion = "";
+    note.style.cssText = "margin-top:12px; font-size:12.5px; color:var(--muted);";
+    note.textContent = `${notes.join(" ")} Check the figures before you save.`;
+    form.elements.employeeUserId.closest("div").after(note);
+  };
+  editor.addEventListener("change", (event) => {
+    if (event.target.name === "employeeUserId") suggestFigures(event.target.form);
+  });
+
   list
     .querySelectorAll("[data-edit-payslip]")
     .forEach((button) => {
