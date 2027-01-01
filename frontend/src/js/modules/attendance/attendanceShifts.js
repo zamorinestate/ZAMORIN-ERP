@@ -175,9 +175,9 @@ export function renderAttendance(subroute) {
                <div>
                  <b>Attendance administration is locked on this device.</b>
                  ${escapeNotice(attendanceAccessNotice)}
-                 Enroll this browser as a trusted café device from
-                 <a href="#cafe-ops-devices" style="color:inherit;text-decoration:underline;">Devices &amp; Sessions</a>
-                 to manage attendance, overtime and exceptions.
+                 Ask for this computer to be approved from
+                 <a href="#cafe-ops-devices" style="color:inherit;text-decoration:underline;">Devices &amp; Sessions</a>.
+                 Once a master approves it, attendance, overtime and exceptions open here.
                </div>
              </div>`
           : ""
