@@ -6,6 +6,7 @@
  * Decision Intelligence & Universal Corporate Export System (ZURF v1).
  */
 
+const { currentMonthLabel } = require('../utils/currentMonthLabel');
 const mongoose = require('mongoose');
 const { Attendance } = require('../modules/attendance/Attendance');
 const { CashTransaction } = require('../models/CashTransaction');
@@ -3691,7 +3692,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
       ZurfService.renderZurfHtml({
         reportTitle,
         scope: resolvedScope,
-        period: period || 'August 2026',
+        period: period || currentMonthLabel(),
         classification,
         generatedBy: user,
         kpiCards,
@@ -3704,7 +3705,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
         reportTitle,
         reportCode: reportId ? `ZURF-${reportId.toUpperCase()}` : 'ZURF-STD-01',
         scope: resolvedScope,
-        period: period || 'August 2026',
+        period: period || currentMonthLabel(),
         columns,
         rows,
         kpiCards,
@@ -3784,7 +3785,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
         manifest: {
           reportTitle,
           scope: resolvedScope,
-          period: period || 'August 2026',
+          period: period || currentMonthLabel(),
           runId: xlsxResult.runId,
           rowCount: rows.length,
         },

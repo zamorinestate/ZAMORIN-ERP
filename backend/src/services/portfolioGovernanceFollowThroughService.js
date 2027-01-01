@@ -663,7 +663,7 @@ class PortfolioGovernanceFollowThroughService {
       throw new ApiError(400, 'MISSING_FIELDS', 'Organisation ID and Scenario Name are required.');
     }
 
-    // Authoritative Historical Baseline
+    // Sales recorded so far, and the costs recorded over the same days.
     const billFilter = {
       organisationId,
       status: { $in: ['COMPLETED', 'PAID'] },
@@ -671,13 +671,22 @@ class PortfolioGovernanceFollowThroughService {
       isRefunded: { $ne: true },
     };
     if (cafeId && cafeId !== 'ALL') billFilter.cafeId = cafeId.toUpperCase();
-    const bills = await Bill.find(billFilter).select('grandTotalPaisa totalPaisa').lean();
-    const baseRevenuePaisa = bills.reduce((s, b) => s + this._toPaise(b.grandTotalPaisa || b.totalPaisa), 0) || 50000000; // default 5 Lakhs if empty
-
-    const baseFoodCostPaisa = Math.round(baseRevenuePaisa * 0.32); // 32% food cost baseline
-    const basePayrollPaisa = Math.round(baseRevenuePaisa * 0.22); // 22% payroll baseline
-    const baseFixedCostPaisa = Math.round(baseRevenuePaisa * 0.15); // 15% fixed cost baseline
-    const baseUtilityCostPaisa = Math.round(baseRevenuePaisa * 0.06); // 6% utility baseline
+    const [sales] = await Bill.aggregate([
+      { $match: billFilter },
+      { $group: { _id: null, total: { $sum: { $ifNull: ['$grandTotalPaisa', '$totalPaisa'] } }, from: { $min: '$businessDate' }, to: { $max: '$businessDate' } } },
+    ]);
+    const baseRevenuePaisa = Math.round(sales?.total || 0);
+    if (!baseRevenuePaisa) {
+      throw new ApiError(400, 'NO_SALES_HISTORY', 'There are no sales to base this on yet. Record some sales first.');
+    }
+    const OwnerPlanningService = require('./ownerPlanningService');
+    const actuals = await OwnerPlanningService._getActuals({
+      organisationId, cafeId: billFilter.cafeId || null, dateFrom: sales.from, dateTo: sales.to,
+    });
+    const baseFoodCostPaisa = actuals.PROCUREMENT;
+    const basePayrollPaisa = actuals.PAYROLL;
+    const baseFixedCostPaisa = actuals.OPERATING_EXPENSES + actuals.MAINTENANCE;
+    const baseUtilityCostPaisa = actuals.UTILITIES;
 
     // Apply Assumptions
     const revChange = Number(assumptions.revenueChangePct || 0) / 100;
@@ -727,8 +736,10 @@ class PortfolioGovernanceFollowThroughService {
         grossContributionPaisa,
         operatingProfitPaisa,
         projectedCashFlowPaisa: operatingProfitPaisa,
-        breakEvenRevenuePaisa: Math.round(projectedTotalCostPaisa * 1.05),
-        breakEvenStatus: operatingProfitPaisa >= 0 ? 'ACHIEVABLE' : 'DEFICIT',
+        breakEvenRevenuePaisa: grossContributionPaisa > 0
+          ? Math.round((projectedTotalCostPaisa - projectedFoodCostPaisa) / (grossContributionPaisa / projectedRevenuePaisa))
+          : 0,
+        breakEvenStatus: grossContributionPaisa > 0 ? 'ACHIEVABLE' : 'UNAVAILABLE_NEGATIVE_CONTRIBUTION',
       },
       auditHistory: [
         {

@@ -13,6 +13,7 @@
  *  - 100% mathematical consistency with POS Bill transactions and inventory movements
  */
 
+const mongoose = require('mongoose');
 const { Bill } = require('../models/Bill');
 const { MenuItem } = require('../models/MenuItem');
 const { Recipe } = require('../models/Recipe');
@@ -98,6 +99,17 @@ function resolveAnalyticsDateRange({ period, startDate, endDate, referenceDate =
 /**
  * 1. Executive Management Dashboard Summary
  */
+async function getGrossMargin(scope) {
+  if (mongoose.connection?.readyState !== 1) return { grossProfitPaisa: null, grossMarginPercent: null };
+  const { calculateFinanceMetrics } = require('../reporting/calculations');
+  const { cafeId, ...rest } = scope;
+  const { plStatement } = await calculateFinanceMetrics({ ...rest, cafeScope: cafeId || null });
+  return {
+    grossProfitPaisa: plStatement.grossProfitPaisa ?? null,
+    grossMarginPercent: plStatement.grossMarginPct ?? null,
+  };
+}
+
 async function getExecutiveSummary({ organisationId, cafeId = null, period, startDate, endDate }) {
   const { start, end, label } = resolveAnalyticsDateRange({ period, startDate, endDate });
 
@@ -144,8 +156,9 @@ async function getExecutiveSummary({ organisationId, cafeId = null, period, star
 
   const totalOrders = billList.length;
   const averageOrderValuePaisa = totalOrders > 0 ? Math.round(totalNetSalesPaisa / totalOrders) : 0;
-  const estimatedGrossMarginPercent = 68.5; // Benchmark standard beverage/bakery gross margin
-  const grossProfitPaisa = Math.round(totalNetSalesPaisa * (estimatedGrossMarginPercent / 100));
+  // Margin needs recipe costs. Without them it stays empty instead of being guessed.
+  const istDay = (date) => new Date(date).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const margin = await getGrossMargin({ organisationId, cafeId, dateFrom: istDay(start), dateTo: istDay(end) });
 
   return {
     timeframe: {
@@ -163,8 +176,8 @@ async function getExecutiveSummary({ organisationId, cafeId = null, period, star
       totalGrossSalesPaisa,
       totalTaxPaisa,
       totalDiscountPaisa,
-      grossProfitPaisa,
-      grossMarginPercent: estimatedGrossMarginPercent,
+      grossProfitPaisa: margin.grossProfitPaisa,
+      grossMarginPercent: margin.grossMarginPercent,
       totalOrders,
       averageOrderValuePaisa,
       averageOrderValueRupees: (averageOrderValuePaisa / 100).toFixed(2),

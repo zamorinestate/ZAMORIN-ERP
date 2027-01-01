@@ -419,6 +419,12 @@ class PaymentProviderService {
       throw new ApiError(400, 'INVALID_BILL_TOTAL', 'Bill total must be positive paise.');
     }
 
+    // Only the partner can say whether a voucher is real. Until its account is
+    // connected, giving money off for any typed code would be a loss to the café.
+    if (process.env.NODE_ENV === 'production') {
+      throw new ApiError(503, 'VOUCHER_PARTNER_NOT_CONNECTED', 'Vouchers from this partner cannot be checked yet. Use a normal discount instead.');
+    }
+
     // Standard partner rules: flat or percentage based on code prefix
     let discountPaise = 0;
     if (code.startsWith('FLAT50')) {
