@@ -28,7 +28,6 @@ import { loadCafesForSelector } from "./components.js";
 import {
   apiGet,
   apiPost,
-  getAccessToken,
   getOrCreateDeviceId,
   setStepUpAuthenticationHandler,
   setAccessToken,
@@ -79,7 +78,7 @@ export const DEV_PREVIEW_USERS = Object.freeze({
     _id: "MU-0001",
     id: "MU-0001",
     name: "Zamorin Primary Master",
-    email: "pradeeshk331@gmail.com",
+    email: "master@example.com",
     role: "MASTER",
     organisationId: "ZAMORIN",
     status: "ACTIVE",
@@ -1127,29 +1126,6 @@ async function boot() {
     const roleNavigation = NAVIGATION[canonicalRole] || NAVIGATION.master;
     const defaultRoute = roleNavigation?.items?.[0]?.route || (canonicalRole === "staff" ? "staff-home" : "dashboard");
     const initialRoute = urlHash ? (isRouteAllowed(canonicalRole, urlHash, isPrimary) ? urlHash : defaultRoute) : defaultRoute;
-
-    // Silent seamless dev auth handshake for local development / testing
-    if (isLocalDevelopmentOrigin() && !getAccessToken()) {
-      try {
-        const authPayload = await apiPost("/auth/login", {
-          organisationId: "ZAMORIN",
-          email: "pradeeshk331@gmail.com",
-          password: "Zamorin@2026Master!",
-          device: {
-            deviceId: getOrCreateDeviceId(),
-            deviceName: "Dev Local Preview Station",
-          },
-        });
-        if (authPayload?.data?.accessToken) {
-          setAccessToken(authPayload.data.accessToken);
-          if (authPayload.data.session?.sessionId) {
-            setSessionState(SessionState.AUTHENTICATED, authPayload.data.session.sessionId);
-          }
-        }
-      } catch (authErr) {
-        console.warn("[Dev Auth Handshake] Backend login skipped:", authErr?.message || authErr);
-      }
-    }
 
     setState({
       auth: {
