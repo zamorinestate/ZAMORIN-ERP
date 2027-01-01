@@ -31,7 +31,7 @@ async function fetchEvidencePhotoBlob(mediaId) {
     headers,
   });
   if (!res.ok) {
-    throw new Error(`Failed to load evidence photograph (${res.status})`);
+    throw new Error(res.status === 404 ? 'The photo is no longer stored.' : 'The photo could not be loaded. Please try again.');
   }
   return await res.blob();
 }
@@ -57,7 +57,7 @@ export async function openAttendanceEvidenceViewer({ attendanceId, initialType =
       <div class="modal-card z-card" style="width:680px;max-width:96vw;max-height:92vh;overflow-y:auto;background:var(--surface-raised, #242220);border:1px solid var(--border-subtle, #3d3935);box-shadow:var(--shadow-2xl);border-radius:12px;padding:24px;color:var(--ink, #ede8e1);">
         <div style="display:flex;align-items:center;justify-content:center;padding:48px 0;">
           <div class="za-spinner" style="width:36px;height:36px;border:3px solid rgba(177,125,56,0.2);border-top-color:var(--primary, #b17d38);border-radius:50%;animation:spin 0.8s linear infinite;"></div>
-          <span style="margin-left:14px;font-size:14px;color:var(--muted);">Loading Authoritative Evidence...</span>
+          <span style="margin-left:14px;font-size:14px;color:var(--muted);">Loading...</span>
         </div>
       </div>
     </div>
@@ -133,26 +133,26 @@ export async function openAttendanceEvidenceViewer({ attendanceId, initialType =
               <div style="background:var(--surface-sunken, #121110);border:1px solid var(--border-subtle, #33302c);border-radius:8px;padding:10px 14px;">
                 <div style="font-size:10.5px;text-transform:uppercase;color:var(--muted);font-weight:700;">Punch Timestamp</div>
                 <div style="font-size:13.5px;font-weight:700;color:var(--ink);margin-top:2px;">
-                  ${evidence?.time ? new Date(evidence.time).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }) : '—'}
+                  ${evidence?.time ? new Date(evidence.time).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: true }) : '—'}
                 </div>
                 <div style="font-size:10.5px;color:var(--muted);">${escHtml(data.businessDate)} · ${escHtml(data.shiftName)}</div>
               </div>
 
               <div style="background:var(--surface-sunken, #121110);border:1px solid var(--border-subtle, #33302c);border-radius:8px;padding:10px 14px;">
                 <div style="font-size:10.5px;text-transform:uppercase;color:var(--muted);font-weight:700;">QR Challenge</div>
-                <div style="font-size:13.5px;font-weight:700;color:${evidence?.qrVerified ? 'var(--mint-400, #34d399)' : 'var(--coral-400, #f87171)'};margin-top:2px;">
-                  ${evidence?.qrVerified ? '✓ Verified' : '✕ Unverified'}
+                <div style="font-size:13.5px;font-weight:700;color:${evidence?.qrVerified ? 'var(--mint-400, #34d399)' : 'var(--muted)'};margin-top:2px;">
+                  ${evidence?.qrVerified ? '✓ Scanned' : 'Not scanned'}
                 </div>
-                <div style="font-size:10.5px;color:var(--muted);">Rotating Token Challenge</div>
+                <div style="font-size:10.5px;color:var(--muted);">${evidence?.qrVerified ? 'Code shown at the café' : 'Recorded by a manager, or no QR'}</div>
               </div>
 
               <div style="background:var(--surface-sunken, #121110);border:1px solid var(--border-subtle, #33302c);border-radius:8px;padding:10px 14px;">
                 <div style="font-size:10.5px;text-transform:uppercase;color:var(--muted);font-weight:700;">Geolocation Proof</div>
-                <div style="font-size:13.5px;font-weight:700;color:${evidence?.geofenceVerified ? 'var(--mint-400, #34d399)' : 'var(--coral-400, #f87171)'};margin-top:2px;">
-                  ${evidence?.geofenceVerified ? '✓ Geofence Verified' : '✕ Outside Geofence'}
+                <div style="font-size:13.5px;font-weight:700;color:${evidence?.geofenceVerified ? 'var(--mint-400, #34d399)' : typeof evidence?.distanceMeters === 'number' ? 'var(--coral-400, #f87171)' : 'var(--muted)'};margin-top:2px;">
+                  ${evidence?.geofenceVerified ? '✓ At the café' : typeof evidence?.distanceMeters === 'number' ? '✕ Away from the café' : 'Not checked'}
                 </div>
                 <div style="font-size:10.5px;color:var(--muted);">
-                  ${typeof evidence?.distanceMeters === 'number' ? `${evidence.distanceMeters}m from café` : 'Authorised location'}
+                  ${typeof evidence?.distanceMeters === 'number' ? `${Math.round(evidence.distanceMeters)} m from the café` : 'No location was recorded'}
                 </div>
               </div>
             </div>
@@ -163,7 +163,7 @@ export async function openAttendanceEvidenceViewer({ attendanceId, initialType =
                 ? `
               <div style="background:rgba(217,119,6,0.12);border:1px solid #d97706;border-radius:8px;padding:10px 14px;margin-bottom:16px;font-size:12px;color:#fbbf24;">
                 <strong>⚠️ Management Correction Applied:</strong>
-                <span>The attendance times have been administratively adjusted. Original visual proof, QR token, and location evidence remain immutable.</span>
+                <span>A manager changed the times of this day. The photo and location are from the original check-in.</span>
                 ${data.correctionReason ? `<div style="margin-top:4px;color:var(--muted);">Reason: "${escHtml(data.correctionReason)}"</div>` : ''}
               </div>
             `
@@ -174,10 +174,10 @@ export async function openAttendanceEvidenceViewer({ attendanceId, initialType =
             <div style="background:var(--surface-sunken, #121110);border:1px solid var(--border-subtle, #33302c);border-radius:10px;padding:16px;text-align:center;margin-bottom:18px;">
               <div id="evidence-photo-container" style="min-height:280px;display:flex;align-items:center;justify-content:center;flex-direction:column;">
                 <div class="za-spinner" style="width:28px;height:28px;border:3px solid rgba(177,125,56,0.2);border-top-color:var(--primary, #b17d38);border-radius:50%;animation:spin 0.8s linear infinite;"></div>
-                <span style="font-size:12px;color:var(--muted);margin-top:8px;">Decrypting Secure Visual Evidence...</span>
+                <span style="font-size:12px;color:var(--muted);margin-top:8px;">Loading photo...</span>
               </div>
               <div style="font-size:11px;color:var(--muted);margin-top:10px;">
-                Media ID: <span style="font-family:var(--font-mono, monospace);">${escHtml(evidence?.selfieMediaId || 'NOT_CAPTURED')}</span> · Authenticated Access Logged
+                Opening this photo is written to the audit history.
               </div>
             </div>
 
@@ -224,7 +224,7 @@ export async function openAttendanceEvidenceViewer({ attendanceId, initialType =
             if (photoContainer) {
               photoContainer.innerHTML = `
                 <div style="color:var(--coral-400, #f87171);font-size:13px;padding:24px;">
-                  ⚠️ Could not display photograph: ${escHtml(err.message || 'Access denied')}
+                  ⚠️ ${escHtml(err.message || 'Access denied')}
                 </div>
               `;
             }
@@ -233,7 +233,7 @@ export async function openAttendanceEvidenceViewer({ attendanceId, initialType =
         if (photoContainer) {
           photoContainer.innerHTML = `
             <div style="color:var(--muted);font-size:13px;padding:32px;">
-              📷 No photographic evidence was attached to this punch record.
+              📷 No photo is stored for this ${isCheckIn ? 'check-in' : 'check-out'}.
             </div>
           `;
         }

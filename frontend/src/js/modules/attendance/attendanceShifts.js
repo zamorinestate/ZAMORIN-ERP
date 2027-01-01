@@ -14,7 +14,10 @@ import {
   attendancePanelHtml, mountAttendancePanel, openAttendanceEdit, openManualAttendance, showEmployeeHistory,
 } from "./attendancePanels.js";
 import { generateQrSvg } from "../../utils/qrCodeGen.js";
-import { renderAttendanceQrScannerPage, wireAttendanceQrScannerPage, cleanupAttendanceQrScannerPage } from "../../pages/people/attendanceQrScannerPage.js";
+import { escapeHtml as escapeNotice } from "../../utils/html.js";
+import { showIndiaClock } from "../../utils/indiaClock.js";
+import { singleCafeId, startLiveAttendanceQr } from "../../utils/liveAttendanceQr.js";
+import { renderAttendanceQrScannerPage, wireAttendanceQrScannerPage } from "../../pages/people/attendanceQrScannerPage.js";
 
 let activeSubTab = "overview"; // 'overview' | 'live' | 'roster' | 'calendar360' | 'exceptions' | 'policies' | 'closure' | 'analytics'
 let liveFilterStatus = "ALL"; // 'ALL' | 'NEEDS_ATTENTION' | 'PRESENT' | 'LATE' | 'MISSING_PUNCH' | 'ABSENT' | 'ON_LEAVE' | 'OVERTIME'
@@ -26,16 +29,13 @@ let cachedLiveAttendance = [];
 // SELF_ONLY). Rendered as an actionable banner instead of a silent failure.
 let attendanceAccessNotice = "";
 
-function escapeNotice(value) {
-  return String(value ?? "").replace(/[&<>"']/g, (ch) => ({
-    "&": "&amp;",
-    "<": "&lt;",
-    ">": "&gt;",
-    '"': "&quot;",
-    "'": "&#39;",
-  }[ch]));
+// MISSED_PUNCH becomes "Missed punch".
+function plain(code) {
+  const text = String(code || "").replace(/_/g, " ").toLowerCase();
+  return escapeNotice(text.charAt(0).toUpperCase() + text.slice(1));
 }
-let cachedServerTime = null;
+let loadedFor = null; // the person the cached lists belong to
+let loadedAt = 0;
 let selectedRosterCafe = "";
 
 let cachedShifts = [];
@@ -60,6 +60,14 @@ async function loadCafesList() {
     cachedCafes = [];
   }
   return cachedCafes;
+}
+
+function accessNoticeHtml() {
+  if (!attendanceAccessNotice) return "";
+  return `<div class="alert alert-warn attendance-access-notice" role="status" style="margin-bottom:16px;">
+    <div><b>Attendance is locked on this computer.</b> ${escapeNotice(attendanceAccessNotice)}
+      <a href="#cafe-ops-devices" style="color:inherit;text-decoration:underline;">Open Devices &amp; Sessions</a> to send the request.</div>
+  </div>`;
 }
 
 export function setAttendanceActiveTab(tab) {
@@ -128,7 +136,7 @@ export function renderAttendance(subroute) {
                 ? `<span class="z-badge warning" style="font-size:10px; font-weight:800; letter-spacing:0.5px;">CAFE OPERATIONS</span>`
                 : isPrimary
                 ? `<span class="z-badge success" style="font-size:10px; font-weight:800;">PRIMARY MASTER</span>`
-                : `<span class="z-badge info" style="font-size:10px; font-weight:800;">OPERATIONAL MASTER</span>`
+                : `<span class="z-badge info" style="font-size:10px; font-weight:800;">${isOwner ? "OWNER" : "OPERATIONAL MASTER"}</span>`
             }
           </div>
 
@@ -143,18 +151,17 @@ export function renderAttendance(subroute) {
           <!-- Fixed Context Strip for Cafe Operations & Master -->
           <div style="display:flex; align-items:center; flex-wrap:wrap; gap:8px; font-size:12px; color:var(--ink);">
             <div style="display:inline-flex; align-items:center; gap:6px; background:var(--surface-sunken); padding:4px 10px; border-radius:6px; border:1px solid var(--line);">
-              <span style="font-weight:700; color:var(--bronze-600);">📍 ${isCafeAdmin ? cafeDisplayName : "All Outlets (Portfolio)"}</span>
-              ${isCafeAdmin ? `<span style="font-size:11px; color:var(--muted);">· Main Counter Mobile</span>` : ""}
+              <span style="font-weight:700; color:var(--bronze-600);">📍 ${isCafeAdmin ? escapeNotice(cafeDisplayName) : "All Outlets (Portfolio)"}</span>
             </div>
 
             <div style="display:inline-flex; align-items:center; gap:5px; background:var(--surface-sunken); padding:4px 10px; border-radius:6px; border:1px solid var(--line);">
-              <span>👤 <strong>${operatorName}</strong></span>
+              <span>👤 <strong>${escapeNotice(operatorName)}</strong></span>
               <span style="font-size:11px; color:var(--muted); font-family:var(--font-mono);">(${operatorEmpId})</span>
             </div>
 
             <div style="display:inline-flex; align-items:center; gap:5px; background:var(--surface-sunken); padding:4px 10px; border-radius:6px; border:1px solid var(--line); font-family:var(--font-mono); font-size:11.5px;">
               <span style="display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--color-success, #2E7D32);"></span>
-              <span>Server Time: <strong id="server-time-indicator">11:35 IST</strong> · Online · Synced</span>
+              <span>Time in India: <strong id="server-time-indicator"></strong></span>
             </div>
           </div>
         </div>
@@ -169,19 +176,7 @@ export function renderAttendance(subroute) {
         </div>
       </div>
 
-      ${
-        attendanceAccessNotice
-          ? `<div class="alert alert-warn attendance-access-notice" role="status" style="margin-bottom:16px;">
-               <div>
-                 <b>Attendance administration is locked on this device.</b>
-                 ${escapeNotice(attendanceAccessNotice)}
-                 Ask for this computer to be approved from
-                 <a href="#cafe-ops-devices" style="color:inherit;text-decoration:underline;">Devices &amp; Sessions</a>.
-                 Once a master approves it, attendance, overtime and exceptions open here.
-               </div>
-             </div>`
-          : ""
-      }
+      ${accessNoticeHtml()}
 
       <!-- Subpanel Content Container -->
       <div id="attendance-subpanel-root">
@@ -262,8 +257,13 @@ function renderActiveSubpanel() {
 
   const cur = submodules[activeSubTab] || { title: "Submodule", icon: "📁", desc: "", actionsHtml: "" };
 
+  // The QR page works on any computer of the café; everything else waits for the approval.
+  const locked = attendanceAccessNotice && activeSubTab !== "qrScanner";
   let bodyHtml = "";
-  switch (activeSubTab) {
+  switch (locked ? "locked" : activeSubTab) {
+    case "locked":
+      bodyHtml = accessNoticeHtml();
+      break;
     case "live":
       bodyHtml = renderLiveSubpanel();
       break;
@@ -304,7 +304,7 @@ function renderActiveSubpanel() {
         icon: cur.icon,
         description: cur.desc,
         backBtnId: "attendance-back-to-hub-btn",
-        actionsHtml: cur.actionsHtml || ""
+        actionsHtml: locked ? "" : cur.actionsHtml || ""
       })}
       <div>
         ${bodyHtml}
@@ -422,7 +422,7 @@ function renderOverviewSubpanel() {
                 (c) => `
               <div style="display:flex; justify-content:space-between; align-items:center; padding:10px 14px; background:var(--surface-sunken); border-radius:6px; border:1px solid var(--line);">
                 <div>
-                  <strong style="font-size:13.5px; color:var(--ink);">${c.cafeName}</strong>
+                  <strong style="font-size:13.5px; color:var(--ink);">${escapeNotice(c.cafeName)}</strong>
                   <div style="font-size:11px; color:var(--muted); font-family:var(--font-mono);">${c.cafeId}</div>
                 </div>
                 <div style="text-align:right;">
@@ -465,7 +465,7 @@ function renderOverviewSubpanel() {
             <div>
               <div style="display:flex; align-items:center; gap:8px;">
                 <strong style="font-size:13.5px; color:var(--ink);">${escapeNotice(item.name || item.userId)}</strong>
-                <span class="z-badge ${item.severity === "HIGH" ? "danger" : "warning"}" style="font-size:10px;">${item.type.replace(/_/g, " ").toLowerCase()}</span>
+                <span class="z-badge ${item.severity === "HIGH" ? "danger" : "warning"}" style="font-size:10px;">${plain(item.type)}</span>
               </div>
               <div style="font-size:12px; color:var(--muted); margin-top:3px;">
                 ${escapeNotice(CAFE_NAMES[item.cafeId] || item.cafeId)} · ${escapeNotice(item.message)}
@@ -501,7 +501,6 @@ function renderLiveSubpanel() {
   const role = state.role || state.user?.role || ROLES.MASTER;
   const isCafeAdmin = role === ROLES.CAFE_ADMIN;
 
-  const fallbackCafe = state.user?.assignedCafeIds?.[0] || state.currentCafeId || "";
   const records = cachedLiveAttendance.length > 0 ? cachedLiveAttendance : [];
 
 
@@ -527,7 +526,7 @@ function renderLiveSubpanel() {
     <div class="z-card" style="padding:22px;">
       <!-- Filter and Search Bar -->
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; margin-bottom:18px;">
-        <input type="text" id="live-search-input" class="z-input" placeholder="Search staff by name or EMP ID..." value="${liveSearchQuery}" style="max-width:340px; font-size:13px;" />
+        <input type="text" id="live-search-input" class="z-input" placeholder="Search staff by name or EMP ID..." value="${escapeNotice(liveSearchQuery)}" style="max-width:340px; font-size:13px;" />
 
         <!-- Quick Filter Chips -->
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
@@ -565,13 +564,13 @@ function renderLiveSubpanel() {
                       (r) => `
               <tr>
                 <td>
-                  <strong style="color:var(--ink); font-size:13.5px;">${r.name || r.userId}</strong>
+                  <strong style="color:var(--ink); font-size:13.5px;">${escapeNotice(r.name || r.userId)}</strong>
                   <div style="font-size:11.5px; color:var(--color-accent-amber); font-family:var(--font-mono); font-weight:700;">${r.userId}</div>
                 </td>
                 ${!isCafeAdmin ? `<td><div style="font-size:12.5px; font-family:var(--font-mono);">${r.cafeId}</div></td>` : ""}
                 <td>
                   <span class="z-badge ${r.status === "CHECKED_IN" ? "success" : r.status === "ON_BREAK" ? "warning" : r.status === "MISSED_PUNCH" ? "danger" : "info"}" style="font-size:11px; font-weight:700;">
-                    ${r.status}
+                    ${plain(r.status)}
                   </span>
                 </td>
                 <td style="font-family:var(--font-mono); font-size:12.5px;">${timeText(r.checkInAt)}</td>
@@ -579,7 +578,7 @@ function renderLiveSubpanel() {
                 <td style="font-family:var(--font-mono); font-size:12.5px;">${((r.totalWorkedMinutes || 0) / 60).toFixed(1)} hrs</td>
                 <td>
                   <span style="font-size:11px; font-family:var(--font-mono); background:var(--surface-sunken); padding:2px 6px; border-radius:4px; border:1px solid var(--line);">
-                    ${r.source || (r.isManualEntry ? "MANUAL" : "QR")}
+                    ${plain(r.source || (r.isManualEntry ? "MANUAL" : "QR")).replace("Qr", "QR")}
                   </span>
                 </td>
                 <td>
@@ -590,9 +589,9 @@ function renderLiveSubpanel() {
                   <button class="z-btn z-btn-ghost z-btn-sm view-employee-history-btn" data-user="${r.userId}" data-cafe="${r.cafeId || ""}" type="button" style="font-size:11.5px; padding:4px 8px;">
                     ${isCafeAdmin ? "History" : "360 History"}
                   </button>
-                  <button class="z-btn z-btn-sm z-btn-secondary edit-attendance-record-btn" data-attendance-id="${r.attendanceId || r._id}" data-user="${r.userId}" type="button" style="font-size:11.5px; padding:4px 8px; margin-left:4px;">
+                  ${role === ROLES.OWNER ? "" : `<button class="z-btn z-btn-sm z-btn-secondary edit-attendance-record-btn" data-attendance-id="${r.attendanceId || r._id}" data-user="${r.userId}" type="button" style="font-size:11.5px; padding:4px 8px; margin-left:4px;">
                     ✏️ Edit
-                  </button>
+                  </button>`}
                   <button class="z-btn z-btn-sm z-btn-ghost view-evidence-btn" data-attendance-id="${r.attendanceId || r._id}" data-user="${r.userId}" type="button" title="View Presence Evidence" style="font-size:11.5px; padding:4px 8px; margin-left:4px;">
                     📷 Evidence
                   </button>
@@ -652,12 +651,11 @@ function renderShiftsMasterSubpanel() {
                 <option value="">All Outlets (Portfolio)</option>
                 ${cachedCafes.map(c => {
                   const cid = c.cafeId || c.code || c.id || c._id;
-                  return `<option value="${cid}" ${activeCafeId === cid ? "selected" : ""}>${cid} · ${c.name || 'Outlet'}</option>`;
+                  return `<option value="${cid}" ${activeCafeId === cid ? "selected" : ""}>${escapeNotice(c.name || cid)}</option>`;
                 }).join('')}
               </select>
             </div>
           ` : ''}
-          <button class="z-btn z-btn-primary z-btn-sm" id="open-create-shift-btn" type="button" style="font-size:12px; font-weight:700;">+ New Shift Template</button>
         </div>
       </div>
 
@@ -687,8 +685,8 @@ function renderShiftsMasterSubpanel() {
             ` : shifts.map((s) => `
               <tr style="border-bottom:1px solid var(--border-subtle);">
                 <td style="padding:10px 12px; font-family:var(--font-mono); font-weight:700; color:var(--ink); font-size:12px;">${s.shiftId}</td>
-                <td style="padding:10px 12px; font-weight:700; color:var(--ink);">${s.name}</td>
-                <td style="padding:10px 12px; color:var(--muted); font-size:12px;">${s.cafeId ? (CAFE_NAMES[s.cafeId] || s.cafeId) : '<span class="z-badge info" style="font-size:10px;">ORG-WIDE</span>'}</td>
+                <td style="padding:10px 12px; font-weight:700; color:var(--ink);">${escapeNotice(s.name)}</td>
+                <td style="padding:10px 12px; color:var(--muted); font-size:12px;">${s.cafeId ? escapeNotice(CAFE_NAMES[s.cafeId] || s.cafeId) : '<span class="z-badge info" style="font-size:10px;">ORG-WIDE</span>'}</td>
                 <td style="padding:10px 12px; font-family:var(--font-mono); font-size:12.5px;">${s.startTime} – ${s.endTime}</td>
                 <td style="padding:10px 12px; font-size:12px; color:var(--muted);">${s.graceMinutes ?? 15} min</td>
                 <td style="padding:10px 12px;">${s.isDefault ? '<span class="z-badge success" style="font-size:10.5px; font-weight:700;">DEFAULT</span>' : '<span style="color:var(--muted); font-size:11.5px;">—</span>'}</td>
@@ -735,11 +733,11 @@ function renderExceptionsSubpanel() {
           <div>
             <h3 style="font-size:16px; font-weight:800; margin:0 0 2px; color:var(--ink);">Overtime Governance &amp; Decision Queue</h3>
             <p style="font-size:12px; color:var(--muted); margin:0;">
-              ${isCafeAdmin ? "Review & recommend overtime for Primary Master decision" : "CAFE_ADMIN verify → Primary Master final decision"}
+              ${isPrimary ? "Overtime is paid only after you approve it." : "The café admin recommends overtime. The primary master decides."}
             </p>
           </div>
           <span class="z-badge ${otRecords.length > 0 ? 'warning' : 'success'}" style="font-size:11px; font-weight:700;">
-            ${otRecords.length} Records
+            ${otRecords.length} to decide
           </span>
         </div>
 
@@ -762,21 +760,21 @@ function renderExceptionsSubpanel() {
               ${otRecords.length === 0 ? `
                 <tr>
                   <td colspan="9" style="padding:24px; text-align:center; color:var(--muted);">
-                    All overtime claims have been processed.
+                    No overtime is waiting for a decision.
                   </td>
                 </tr>
               ` : otRecords.map((r) => `
                 <tr style="border-bottom:1px solid var(--border-subtle);">
                   <td style="padding:8px 10px; font-weight:700; color:var(--ink);">${escapeNotice(r.name || r.userId)}</td>
                   <td style="padding:8px 10px; font-family:var(--font-mono); font-size:12px;">${r.businessDate}</td>
-                  <td style="padding:8px 10px; color:var(--muted);">${r.cafeId || '—'}</td>
-                  <td style="padding:8px 10px;">${r.shiftName || 'Standard'}</td>
+                  <td style="padding:8px 10px; color:var(--muted);">${escapeNotice(CAFE_NAMES[r.cafeId] || r.cafeId || '—')}</td>
+                  <td style="padding:8px 10px;">${escapeNotice(r.shiftName || 'Standard')}</td>
                   <td style="padding:8px 10px; font-family:var(--font-mono);">${r.totalWorkedMinutes || 0}m</td>
                   <td style="padding:8px 10px; font-weight:700; color:var(--warning); font-family:var(--font-mono);">${r.detectedOvertimeMinutes || 0}m</td>
                   <td style="padding:8px 10px; font-weight:700; color:var(--color-success); font-family:var(--font-mono);">${r.approvedOvertimeMinutes || 0}m</td>
                   <td style="padding:8px 10px;">
                     <span class="z-badge ${r.overtimeStatus === 'APPROVED_BY_PRIMARY' ? 'success' : (r.overtimeStatus === 'REJECTED' ? 'danger' : 'warning')}" style="font-size:10.5px; font-weight:700;">
-                      ${r.overtimeStatus || 'PENDING_REVIEW'}
+                      ${{ PENDING_REVIEW: 'Waiting for review', VERIFIED_BY_ADMIN: 'Recommended by café', APPROVED_BY_PRIMARY: 'Approved' }[r.overtimeStatus || 'PENDING_REVIEW'] || plain(r.overtimeStatus)}
                     </span>
                   </td>
                   <td style="padding:8px 10px; text-align:right;">
@@ -784,7 +782,7 @@ function renderExceptionsSubpanel() {
                       ${isCafeAdmin && r.overtimeStatus === 'PENDING_REVIEW' ? `
                         <button class="z-btn z-btn-primary z-btn-sm recommend-ot-row-btn" data-attendance-id="${r.attendanceId}" type="button" style="font-size:11px; padding:3px 8px;">Recommend</button>
                       ` : ''}
-                      ${(isPrimary || role === ROLES.MASTER || role === ROLES.OWNER) && r.overtimeStatus !== 'APPROVED_BY_PRIMARY' ? `
+                      ${isPrimary && !['APPROVED_BY_PRIMARY', 'REJECTED'].includes(r.overtimeStatus) ? `
                         <button class="z-btn z-btn-primary z-btn-sm approve-ot-row-btn" data-attendance-id="${r.attendanceId}" data-detected="${r.detectedOvertimeMinutes || 0}" type="button" style="font-size:11px; padding:3px 8px;">Approve</button>
                         <button class="z-btn z-btn-ghost z-btn-sm reject-ot-row-btn" data-attendance-id="${r.attendanceId}" type="button" style="font-size:11px; padding:3px 8px; color:var(--color-danger);">Reject</button>
                       ` : ''}
@@ -813,7 +811,7 @@ function renderExceptionsSubpanel() {
           <table class="z-data-table" style="width:100%; border-collapse:collapse; font-size:12.5px;">
             <thead>
               <tr style="border-bottom:2px solid var(--border-subtle); text-align:left; font-size:11px; color:var(--muted); text-transform:uppercase;">
-                <th style="padding:8px 10px;">ID</th>
+                <th style="padding:8px 10px;">Café</th>
                 <th style="padding:8px 10px;">Type</th>
                 <th style="padding:8px 10px;">Severity</th>
                 <th style="padding:8px 10px;">Employee</th>
@@ -832,25 +830,25 @@ function renderExceptionsSubpanel() {
                 </tr>
               ` : exceptions.map((e) => `
                 <tr style="border-bottom:1px solid var(--border-subtle);">
-                  <td style="padding:8px 10px; font-family:var(--font-mono); font-size:11.5px; color:var(--muted);">${e.exceptionId || '—'}</td>
-                  <td style="padding:8px 10px; font-weight:700; color:var(--ink);">${e.type}</td>
+                  <td style="padding:8px 10px; color:var(--muted);">${escapeNotice(CAFE_NAMES[e.cafeId] || e.cafeId || '—')}</td>
+                  <td style="padding:8px 10px; font-weight:700; color:var(--ink);">${plain(e.type)}</td>
                   <td style="padding:8px 10px;">
                     <span class="z-badge ${e.severity === 'HIGH' ? 'danger' : (e.severity === 'MEDIUM' ? 'warning' : 'info')}" style="font-size:10px; font-weight:700;">
-                      ${e.severity}
+                      ${plain(e.severity)}
                     </span>
                   </td>
                   <td style="padding:8px 10px; font-weight:600;">${escapeNotice(e.name || e.userId)}</td>
                   <td style="padding:8px 10px; font-family:var(--font-mono); font-size:12px;">${e.businessDate}</td>
                   <td style="padding:8px 10px;">
                     <span class="z-badge ${e.status === 'RESOLVED' ? 'success' : (e.status === 'DISMISSED' ? 'neutral' : 'warning')}" style="font-size:10.5px; font-weight:700;">
-                      ${e.status}
+                      ${plain(e.status)}
                     </span>
                   </td>
-                  <td style="padding:8px 10px; color:var(--muted); max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${e.description || ''}">
-                    ${e.description || '—'}
+                  <td style="padding:8px 10px; color:var(--muted); max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${escapeNotice(e.description)}">
+                    ${escapeNotice(e.description || '—')}
                   </td>
                   <td style="padding:8px 10px; text-align:right;">
-                    ${e.status !== 'RESOLVED' && e.status !== 'DISMISSED' ? `
+                    ${role === ROLES.OWNER ? '' : e.status !== 'RESOLVED' && e.status !== 'DISMISSED' ? `
                       <button class="z-btn z-btn-primary z-btn-sm resolve-exception-row-btn" data-exception-id="${e.exceptionId}" type="button" style="font-size:11px; padding:3px 8px;">Resolve</button>
                     ` : '<span style="font-size:11px; color:var(--muted);">Completed</span>'}
                   </td>
@@ -880,13 +878,6 @@ export function wireAttendance(root, subroute) {
     });
   });
 
-  // Dedicated Attendance QR & Scanner button wiring
-  root.querySelectorAll("#btn-attendance-qr-scanner, #btn-show-attendance-qr, #btn-live-show-attendance-qr, #btn-analytics-attendance-qr-scanner").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      navigate("attendance/qr-scanner");
-    });
-  });
-
   // Back to Attendance Hub Button
   root.querySelector("#attendance-back-to-hub-btn")?.addEventListener("click", () => {
     navigate("attendance");
@@ -904,6 +895,7 @@ export function wireAttendance(root, subroute) {
   const refreshBtn = root.querySelector("#refresh-attendance-btn");
   if (refreshBtn) {
     refreshBtn.addEventListener("click", async () => {
+      attendanceAccessNotice = ""; // the device may have been approved meanwhile
       await loadLiveAttendanceData();
       rerender(root);
       showToast("Workforce attendance refreshed.", "info");
@@ -913,14 +905,33 @@ export function wireAttendance(root, subroute) {
   // Wire subpanel actions
   wireAttendanceSubpanelActions(root);
 
-  // Initial fetch
-  if (!cachedOverview) {
+  showIndiaClock(root.querySelector("#server-time-indicator"));
+
+  // Load when the page opens. The repaint after loading comes back here, so wait a little between loads.
+  const person = state.user?.userId || "";
+  if (loadedFor !== person) {
+    loadedFor = person;
+    loadedAt = 0;
+    forgetLoadedData();
+  }
+  if (Date.now() - loadedAt > 10000) {
+    loadedAt = Date.now();
     loadLiveAttendanceData().then(() => {
-      if (state.route?.startsWith("attendance") || state.route === "staff-attendance") {
-        rerender(root);
-      }
+      // Panels and the QR page load their own data; a repaint would reset what is being typed.
+      const usesLists = ["overview", "live", "shifts", "exceptions"].includes(activeSubTab);
+      if (usesLists || (attendanceAccessNotice && activeSubTab !== "qrScanner")) rerender(root);
     });
   }
+}
+
+function forgetLoadedData() {
+  cachedOverview = null;
+  cachedLiveAttendance = [];
+  cachedShifts = [];
+  cachedExceptions = [];
+  cachedOvertime = [];
+  cachedCafes = [];
+  attendanceAccessNotice = "";
 }
 
 async function loadLiveAttendanceData() {
@@ -936,25 +947,24 @@ async function loadLiveAttendanceData() {
       promise.catch((err) => {
         if (
           err?.status === 403 &&
-          /untrusted devices/i.test(String(err?.message || ""))
+          /untrusted devices|not approved yet/i.test(String(err?.message || ""))
         ) {
           attendanceAccessNotice = String(err.message);
         }
         return null;
       });
 
-    const [ovRes, liveRes, timeRes, shiftsRes, otRes, excRes] = await Promise.all([
+    const [ovRes, liveRes, shiftsRes, otRes, excRes] = await Promise.all([
       guarded(apiGet(`/api/v1/attendance/overview${cafeQuery}`)),
       guarded(apiGet(`/api/v1/attendance/live${cafeQuery}`)),
-      guarded(apiGet("/api/v1/attendance/server-time")),
       guarded(apiGet(`/api/v1/shifts${cafeQuery}`)),
       guarded(apiGet(`/api/v1/attendance/overtime${cafeQuery}`)),
       guarded(apiGet(`/api/v1/attendance/exceptions${cafeQuery}`)),
+      loadCafesList(),
     ]);
 
     if (ovRes?.data) cachedOverview = ovRes.data;
     if (liveRes?.data?.attendance) cachedLiveAttendance = liveRes.data.attendance;
-    if (timeRes?.data) cachedServerTime = timeRes.data;
     if (shiftsRes?.data?.shifts) cachedShifts = shiftsRes.data.shifts;
     else if (Array.isArray(shiftsRes?.data)) cachedShifts = shiftsRes.data;
     if (otRes?.data?.records) cachedOvertime = otRes.data.records;
@@ -1047,6 +1057,9 @@ function wireAttendanceSubpanelActions(root) {
     searchInput.addEventListener("input", (e) => {
       liveSearchQuery = e.target.value;
       rerender(root);
+      const box = root.querySelector("#live-search-input");
+      box?.focus();
+      box?.setSelectionRange(box.value.length, box.value.length);
     });
   }
 
@@ -1092,8 +1105,8 @@ function wireAttendanceSubpanelActions(root) {
       const isCafeAdmin = role === ROLES.CAFE_ADMIN;
       const activeCafe = isCafeAdmin
         ? (state.user?.primaryCafeId || state.user?.assignedCafeIds?.[0] || state.currentCafeId || "")
-        : (selectedRosterCafe || state.currentCafeId || state.user?.primaryCafeId || cachedCafes[0]?.cafeId || cachedCafes[0]?.code || "");
-      openAttendanceQrModal({ cafeId: activeCafe, cafeName: CAFE_NAMES[activeCafe] || state.currentCafeName || activeCafe });
+        : (selectedRosterCafe || state.currentCafeId || state.user?.primaryCafeId || cachedCafes[0]?.cafeId || "");
+      openAttendanceQrModal({ cafeId: singleCafeId(activeCafe, cachedCafes[0]?.cafeId) });
     });
   });
 
@@ -1237,24 +1250,16 @@ function wireAttendanceSubpanelActions(root) {
     });
   });
 
-  // Exceptions & Overtime: Resolve Attendance Exception Action
-  root.querySelectorAll(".resolve-exception-btn").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
-      const empId = e.currentTarget.dataset.empId || "";
-      const empName = e.currentTarget.dataset.empName || empId || "";
-      openResolveExceptionModal(root, empId, empName);
-    });
-  });
 }
 
 // Modal: Resolve Attendance Exception (Real API)
 function openResolveExceptionModal(root, exceptionId) {
   const exc = (cachedExceptions || []).find(e => e.exceptionId === exceptionId);
-  const typeStr = exc ? exc.type : "Attendance Exception";
-  const userStr = exc ? exc.userId : "Staff";
+  const typeStr = exc ? plain(exc.type) : "Attendance exception";
+  const userStr = exc ? escapeNotice(exc.name || exc.userId) : "Staff";
 
   openModal({
-    title: `Resolve Attendance Exception — ${typeStr}`,
+    title: "Resolve attendance exception",
     maxWidth: "520px",
     body: `
       <div style="display:flex; flex-direction:column; gap:14px; font-size:12.5px;">
@@ -1264,15 +1269,15 @@ function openResolveExceptionModal(root, exceptionId) {
             ${userStr} · ${typeStr}
           </div>
           <div style="font-size:12px; color:var(--muted); margin-top:2px;">
-            ${exc?.description || 'Review exception conditions and authorize resolution.'}
+            ${escapeNotice(exc?.description || '')}
           </div>
         </div>
 
         <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Resolution Action *</label>
           <select id="modal-resolve-action" class="z-input" style="font-size:12.5px; width:100%; box-sizing:border-box;">
-            <option value="RESOLVE">RESOLVE (Acknowledge and Clear Exception)</option>
-            <option value="DISMISS">DISMISS (Not an operational violation)</option>
+            <option value="RESOLVE">Resolve: it has been dealt with</option>
+            <option value="DISMISS">Dismiss: nothing was wrong</option>
           </select>
         </div>
 
@@ -1294,7 +1299,7 @@ function openResolveExceptionModal(root, exceptionId) {
       try {
         const res = await apiPost(`/attendance/exceptions/${exceptionId}/resolve`, { action, reason });
         if (res?.success) {
-          showToast(`Exception ${action.toLowerCase()}d successfully.`, "success");
+          showToast(action === "DISMISS" ? "Exception dismissed." : "Exception resolved.", "success");
           await loadLiveAttendanceData();
           rerender(root);
         }
@@ -1316,13 +1321,13 @@ function openCreateShiftTemplateModal(root, shiftToEdit = null) {
     : (selectedRosterCafe || state.currentCafeId || "");
 
   openModal({
-    title: isEditing ? `Edit Shift Template — ${shiftToEdit.name}` : "Create New Shift Template",
+    title: isEditing ? `Edit Shift Template — ${escapeNotice(shiftToEdit.name)}` : "Create New Shift Template",
     maxWidth: "520px",
     body: `
       <div style="display:flex; flex-direction:column; gap:14px; font-size:12.5px;">
         <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Shift Name *</label>
-          <input type="text" id="modal-shift-name" class="z-input" placeholder="e.g. Morning Roastery Shift" value="${shiftToEdit?.name || ''}" style="width:100%; box-sizing:border-box; font-size:12.5px;" required />
+          <input type="text" id="modal-shift-name" class="z-input" placeholder="e.g. Morning Roastery Shift" value="${escapeNotice(shiftToEdit?.name)}" style="width:100%; box-sizing:border-box; font-size:12.5px;" required />
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
@@ -1348,7 +1353,7 @@ function openCreateShiftTemplateModal(root, shiftToEdit = null) {
               ${cachedCafes.map(c => {
                 const cid = c.cafeId || c.code || c.id || c._id;
                 const isSel = (shiftToEdit?.cafeId === cid) || (!shiftToEdit && activeCafeId === cid);
-                return `<option value="${cid}" ${isSel ? 'selected' : ''}>${cid} · ${c.name || 'Outlet'}</option>`;
+                return `<option value="${cid}" ${isSel ? 'selected' : ''}>${escapeNotice(c.name || cid)}</option>`;
               }).join('')}
             </select>
           </div>
@@ -1361,7 +1366,7 @@ function openCreateShiftTemplateModal(root, shiftToEdit = null) {
 
         <div class="z-form-group" style="margin:0;">
           <label style="font-weight:700; display:block; margin-bottom:4px; color:var(--ink);">Description</label>
-          <textarea id="modal-shift-desc" class="z-input" rows="2" placeholder="Operational details, opening checklist duties..." style="width:100%; box-sizing:border-box; font-size:12px;">${shiftToEdit?.description || ''}</textarea>
+          <textarea id="modal-shift-desc" class="z-input" rows="2" placeholder="Operational details, opening checklist duties..." style="width:100%; box-sizing:border-box; font-size:12px;">${escapeNotice(shiftToEdit?.description)}</textarea>
         </div>
       </div>
     `,
@@ -1371,7 +1376,8 @@ function openCreateShiftTemplateModal(root, shiftToEdit = null) {
       const name = document.querySelector("#modal-shift-name")?.value?.trim();
       const startTime = document.querySelector("#modal-shift-start")?.value?.trim();
       const endTime = document.querySelector("#modal-shift-end")?.value?.trim();
-      const graceMinutes = Number(document.querySelector("#modal-shift-grace")?.value) || 15;
+      const graceText = document.querySelector("#modal-shift-grace")?.value;
+      const graceMinutes = graceText === "" ? 15 : Number(graceText);
       const cafeId = isCafeAdmin ? activeCafeId : (document.querySelector("#modal-shift-cafe")?.value || null);
       const isDefault = document.querySelector("#modal-shift-default")?.checked || false;
       const description = document.querySelector("#modal-shift-desc")?.value?.trim() || "";
@@ -1413,24 +1419,20 @@ export function openAttendanceQrModal({ cafeId, cafeName } = {}) {
     existing.remove();
   }
 
-  const activeCafeId = cafeId || state.user?.primaryCafeId || state.user?.assignedCafeIds?.[0] || state.currentCafeId || "ZC-MAIN";
-  const activeCafeName = cafeName || CAFE_NAMES[activeCafeId] || state.currentCafeName || "Main Outlet";
+  const activeCafeId = singleCafeId(cafeId, state.user?.primaryCafeId, state.user?.assignedCafeIds?.[0], state.currentCafeId);
+  if (!activeCafeId) {
+    showToast("Choose a café first.", "warning");
+    return;
+  }
+  const activeCafeName = cafeName || CAFE_NAMES[activeCafeId] || activeCafeId;
 
   const modal = document.createElement("div");
   modal.id = "attendance-qr-modal";
   modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.85); z-index:1060; padding:16px; backdrop-filter:blur(4px);";
 
-  let rotationTimer = null;
-  let countdownTimer = null;
-  let countdownSeconds = 45;
-
-  const cleanup = () => {
-    if (rotationTimer) clearInterval(rotationTimer);
-    if (countdownTimer) clearInterval(countdownTimer);
-    rotationTimer = null;
-    countdownTimer = null;
-  };
+  let liveQr = null;
+  const cleanup = () => liveQr?.stop();
   modal._cleanup = cleanup;
 
   const close = () => {
@@ -1452,10 +1454,10 @@ export function openAttendanceQrModal({ cafeId, cafeName } = {}) {
       </div>
 
       <div style="font-size:18px; font-weight:800; color:#ffffff; margin-bottom:2px;" id="qr-modal-cafe-title">
-        ${activeCafeName}
+        ${escapeNotice(activeCafeName)}
       </div>
       <div style="font-size:11.5px; color:var(--text-muted, #a1a1aa); font-family:var(--font-mono, monospace); margin-bottom:16px;">
-        Café ID: ${activeCafeId} · IST Synced
+        ${escapeNotice(activeCafeId)}
       </div>
 
       <!-- Rotating QR Container -->
@@ -1468,8 +1470,8 @@ export function openAttendanceQrModal({ cafeId, cafeName } = {}) {
       </div>
 
       <div class="flex justify-between items-center" style="padding:10px 14px; background:var(--bg-surface-2, #27272a); border-radius:8px; font-size:12px;">
-        <span>Auto-rotates in: <strong id="qr-modal-timer" style="color:var(--brand-gold, #c89d5c); font-family:var(--font-mono, monospace); font-size:13px;">45s</strong></span>
-        <span id="qr-modal-status" class="z-badge z-badge-mint" style="font-size:10.5px;">● ACTIVE</span>
+        <span>New code in: <strong id="qr-modal-timer" style="color:var(--brand-gold, #c89d5c); font-family:var(--font-mono, monospace); font-size:13px;">...</strong></span>
+        <span id="qr-modal-status" class="z-badge z-badge-gold" style="font-size:10.5px;">● LOADING</span>
       </div>
     </div>
   `;
@@ -1490,47 +1492,22 @@ export function openAttendanceQrModal({ cafeId, cafeName } = {}) {
   const timerEl = modal.querySelector("#qr-modal-timer");
   const statusEl = modal.querySelector("#qr-modal-status");
 
-  async function fetchChallenge() {
-    if (statusEl) {
-      statusEl.className = "z-badge z-badge-gold";
-      statusEl.textContent = "● ROTATING";
-    }
+  const showStatus = (text, color) => {
+    statusEl.className = `z-badge z-badge-${color}`;
+    statusEl.textContent = `● ${text}`;
+  };
 
-    try {
-      const res = await apiGet(`/attendance/qr/active?cafeId=${encodeURIComponent(activeCafeId)}`);
-      if (res?.data?.qrToken) {
-        countdownSeconds = Math.max(1, res.data.secondsRemaining || 45);
-        if (svgWrap) {
-          const svg = generateQrSvg(res.data.qrToken, { size: 240, margin: 2 });
-          svgWrap.innerHTML = svg;
-        }
-        if (statusEl) {
-          statusEl.className = "z-badge z-badge-mint";
-          statusEl.textContent = "● ACTIVE";
-        }
-      }
-    } catch (err) {
-      if (statusEl) {
-        statusEl.className = "z-badge z-badge-coral";
-        statusEl.textContent = "● ERROR";
-      }
-      if (svgWrap) {
-        svgWrap.innerHTML = `<div style="color:#ef4444; font-size:12px; font-weight:700;">Challenge Error</div>`;
-      }
-    }
-  }
-
-  fetchChallenge();
-
-  countdownTimer = setInterval(() => {
-    countdownSeconds -= 1;
-    if (timerEl) timerEl.textContent = `${Math.max(0, countdownSeconds)}s`;
-    if (countdownSeconds <= 0) {
-      fetchChallenge();
-    }
-  }, 1000);
+  liveQr = startLiveAttendanceQr({
+    anchor: modal,
+    getCafeId: () => activeCafeId,
+    onQr: (challenge) => {
+      svgWrap.innerHTML = generateQrSvg(challenge.token, { size: 280, margin: 2 });
+      showStatus("ACTIVE", "mint");
+    },
+    onTick: (seconds) => { timerEl.textContent = `${seconds}s`; },
+    onError: (error) => {
+      svgWrap.innerHTML = `<div style="color:#b3261e; font-size:12px; font-weight:700; max-width:240px;">${escapeNotice(error?.message || "The code could not be loaded.")}</div>`;
+      showStatus("ERROR", "coral");
+    },
+  });
 }
-
-
-
-

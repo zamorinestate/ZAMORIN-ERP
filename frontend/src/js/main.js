@@ -65,6 +65,9 @@ import {
 import { mountGuestQrOrdering } from "./pages/frontdesk/guestQrOrdering.js";
 import { mountPublicCafeGateway } from "./pages/terminal/cafeGatewayPage.js";
 import "./responsiveAuditor.js";
+import { enablePagePrinting } from "./utils/printPage.js";
+
+enablePagePrinting();
 
 // The sign-in screen escapes the café's name with this helper but does not bring it along,
 // so opening sign-in from a café link stopped with an error.

@@ -11,7 +11,7 @@ import { icon } from "../../icons.js";
 import { apiGet, apiPost, apiUpload } from "../../apiClient.js";
 import { showToast } from "../../components.js";
 import { setSettingsActiveSection } from "../admin/settingsShared.js";
-import { openVerificationModal } from "../../modules/attendance/staffAttendance.js";
+import { openVerificationModal, openCorrectionModal } from "../../modules/attendance/staffAttendance.js";
 import { setupModalA11y } from "../../utils/modalA11y.js";
 
 const PRIVACY_MODE_KEY = "zamorin-staff-privacy-mode";
@@ -164,7 +164,7 @@ function renderDashboardBody(data) {
           <span>•</span>
           <span style="font-weight:600; color:var(--ink);">${emp.designation || "Senior Barista"}</span>
           <span>•</span>
-          <span>${new Date().toLocaleDateString("en-IN", { weekday: "short", day: "numeric", month: "short", year: "numeric" })}</span>
+          <span>${new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "short", day: "numeric", month: "short", year: "numeric" })}</span>
         </div>
       </div>
 
@@ -202,24 +202,24 @@ function renderDashboardBody(data) {
   let ctaHtml = "";
   let statusBadgeHtml = "";
 
-  if (attState === "CHECKED_IN") {
-    statusBadgeHtml = `<span class="z-badge z-badge-mint" style="font-size:12px; padding:4px 10px; font-weight:700;">🟢 Checked In</span>`;
+  if (attState === "CHECKED_IN" || attState === "ON_BREAK") {
+    statusBadgeHtml = `<span class="z-badge z-badge-mint" style="font-size:12px; padding:4px 10px; font-weight:700;">${attState === "ON_BREAK" ? "On break" : "🟢 Checked In"}</span>`;
     ctaHtml = `
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px;">
         <div style="font-size:13px; color:var(--muted);">
-          Checked in at <strong style="color:var(--ink);">${todayShift.checkInTime ? formatTimeOnly(todayShift.checkInTime) : "—"}</strong> · <strong style="color:var(--ink);">${todayShift.elapsedMinutes ?? 0} mins</strong> worked today
+          Checked in at <strong style="color:var(--ink);">${todayShift.checkInTime ? formatTimeOnly(todayShift.checkInTime) : "—"}</strong> · <strong style="color:var(--ink);">${Math.floor((todayShift.elapsedMinutes || 0) / 60)}h ${(todayShift.elapsedMinutes || 0) % 60}m</strong> ago
         </div>
         <button class="z-btn z-btn-secondary" id="btn-staff-checkout" type="button" style="min-width:130px; font-weight:700;">
           ${icon("attendance", 16)} Check Out
         </button>
       </div>
     `;
-  } else if (attState === "CHECKED_OUT" || attState === "COMPLETED") {
+  } else if (["CHECKED_OUT", "COMPLETED", "MANUALLY_CORRECTED", "HALF_DAY"].includes(attState)) {
     statusBadgeHtml = `<span class="z-badge z-badge-dark" style="font-size:12px; padding:4px 10px; background:var(--surface-sunken); color:var(--ink); font-weight:700;">✓ Shift Completed</span>`;
     ctaHtml = `
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; font-size:13px; color:var(--muted);">
         <span>Attendance recorded for today. Great work!</span>
-        <button class="z-btn z-btn-sm z-btn-ghost" data-nav-target="staff-attendance">View Timesheet →</button>
+        <button class="z-btn z-btn-sm z-btn-ghost" data-nav-target="staff-attendance?tab=history">View Timesheet →</button>
       </div>
     `;
   } else if (attState === "ON_LEAVE") {
@@ -227,7 +227,7 @@ function renderDashboardBody(data) {
     ctaHtml = `<div style="font-size:13px; color:var(--muted);">You are on approved leave today. Enjoy your day off!</div>`;
   } else if (attState === "WEEKLY_OFF") {
     statusBadgeHtml = `<span class="z-badge z-badge-subtle" style="font-size:12px; padding:4px 10px; font-weight:700;">Weekly Off</span>`;
-    ctaHtml = `<div style="font-size:13px; color:var(--muted);">Scheduled weekly rest day. Next shift tomorrow.</div>`;
+    ctaHtml = `<div style="font-size:13px; color:var(--muted);">Today is your day off.</div>`;
   } else {
     statusBadgeHtml = `<span class="z-badge" style="background:rgba(217,119,6,0.12); color:var(--ink); font-size:11.5px; font-weight:700; padding:3px 8px; border-radius:6px;">Shift Ready</span>`;
     ctaHtml = `
@@ -374,9 +374,9 @@ function renderDashboardBody(data) {
       id: "kyc",
       icon: "🛡️",
       title: "Documents & KYC",
-      subtitle: "Aadhaar & FSSAI Active · Upload →",
-      badge: "Verified",
-      badgeType: "success",
+      subtitle: "See or upload your documents →",
+      badge: "",
+      badgeType: "subtle",
       settingsSection: "profile"
     }
   ];
@@ -435,10 +435,10 @@ function renderDashboardBody(data) {
     <div class="schedule-day-box ${d.isToday ? "active-today" : ""}" style="padding:14px 18px; text-align:center; border-radius:12px; background:${d.isToday ? "rgba(180,83,9,0.08)" : "var(--surface)"}; border:1px solid ${d.isToday ? "rgba(180,83,9,0.35)" : "var(--line)"}; box-shadow:var(--shadow-xs); margin-bottom:0;">
       <div style="font-size:11.5px; font-weight:700; color:${d.isToday ? "#b45309" : "var(--muted)"}; text-transform:uppercase; letter-spacing:0.5px;">${d.day}</div>
       <div style="font-size:16px; font-weight:800; color:${d.isToday ? "#b45309" : (d.isOff ? "var(--muted)" : "var(--ink)")}; font-family:var(--font-heading); margin-top:4px;">
-        ${d.isOff ? "Off" : (d.shiftHours.includes("9") ? "9–5" : "1–9")}
+        ${d.isOff ? (d.status === "ON_LEAVE" ? "Leave" : "Off") : d.shiftHours}
       </div>
       <div style="font-size:11px; font-weight:600; color:${d.isToday ? "#b45309" : "var(--muted)"}; margin-top:2px;">
-        ${d.isOff ? "Rest" : "Duty"}
+        ${d.isOff ? "No shift" : "Shift"}
       </div>
     </div>
   `).join("");
@@ -468,7 +468,7 @@ function renderDashboardBody(data) {
           ${weekDayCardsHtml}
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:14px; padding-top:12px; border-top:1px solid var(--line); font-size:12.5px; color:var(--muted);">
-          <span>Upcoming: <strong style="color:var(--ink);">Sunday — Weekly Off</strong></span>
+          <span>Next: <strong style="color:var(--ink);">${nextShift.isAssigned ? `${nextShift.day}, ${nextShift.startTime} – ${nextShift.endTime}` : "no shift planned"}</strong></span>
           <button class="z-btn z-btn-xs z-btn-secondary" id="btn-inline-schedule-request" type="button" style="font-size:11.5px; padding:4px 10px;">Change Shift Request →</button>
         </div>
       </div>
@@ -514,7 +514,7 @@ function formatTimeOnly(isoStr) {
   if (!isoStr) return "";
   try {
     const d = new Date(isoStr);
-    return d.toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit", hour12: true });
+    return d.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", hour12: true });
   } catch {
     return "";
   }
@@ -524,7 +524,7 @@ function formatDateOnly(isoStr) {
   if (!isoStr) return "";
   try {
     const d = new Date(isoStr);
-    return d.toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+    return d.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short" });
   } catch {
     return "";
   }
@@ -586,10 +586,7 @@ export function wireStaffHome(root) {
     const checkinBtn = container.querySelector("#btn-staff-checkin");
     if (checkinBtn) {
       checkinBtn.addEventListener("click", () => {
-        openStaffPunchVerificationModal("CHECK_IN", data, () => {
-          contentEl.innerHTML = renderDashboardBody(data);
-          bindDashboardInteractions(contentEl, data);
-        });
+        openVerificationModal("CHECK_IN", loadDashboard);
       });
     }
 
@@ -597,10 +594,7 @@ export function wireStaffHome(root) {
     const checkoutBtn = container.querySelector("#btn-staff-checkout");
     if (checkoutBtn) {
       checkoutBtn.addEventListener("click", () => {
-        openStaffPunchVerificationModal("CHECK_OUT", data, () => {
-          contentEl.innerHTML = renderDashboardBody(data);
-          bindDashboardInteractions(contentEl, data);
-        });
+        openVerificationModal("CHECK_OUT", loadDashboard);
       });
     }
 
@@ -675,25 +669,6 @@ export function wireStaffHome(root) {
   }
 
   loadDashboard();
-}
-
-// ── PUNCH VERIFICATION MODAL ────────────────────────────────────────────────
-function openStaffPunchVerificationModal(flowType, data, onComplete) {
-  openVerificationModal(flowType, (punchResult) => {
-    const isCheckIn = flowType === "CHECK_IN";
-    if (isCheckIn) {
-      if (!data.todayShift) data.todayShift = {};
-      data.todayShift.attendanceState = "CHECKED_IN";
-      data.todayShift.checkInTime = new Date().toISOString();
-      data.todayShift.elapsedMinutes = 1;
-    } else {
-      if (!data.todayShift) data.todayShift = {};
-      data.todayShift.attendanceState = "CHECKED_OUT";
-    }
-    if (typeof onComplete === "function") {
-      onComplete(punchResult);
-    }
-  });
 }
 
 // ── MODAL 1: REPORT A PROBLEM ──────────────────────────────────────────────
@@ -903,17 +878,17 @@ function openTimecardReviewModal(emp, attSummary) {
   modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.6); z-index:1000; padding:16px;";
 
-  const currentMonthName = new Date().toLocaleDateString("en-IN", { month: "long", year: "numeric" });
+  const currentMonthName = new Date().toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", month: "long", year: "numeric" });
 
   modal.innerHTML = `
     <div class="z-card" style="width:100%; max-width:540px; padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-lg); max-height:90vh; overflow-y:auto;">
       <div class="flex items-center justify-between" style="margin-bottom:16px;">
-        <div id="tc-modal-title" style="font-size:16px; font-weight:700; color:var(--text-primary);">📋 Monthly Timecard Review &amp; Attestation — ${currentMonthName}</div>
+        <div id="tc-modal-title" style="font-size:16px; font-weight:700; color:var(--text-primary);">📋 My attendance, ${currentMonthName}</div>
         <button class="z-btn z-btn-sm z-btn-ghost" id="tc-close-btn" style="padding:4px 8px;" aria-label="Close timecard modal">✕</button>
       </div>
 
       <div style="font-size:12.5px; color:var(--text-muted); margin-bottom:16px;">
-        Please review your recorded punches, working days, and overtime for payroll processing.
+        Check these totals before your pay is worked out.
       </div>
 
       <div style="background:var(--bg-surface-2); padding:14px; border-radius:var(--radius-md); margin-bottom:16px; display:grid; grid-template-columns: repeat(3, 1fr); gap:8px; text-align:center;">
@@ -931,18 +906,13 @@ function openTimecardReviewModal(emp, attSummary) {
         </div>
       </div>
 
-      <div style="display:flex; flex-direction:column; gap:10px; margin-bottom:20px;">
-        <label style="font-size:12px; font-weight:600; color:var(--text-secondary);">Discrepancy Notes (Optional)</label>
-        <textarea id="tc-discrepancy-notes" class="z-input" rows="3" placeholder="If any punch was missed or incorrectly logged, mention it here..." style="width:100%; resize:none;"></textarea>
-      </div>
-
       <div class="flex justify-between items-center gap-sm flex-wrap">
         <button class="z-btn z-btn-ghost" id="tc-report-discrepancy-btn" style="color:var(--color-accent-coral);">
-          ⚠️ Report Discrepancy
+          Something is wrong
         </button>
         <div class="flex gap-sm">
           <button class="z-btn z-btn-secondary" id="tc-cancel-btn">Close</button>
-          <button class="z-btn z-btn-primary" id="tc-acknowledge-btn">Acknowledge Timecard ✓</button>
+          <button class="z-btn z-btn-primary" id="tc-acknowledge-btn">These are right</button>
         </div>
       </div>
     </div>
@@ -963,7 +933,7 @@ function openTimecardReviewModal(emp, attSummary) {
     try {
       submitBtn.disabled = true;
       submitBtn.textContent = "Acknowledging...";
-      const currentMonth = new Date().toISOString().slice(0, 7);
+      const currentMonth = attSummary.month || new Date(Date.now() + 330 * 60000).toISOString().slice(0, 7);
       await apiPost("/attendance/attestation", {
         month: currentMonth,
         decision: "CONFIRM_REVIEWED",
@@ -973,34 +943,14 @@ function openTimecardReviewModal(emp, attSummary) {
       showToast("Timecard acknowledged successfully for payroll.");
     } catch (err) {
       submitBtn.disabled = false;
-      submitBtn.textContent = "Acknowledge Timecard ✓";
+      submitBtn.textContent = "These are right";
       showToast(err.message || "Failed to acknowledge timecard.", "error");
     }
   });
 
-  modal.querySelector("#tc-report-discrepancy-btn")?.addEventListener("click", async () => {
-    const notes = modal.querySelector("#tc-discrepancy-notes")?.value.trim();
-    if (!notes) {
-      showToast("Please enter discrepancy details in the notes box.", "error");
-      return;
-    }
-    const submitBtn = modal.querySelector("#tc-report-discrepancy-btn");
-    try {
-      submitBtn.disabled = true;
-      submitBtn.textContent = "Reporting...";
-      const todayDate = new Date().toISOString().slice(0, 10);
-      await apiPost("/attendance/corrections", {
-        businessDate: todayDate,
-        issueType: "TIME_ADJUSTMENT",
-        reason: notes,
-      });
-      close();
-      showToast("Timecard discrepancy submitted for review.");
-    } catch (err) {
-      submitBtn.disabled = false;
-      submitBtn.textContent = "⚠️ Report Discrepancy";
-      showToast(err.message || "Failed to submit discrepancy report.", "error");
-    }
+  modal.querySelector("#tc-report-discrepancy-btn")?.addEventListener("click", () => {
+    close();
+    openCorrectionModal();
   });
 }
 

@@ -542,7 +542,7 @@ class ZurfService {
   /**
    * Generates a standard binary PDF Buffer conforming to %PDF-1.4
    */
-  static async renderBinaryPdf({ reportTitle, reportCode, qrCodeData, scope, period, columns = [], rows = [], kpiCards = [], cafeId = null, sensitivityLevel = 'INTERNAL', runId = null }) {
+  static async renderBinaryPdf({ reportTitle, reportCode, qrCodeData, scope, period, columns = [], rows = [], sections = null, kpiCards = [], cafeId = null, sensitivityLevel = 'INTERNAL', runId = null }) {
     const branding = await getCompanyConfig({ cafeId, sensitivityLevel });
     const { generatePdf } = require('../utils/exportGenerators');
     return generatePdf({
@@ -553,6 +553,7 @@ class ZurfService {
       period,
       columns,
       rows,
+      sections,
       kpiCards,
       branding,
       runId

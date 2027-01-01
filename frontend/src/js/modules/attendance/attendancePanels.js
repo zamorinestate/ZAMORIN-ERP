@@ -409,7 +409,7 @@ export function openAttendanceEdit({ record, name, onDone }) {
         status: get("#att-status") === "CHECKED_IN" && get("#att-out") ? "CHECKED_OUT" : get("#att-status"),
         ...dayClock(record.businessDate, get("#att-in"), get("#att-out")),
         breakMinutes: Number(get("#att-break")) || 0,
-        ...(ot !== undefined ? { approvedOvertimeMinutes: Number(ot) || 0 } : {}),
+        ...(ot !== undefined && Number(ot) !== (record.approvedOvertimeMinutes || 0) ? { approvedOvertimeMinutes: Number(ot) || 0 } : {}),
         reason: get("#att-reason"),
       });
       showToast("Attendance corrected.", "success");
@@ -499,10 +499,6 @@ const exportSummary = (data) => {
 const closingPanel = {
   async load() {
     view.cafeId = "";
-    if (!closingPanel.opened) {
-      closingPanel.opened = true;
-      view.month = addMonths(istToday().slice(0, 7), -1);
-    }
     return loadSummary();
   },
   render(data) {
@@ -609,12 +605,20 @@ export const showEmployeeHistory = (userId, cafeId) => {
   if (cafeId) view.cafeId = cafeId;
 };
 
+let openPanel = "";
 /** Fills the panel placeholder inside `root`, if there is one. */
 export function mountAttendancePanel(root) {
   const host = root.querySelector("[data-attendance-panel]");
   if (!host || host.dataset.mounted) return;
   host.dataset.mounted = "1";
-  const panel = PANELS[host.dataset.attendancePanel];
+  const name = host.dataset.attendancePanel;
+  const panel = PANELS[name];
+  // Closing starts on the month that just ended; the other pages start on this month.
+  if (name !== openPanel) {
+    if (name === "closure") view.month = addMonths(istToday().slice(0, 7), -1);
+    else if (openPanel === "closure") view.month = istToday().slice(0, 7);
+    openPanel = name;
+  }
   let data = null;
   let run = 0;
 

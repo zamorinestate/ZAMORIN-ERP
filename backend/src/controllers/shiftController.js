@@ -24,6 +24,12 @@ function requireShiftWriteAccess(request) {
   }
 }
 
+/** Zero is a real choice: late from the first minute. */
+function readGraceMinutes(value) {
+  const minutes = value === '' || value === null || value === undefined ? 15 : Number(value);
+  return Number.isFinite(minutes) ? Math.min(120, Math.max(0, Math.round(minutes))) : 15;
+}
+
 function validateTimeString(value, fieldName) {
   if (typeof value !== 'string' || !/^\d{2}:\d{2}$/.test(value.trim())) {
     throw new ApiError(400, `INVALID_${fieldName.toUpperCase()}`, `${fieldName} must be a valid HH:MM string.`);
@@ -152,7 +158,7 @@ const createShift = asyncHandler(async (request, response) => {
     name: String(name).trim(),
     startTime,
     endTime,
-    graceMinutes: Math.max(0, Number(graceMinutes) || 15),
+    graceMinutes: readGraceMinutes(graceMinutes),
     isDefault: Boolean(isDefault),
     effectiveFrom: effectiveFrom || null,
     isActive: true,
@@ -220,7 +226,7 @@ const updateShift = asyncHandler(async (request, response) => {
   if (name !== undefined) shift.name = String(name).trim();
   if (rawStart !== undefined) shift.startTime = validateTimeString(rawStart, 'startTime');
   if (rawEnd !== undefined) shift.endTime = validateTimeString(rawEnd, 'endTime');
-  if (graceMinutes !== undefined) shift.graceMinutes = Math.max(0, Number(graceMinutes) || 15);
+  if (graceMinutes !== undefined) shift.graceMinutes = readGraceMinutes(graceMinutes);
   if (effectiveFrom !== undefined) shift.effectiveFrom = effectiveFrom || null;
   if (description !== undefined) shift.description = String(description).trim();
 

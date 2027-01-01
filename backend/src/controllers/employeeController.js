@@ -379,12 +379,12 @@ async function summariseAttendanceThisMonth(organisationId, userId) {
   const { Attendance } = require('../modules/attendance/Attendance');
   const month = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7);
   const records = await Attendance.find({ organisationId, userId, businessDate: { $gte: `${month}-01`, $lte: `${month}-31` } })
-    .select('status overtimeMinutes')
+    .select('status approvedOvertimeMinutes')
     .lean();
   const count = (...statuses) => records.filter((record) => statuses.includes(record.status)).length;
   const presentDays = count('CHECKED_IN', 'CHECKED_OUT', 'MANUALLY_CORRECTED');
   const missedDays = count('ABSENT', 'MISSED_PUNCH', 'ATTENDANCE_EXCEPTION');
-  const overtimeMinutes = records.reduce((total, record) => total + (record.overtimeMinutes || 0), 0);
+  const overtimeMinutes = records.reduce((total, record) => total + (record.approvedOvertimeMinutes || 0), 0);
   return {
     presentDaysCurrentMonth: presentDays,
     leaveDaysCurrentMonth: count('ON_LEAVE'),
@@ -1083,6 +1083,7 @@ const getSelfDashboard = asyncHandler(async (req, res) => {
   // 2. Today's date & Attendance state
   const todayStr = getIstBusinessDate();
   const { Attendance } = require('../modules/attendance/Attendance');
+  const { isForgottenSession } = require('../modules/attendance/attendanceController');
   let todayAttendance = null;
   try {
     if (mongoose.connection?.readyState === 1 || Attendance.findOne !== mongoose.Model.findOne) {
@@ -1093,7 +1094,8 @@ const getSelfDashboard = asyncHandler(async (req, res) => {
         checkOutAt: null,
       }).sort({ checkInAt: -1 }).lean();
 
-      if (!todayAttendance) {
+      // A forgotten check-out from an earlier day must not hide today's check-in button.
+      if (!todayAttendance || isForgottenSession(todayAttendance)) {
         todayAttendance = await Attendance.findOne({
           organisationId,
           userId,
@@ -1170,8 +1172,8 @@ const getSelfDashboard = asyncHandler(async (req, res) => {
   };
 
   for (let offset = 1; offset <= 7; offset++) {
-    const futureDate = new Date();
-    futureDate.setDate(futureDate.getDate() + offset);
+    const futureDate = new Date(`${todayStr}T00:00:00.000Z`);
+    futureDate.setUTCDate(futureDate.getUTCDate() + offset);
     const futureDateStr = futureDate.toISOString().slice(0, 10);
     try {
       const resolved = await resolveEmployeeShiftForDate({
@@ -1183,7 +1185,7 @@ const getSelfDashboard = asyncHandler(async (req, res) => {
       if (resolved && (resolved.source === 'ROSTER' || resolved.startTime)) {
         nextShift = {
           date: futureDateStr,
-          day: futureDate.toLocaleDateString('en-IN', { weekday: 'short' }),
+          day: futureDate.toLocaleDateString('en-IN', { weekday: 'short', timeZone: 'UTC' }),
           name: resolved.shiftName || resolved.name || 'Scheduled Shift',
           startTime: resolved.startTime || '—',
           endTime: resolved.endTime || '—',
@@ -1222,12 +1224,12 @@ const getSelfDashboard = asyncHandler(async (req, res) => {
   const attendanceSummary = {
     month: currentMonthPrefix,
     totalWorkingDays,
-    presentDays: monthlyAttendances.filter((a) => a.status === 'CHECKED_OUT' || a.status === 'CHECKED_IN').length,
+    presentDays: monthlyAttendances.filter((a) => ['CHECKED_IN', 'ON_BREAK', 'CHECKED_OUT', 'MANUALLY_CORRECTED', 'HALF_DAY'].includes(a.status)).length,
     lateDays: monthlyAttendances.filter((a) => a.isLate || a.lateMinutes > 0).length,
     leaveDays: monthlyAttendances.filter((a) => a.status === 'ON_LEAVE').length,
     weeklyOffDays: monthlyAttendances.filter((a) => a.status === 'WEEKLY_OFF').length,
     exceptionCount: monthlyAttendances.filter((a) => a.status === 'MISSED_PUNCH' || a.correctionRequired || a.status === 'ATTENDANCE_EXCEPTION').length,
-    overtimeHours: Math.round((monthlyAttendances.reduce((acc, a) => acc + (a.overtimeMinutes || 0), 0) / 60) * 10) / 10,
+    overtimeHours: Math.round((monthlyAttendances.reduce((acc, a) => acc + (a.approvedOvertimeMinutes || 0), 0) / 60) * 10) / 10,
   };
 
   // 5. Leave Balances & Requests (derived from real records against the
@@ -2053,6 +2055,7 @@ const downloadSelfDocument = asyncHandler(async (req, res) => {
   const storagePath = doc.generatedPayload?.storagePath;
   if (storagePath) {
     buffer = await defaultStorageService.readObjectBuffer({ fileKey: storagePath });
+    if (!buffer) throw new ApiError(404, 'FILE_NOT_STORED', 'This file is no longer in storage. Please upload it again.');
   }
 
   if (!buffer) {

@@ -52,7 +52,22 @@ const {
 
 const { attachDeviceContext } = require('../../middleware/deviceContext');
 
+const { ApiError } = require('../../utils/ApiError');
+
 const router = express.Router();
+
+/** Leaving needs the same proof as arriving: the café's QR, the location and a photo. */
+function requirePunchProof(request, _response, next) {
+  const { qrToken, latitude, longitude, selfieMediaId, selfieFileId } = request.body || {};
+  if (!qrToken) return next(new ApiError(400, 'QR_TOKEN_REQUIRED', 'Scan the attendance QR shown at the café.'));
+  if (typeof latitude !== 'number' || typeof longitude !== 'number') {
+    return next(new ApiError(400, 'GEOLOCATION_REQUIRED', 'Your location is needed to check out.'));
+  }
+  if (!selfieMediaId && !selfieFileId) {
+    return next(new ApiError(400, 'SELFIE_EVIDENCE_REQUIRED', 'A live photo is needed to check out.'));
+  }
+  return next();
+}
 
 router.use(authenticate);
 router.use(attachDeviceContext);
@@ -63,7 +78,7 @@ router.get('/policy', getStaffPolicy);
 router.get('/today', getStaffToday);
 router.get('/history', getStaffHistory);
 router.post('/check-in', staffCheckIn);
-router.post('/check-out', staffCheckOut);
+router.post('/check-out', requirePunchProof, staffCheckOut);
 router.post('/break/start', staffStartBreak);
 router.post('/break/end', staffEndBreak);
 router.post('/corrections', requestStaffCorrection);

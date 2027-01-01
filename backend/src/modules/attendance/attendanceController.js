@@ -71,13 +71,26 @@ const {
 } = require('../../services/auditService');
 
 const crypto = require('node:crypto');
-const { notifyStaff } = require('../../services/staffNotificationService');
+const { notifyStaff, listCafeManagerIds } = require('../../services/staffNotificationService');
 const rosterService = require('../../services/rosterService');
+const { refreshExceptions, settleExceptions } = require('../../services/attendanceExceptionSweep');
 const attendanceSummaryService = require('../../services/attendanceSummaryService');
 const attendanceQrService = require('../../services/attendanceQrService');
 const { defaultStorageService } = require('../../services/storageAdapterService');
 const { PrivateFile } = require('../../models/PrivateFile');
 const { AttendanceSubmission } = require('../../models/AttendanceSubmission');
+
+// Days on which the person worked, whatever happened to the record afterwards.
+const WORKED_STATUSES = ['CHECKED_IN', 'ON_BREAK', 'CHECKED_OUT', 'MANUALLY_CORRECTED', 'HALF_DAY'];
+
+// A session from an earlier day that is this old was forgotten, not still running.
+const FORGOTTEN_AFTER_MS = 16 * 60 * 60 * 1000;
+
+function isForgottenSession(attendance, now = Date.now()) {
+  return Boolean(attendance?.checkInAt && !attendance.checkOutAt)
+    && attendance.businessDate < getIstBusinessDate(new Date(now))
+    && now - new Date(attendance.checkInAt).getTime() > FORGOTTEN_AFTER_MS;
+}
 
 function normalizeIdentifier(value) {
   return typeof value === 'string'
@@ -106,7 +119,7 @@ function ensureCafeOperationsAllowed(request) {
   }
   if (['MASTER', 'OWNER'].includes(request.auth.role)) return;
   if (request.auth.privilegeProfile === 'SELF_ONLY') {
-    throw new ApiError(403, 'PERMISSION_DENIED', 'Cafe Operations attendance administration is restricted on personal or untrusted devices.');
+    throw new ApiError(403, 'PERMISSION_DENIED', 'This computer is not approved yet. Ask a master to approve it under Devices & Sessions.');
   }
 }
 
@@ -136,7 +149,7 @@ async function ensurePeriodNotLocked(organisationId, businessDate) {
     const [year, month] = parts;
     const period = await AttendancePeriod.findOne({ organisationId, year, month }).lean();
     if (period && period.status === 'LOCKED') {
-      throw new ApiError(423, 'PERIOD_LOCKED', 'Attendance period is locked. Contact Primary Master to reopen before making corrections.');
+      throw new ApiError(423, 'PERIOD_LOCKED', 'Attendance for this month is closed. The main owner account must reopen the month first.');
     }
   } catch (err) {
     if (err.statusCode === 423) throw err;
@@ -170,12 +183,12 @@ function resolvePunchTime(businessDate, clock, timestamp) {
 /** The planned hours for a day. Without a rostered or default shift there are none. */
 function scheduleFromShift(businessDate, shift) {
   if (!shift?.startTime || !shift?.endTime) {
-    return { shiftId: null, shiftName: 'No shift planned', scheduledStartAt: null, scheduledEndAt: null };
+    return { shiftId: null, shiftName: 'No shift planned', scheduledStartAt: null, scheduledEndAt: null, graceMinutes: null };
   }
   const scheduledStartAt = buildShiftDateTime(businessDate, shift.startTime);
   const scheduledEndAt = buildShiftDateTime(businessDate, shift.endTime);
   if (scheduledEndAt <= scheduledStartAt) scheduledEndAt.setDate(scheduledEndAt.getDate() + 1);
-  return { shiftId: shift.shiftId || null, shiftName: shift.shiftName || 'Assigned shift', scheduledStartAt, scheduledEndAt };
+  return { shiftId: shift.shiftId || null, shiftName: shift.shiftName || 'Assigned shift', scheduledStartAt, scheduledEndAt, graceMinutes: shift.graceMinutes ?? 15 };
 }
 
 /** Replaces the recorded breaks with the total a manager entered. */
@@ -253,7 +266,7 @@ const getAttendanceOverview = asyncHandler(async (request, response) => {
   for (const record of attendanceRecords) {
     if (record.status === 'CHECKED_IN' || record.status === 'ON_BREAK') presentNow++;
     if (record.isLate) late++;
-    else if (record.status === 'CHECKED_IN' || record.status === 'CHECKED_OUT') onTime++;
+    else if (WORKED_STATUSES.includes(record.status)) onTime++;
 
     if (record.status === 'ABSENT') absent++;
     if (record.status === 'ON_LEAVE') onLeave++;
@@ -532,6 +545,7 @@ const recordMasterManualAttendance = asyncHandler(async (request, response) => {
   }
 
   await attendance.save();
+  await settleExceptions({ organisationId: request.auth.organisationId, userId, businessDate });
 
   await recordRequestAudit({
     request,
@@ -582,8 +596,8 @@ const getEmployeeMonthlyCalendar = asyncHandler(async (request, response) => {
     businessDate: { $regex: `^${datePrefix}` },
   };
 
-  if (!['MASTER', 'OWNER', 'STAFF'].includes(request.auth.role)) {
-    filter.cafeId = { $in: request.auth.assignedCafeIds };
+  if (!['MASTER', 'STAFF'].includes(request.auth.role)) {
+    filter.cafeId = { $in: request.auth.assignedCafeIds || [] };
   }
 
   const records = await Attendance.find(filter).sort({ businessDate: 1 }).lean();
@@ -597,7 +611,7 @@ const getEmployeeMonthlyCalendar = asyncHandler(async (request, response) => {
   for (const r of records) {
     totalWorkedMinutes += r.totalWorkedMinutes || 0;
     totalOvertimeMinutes += r.approvedOvertimeMinutes || 0;
-    if (r.status === 'CHECKED_IN' || r.status === 'CHECKED_OUT') daysPresent++;
+    if (WORKED_STATUSES.includes(r.status)) daysPresent++;
     if (r.isLate) daysLate++;
     if (r.status === 'ABSENT') daysAbsent++;
   }
@@ -638,6 +652,7 @@ const getAttendanceSummary = asyncHandler(async (request, response) => {
     cafeIds = (request.auth.assignedCafeIds || []).map(normalizeIdentifier).filter(Boolean);
   }
 
+  await refreshExceptions({ organisationId: request.auth.organisationId, cafeIds, month });
   const data = await attendanceSummaryService.monthlySummary({
     organisationId: request.auth.organisationId,
     month,
@@ -850,6 +865,9 @@ const listShiftsForRoster = asyncHandler(async (request, response) => {
 const decideOvertime = asyncHandler(async (request, response) => {
   const { attendanceId: rawAttId, decision, approvedMinutes = 0, reason = '' } = request.body || {};
   const attendanceId = normalizeIdentifier(rawAttId);
+  if (!['APPROVE', 'REJECT', 'VERIFY_ADMIN'].includes(decision)) {
+    throw new ApiError(400, 'INVALID_DECISION', 'Choose to check, approve or reject the overtime.');
+  }
 
   const attendance = await Attendance.findOne({
     attendanceId,
@@ -859,6 +877,7 @@ const decideOvertime = asyncHandler(async (request, response) => {
   if (!attendance) throw new ApiError(404, 'ATTENDANCE_NOT_FOUND', 'Attendance record not found.');
 
   ensureCafeAccess(request, attendance.cafeId);
+  await ensurePeriodNotLocked(request.auth.organisationId, attendance.businessDate);
 
   const isPrimary = request.auth.isPrimaryMaster === true;
 
@@ -867,11 +886,22 @@ const decideOvertime = asyncHandler(async (request, response) => {
       throw new ApiError(403, 'PRIMARY_MASTER_AUTHORITY_REQUIRED', 'Primary Master authority is required for final Overtime decision.');
     }
     attendance.overtimeStatus = 'APPROVED_BY_PRIMARY';
-    attendance.approvedOvertimeMinutes = Number(approvedMinutes) || attendance.detectedOvertimeMinutes || 0;
+    const worked = attendance.detectedOvertimeMinutes || 0;
+    const minutes = Number(approvedMinutes) || worked;
+    if (minutes < 0 || minutes > worked) {
+      throw new ApiError(400, 'INVALID_OVERTIME_MINUTES', `You can approve up to ${worked} minutes for this day.`);
+    }
+    attendance.approvedOvertimeMinutes = minutes;
     attendance.overtimeDecidedByUserId = request.auth.userId;
     attendance.overtimeDecidedAt = new Date();
     attendance.overtimeReason = reason.trim();
   } else if (decision === 'VERIFY_ADMIN') {
+    if (!['MASTER', 'CAFE_ADMIN'].includes(request.auth.role)) {
+      throw new ApiError(403, 'PERMISSION_DENIED', 'Only a manager or the master can check overtime.');
+    }
+    if (['APPROVED_BY_PRIMARY', 'REJECTED'].includes(attendance.overtimeStatus)) {
+      throw new ApiError(409, 'ALREADY_DECIDED', 'The master already decided this overtime.');
+    }
     attendance.overtimeStatus = 'VERIFIED_BY_ADMIN';
   } else {
     if (!isPrimary || request.auth.role !== 'MASTER') {
@@ -881,9 +911,21 @@ const decideOvertime = asyncHandler(async (request, response) => {
     attendance.approvedOvertimeMinutes = 0;
     attendance.overtimeDecidedByUserId = request.auth.userId;
     attendance.overtimeDecidedAt = new Date();
+    attendance.overtimeReason = reason.trim();
   }
 
   await attendance.save();
+  await flagPayrollRecalculationRequired(
+    request.auth.organisationId, attendance.cafeId, attendance.businessDate, request.auth.userId
+  );
+  await recordRequestAudit({
+    request,
+    module: 'ATTENDANCE',
+    action: 'ATTENDANCE_OVERTIME_DECIDED',
+    entityType: 'Attendance',
+    entityId: attendance.attendanceId,
+    metadata: { decision, approvedMinutes: attendance.approvedOvertimeMinutes, reason: reason.trim(), userId: attendance.userId },
+  });
 
   return response.status(200).json({
     success: true,
@@ -924,6 +966,7 @@ const closePeriod = asyncHandler(async (request, response) => {
     });
   }
 
+  await refreshExceptions({ organisationId: request.auth.organisationId, month: periodId.slice(4) });
   const totals = await attendanceSummaryService.periodTotals({
     organisationId: request.auth.organisationId,
     month: periodId.slice(4),
@@ -1002,21 +1045,52 @@ const reopenPeriod = asyncHandler(async (request, response) => {
 });
 
 // 8. Selfie Evidence Purge (Primary Master Only)
+/** Keeps the location and QR facts of a punch and drops only its photo. */
+function withoutPhoto(side) {
+  const path = `$attendanceEvidence.${side}`;
+  return {
+    $cond: [
+      { $eq: [{ $type: path }, 'object'] },
+      { $mergeObjects: [path, { photoFileId: null, selfieMediaId: null }] },
+      null,
+    ],
+  };
+}
+
+async function deleteSelfieFiles(organisationId, purgeable) {
+  const mongoose = require('mongoose');
+  if (mongoose.connection?.readyState !== 1) return;
+  const records = await Attendance.find(purgeable).select('selfieFileId attendanceEvidence').lean();
+  const fileIds = [...new Set(records.flatMap((record) => [
+    record.selfieFileId,
+    record.attendanceEvidence?.checkIn?.photoFileId,
+    record.attendanceEvidence?.checkOut?.photoFileId,
+  ]).filter(Boolean))];
+  const files = await PrivateFile.find({ organisationId, fileId: { $in: fileIds } }).lean();
+  for (const file of files) await defaultStorageService.deleteObject({ fileKey: file.storagePath });
+  await PrivateFile.deleteMany({ organisationId, fileId: { $in: fileIds } });
+}
+
 const purgeSelfieEvidence = asyncHandler(async (request, response) => {
   if (request.auth.role !== 'MASTER' || !request.auth.isPrimaryMaster) {
     throw new ApiError(403, 'PRIMARY_MASTER_AUTHORITY_REQUIRED', 'Only Primary Master holds authority to execute selfie evidence retention purge.');
   }
 
-  const result = await Attendance.updateMany(
-    attendanceSummaryService.purgeableSelfieFilter(request.auth.organisationId),
+  const purgeable = attendanceSummaryService.purgeableSelfieFilter(request.auth.organisationId);
+  await deleteSelfieFiles(request.auth.organisationId, purgeable);
+  const result = await Attendance.updateMany(purgeable, [
     {
       $set: {
         isSelfiePurged: true,
         selfiePurgedAt: new Date(),
         selfieFileId: null,
+        attendanceEvidence: {
+          checkIn: withoutPhoto('checkIn'),
+          checkOut: withoutPhoto('checkOut'),
+        },
       },
-    }
-  );
+    },
+  ]);
 
   await recordRequestAudit({
     request,
@@ -1095,7 +1169,10 @@ const getStaffToday = asyncHandler(async (request, response) => {
     checkOutAt: null,
   }).sort({ checkInAt: -1 }).lean();
 
-  if (!attendance) {
+  // A forgotten check-out must not stop the person from starting today's shift.
+  const forgottenDate = isForgottenSession(attendance) ? attendance.businessDate : null;
+
+  if (!attendance || forgottenDate) {
     attendance = await Attendance.findOne({
       organisationId,
       userId,
@@ -1146,12 +1223,14 @@ const getStaffToday = asyncHandler(async (request, response) => {
         shiftName: attendance.shiftName,
         scheduledStartAt: attendance.scheduledStartAt,
         scheduledEndAt: attendance.scheduledEndAt,
+        assignedCafeName,
       } : defaultShift,
       canCheckIn,
       canCheckOut,
       canStartBreak,
       canEndBreak,
       businessDate,
+      forgottenDate,
     },
     correlationId: request.correlationId || null,
   });
@@ -1186,20 +1265,23 @@ const staffCheckIn = asyncHandler(async (request, response) => {
 
   // Mandatory presence evidence parameter enforcement
   if (!qrToken) {
-    throw new ApiError(400, 'QR_TOKEN_REQUIRED', 'Rotating attendance QR token is required.');
+    throw new ApiError(400, 'QR_TOKEN_REQUIRED', 'Scan the café QR code first.');
   }
   if (typeof latitude !== 'number' || typeof longitude !== 'number') {
     throw new ApiError(400, 'GEOLOCATION_REQUIRED', 'Live GPS geolocation coordinates are required.');
   }
   // Check if there is an active session (including overnight)
-  const openSession = await Attendance.findOne({
+  const openSessionQuery = Attendance.findOne({
     organisationId,
     userId,
     status: { $in: ['CHECKED_IN', 'ON_BREAK'] },
     checkOutAt: null,
   });
+  const openSession = await (typeof openSessionQuery?.sort === 'function'
+    ? openSessionQuery.sort({ checkInAt: -1 })
+    : openSessionQuery);
 
-  if (openSession) {
+  if (openSession && !isForgottenSession(openSession)) {
     throw new ApiError(400, 'ALREADY_CHECKED_IN', 'You already have an active check-in session.');
   }
 
@@ -1215,6 +1297,7 @@ const staffCheckIn = asyncHandler(async (request, response) => {
       request.auth.primaryCafeId,
     ].filter(Boolean),
     employeeRole: request.auth.role,
+    userId,
   });
 
   // Authoritative café: derived strictly from validated QR challenge
@@ -1269,12 +1352,13 @@ const staffCheckIn = asyncHandler(async (request, response) => {
     });
   } catch (_) {}
 
-  const { shiftId, shiftName, scheduledStartAt, scheduledEndAt } = scheduleFromShift(businessDate, resolvedShift);
+  const { shiftId, shiftName, scheduledStartAt, scheduledEndAt, graceMinutes } = scheduleFromShift(businessDate, resolvedShift);
 
   const metrics = calculateAttendanceMetrics({
     checkInAt: punchTime,
     scheduledStartAt,
     scheduledEndAt,
+    gracePeriodMinutes: graceMinutes ?? 15,
   });
 
   const checkInEvidence = {
@@ -1315,6 +1399,7 @@ const staffCheckIn = asyncHandler(async (request, response) => {
       shiftName,
       scheduledStartAt,
       scheduledEndAt,
+      graceMinutes,
       isLate: metrics.isLate,
       lateMinutes: metrics.lateMinutes,
       selfieFileId: selfieMediaId || null,
@@ -1346,6 +1431,7 @@ const staffCheckIn = asyncHandler(async (request, response) => {
     attendance.shiftName = shiftName;
     attendance.scheduledStartAt = scheduledStartAt;
     attendance.scheduledEndAt = scheduledEndAt;
+    attendance.graceMinutes = graceMinutes;
     attendance.isLate = metrics.isLate;
     attendance.lateMinutes = metrics.lateMinutes;
     if (selfieMediaId) attendance.selfieFileId = selfieMediaId;
@@ -1593,6 +1679,7 @@ const staffCheckOut = asyncHandler(async (request, response) => {
         request.auth.primaryCafeId,
       ].filter(Boolean),
       employeeRole: request.auth.role,
+      userId,
     });
 
     if (qrValidation && qrValidation.resolvedCafeId.toUpperCase() !== attendance.cafeId.toUpperCase()) {
@@ -1766,7 +1853,7 @@ const correctAttendance = asyncHandler(async (request, response) => {
     reason = '',
   } = request.body || {};
 
-  if (!['MASTER', 'OWNER', 'CAFE_ADMIN'].includes(request.auth.role)) {
+  if (!['MASTER', 'CAFE_ADMIN'].includes(request.auth.role)) {
     throw new ApiError(403, 'PERMISSION_DENIED', 'You do not have permission to correct attendance records.');
   }
 
@@ -1812,6 +1899,13 @@ const correctAttendance = asyncHandler(async (request, response) => {
   if (checkOutAt !== undefined) {
     attendance.checkOutAt = checkOutAt ? new Date(checkOutAt) : null;
   }
+  if (attendance.checkInAt && attendance.checkOutAt && attendance.checkOutAt <= attendance.checkInAt) {
+    throw new ApiError(400, 'INVALID_TIMES', 'The check-out time must be after the check-in time.');
+  }
+  // Entering the times of a day that had none turns it into a worked day.
+  if (!status && attendance.checkInAt && (checkInAt || checkOutAt)) {
+    attendance.status = attendance.checkOutAt ? 'CHECKED_OUT' : 'CHECKED_IN';
+  }
   if (breakMinutes !== undefined) {
     applyBreakTotal(attendance, breakMinutes);
   }
@@ -1830,13 +1924,19 @@ const correctAttendance = asyncHandler(async (request, response) => {
   attendance.updatedBy = request.auth.userId;
 
   if (!Array.isArray(attendance.rawTimeEvents)) attendance.rawTimeEvents = [];
-  attendance.rawTimeEvents.push({
-    eventType: 'CHECK_IN',
-    timestamp: new Date(),
-    source: request.auth.role === 'MASTER' ? 'MASTER' : 'CAFE_ADMIN',
-    recordedByUserId: request.auth.userId,
-    notes: `Correction by ${request.auth.role} (${request.auth.userId}): ${reason.trim()}`,
-  });
+  for (const [eventType, timestamp] of [['CHECK_IN', checkInAt], ['CHECK_OUT', checkOutAt]]) {
+    if (!timestamp) continue;
+    attendance.rawTimeEvents.push({
+      eventType,
+      timestamp: new Date(timestamp),
+      source: request.auth.role === 'MASTER' ? 'MASTER' : 'CAFE_ADMIN',
+      recordedByUserId: request.auth.userId,
+      isGeofenceVerified: false,
+      isQrVerified: false,
+      isSelfieVerified: false,
+      notes: `Correction by ${request.auth.role} (${request.auth.userId}): ${reason.trim()}`,
+    });
+  }
 
   const metrics = calculateAttendanceMetrics({
     checkInAt: attendance.checkInAt,
@@ -1847,6 +1947,7 @@ const correctAttendance = asyncHandler(async (request, response) => {
     scheduledEndAt: attendance.scheduledEndAt,
     scheduledDurationMinutes: attendance.scheduledDurationMinutes,
     approvedOvertimeMinutes: attendance.approvedOvertimeMinutes,
+    gracePeriodMinutes: attendance.graceMinutes ?? 15,
   });
   attendance.totalWorkedMinutes = metrics.totalWorkedMinutes;
   attendance.workedMinutes = metrics.totalWorkedMinutes;
@@ -1861,6 +1962,9 @@ const correctAttendance = asyncHandler(async (request, response) => {
     attendance.calculateWorkedMinutes();
   }
   await attendance.save();
+  await settleExceptions({
+    organisationId: request.auth.organisationId, userId: attendance.userId, businessDate: attendance.businessDate,
+  });
   await flagPayrollRecalculationRequired(
     request.auth.organisationId,
     attendance.cafeId,
@@ -1957,7 +2061,7 @@ const getStaffHistory = asyncHandler(async (request, response) => {
   for (const r of records) {
     totalWorkedMinutes += r.totalWorkedMinutes || 0;
     totalOvertimeMinutes += r.approvedOvertimeMinutes || 0;
-    if (r.status === 'CHECKED_IN' || r.status === 'CHECKED_OUT') daysPresent++;
+    if (WORKED_STATUSES.includes(r.status)) daysPresent++;
     if (r.isLate) {
       daysLate++;
       exceptionsCount++;
@@ -2028,6 +2132,7 @@ const requestStaffCorrection = asyncHandler(async (request, response) => {
   if (!cafeId) {
     throw new ApiError(400, 'CAFE_ID_REQUIRED', 'A café assignment is required to request an attendance correction.');
   }
+  await ensurePeriodNotLocked(organisationId, businessDate);
 
   const requestId = await SequenceCounter.generateId({
     organisationId,
@@ -2100,6 +2205,8 @@ const getPendingCorrections = asyncHandler(async (request, response) => {
   if (request.auth.role === 'CAFE_ADMIN') {
     ensureCafeOperationsAllowed(request);
     filter.cafeId = { $in: request.auth.assignedCafeIds };
+  } else if (request.auth.role === 'OWNER') {
+    filter.cafeId = { $in: request.auth.assignedCafeIds || [] };
   }
 
   const page = Math.max(1, Number(request.query.page) || 1);
@@ -2116,7 +2223,7 @@ const getPendingCorrections = asyncHandler(async (request, response) => {
 
   return response.status(200).json({
     success: true,
-    data: { requests, total, page, limit },
+    data: { requests: await withEmployeeNames(organisationId, requests), total, page, limit },
     correlationId: request.correlationId || null,
   });
 });
@@ -2224,6 +2331,9 @@ const reviewStaffCorrection = asyncHandler(async (request, response) => {
       if (correctionRequest.requestedCheckInAt) attendance.checkInAt = correctionRequest.requestedCheckInAt;
       if (correctionRequest.requestedCheckOutAt) attendance.checkOutAt = correctionRequest.requestedCheckOutAt;
       if (correctionRequest.requestedBreakMinutes > 0) applyBreakTotal(attendance, correctionRequest.requestedBreakMinutes);
+      if (attendance.checkInAt && attendance.checkOutAt && new Date(attendance.checkOutAt) <= new Date(attendance.checkInAt)) {
+        throw new ApiError(400, 'INVALID_TIMES', 'The requested times do not fit the recorded ones: the check-out would be before the check-in. Reject it and ask for both times.');
+      }
       attendance.status = attendance.checkOutAt ? 'CHECKED_OUT' : 'CHECKED_IN';
       attendance.isManualEntry = true;
       attendance.isCorrection = true;
@@ -2252,6 +2362,9 @@ const reviewStaffCorrection = asyncHandler(async (request, response) => {
       if (typeof attendance.save === 'function') {
         await attendance.save();
       }
+      await settleExceptions({
+        organisationId: request.auth.organisationId, userId: attendance.userId, businessDate: attendance.businessDate,
+      });
       await flagPayrollRecalculationRequired(
         request.auth.organisationId,
         attendance.cafeId,
@@ -2299,14 +2412,47 @@ const reviewStaffCorrection = asyncHandler(async (request, response) => {
 // 16. POST /api/v1/attendance/attestation
 const recordStaffAttestation = asyncHandler(async (request, response) => {
   const { organisationId, userId } = request.auth;
-  const { month, decision = 'CONFIRM_REVIEWED', remarks = '' } = request.body || {};
+  const { decision = 'CONFIRM_REVIEWED', remarks = '' } = request.body || {};
+  const month = request.body?.month || getIstBusinessDate().slice(0, 7);
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) {
+    throw new ApiError(400, 'INVALID_MONTH', 'Month must look like 2027-01.');
+  }
+
+  const mongoose = require('mongoose');
+  if (mongoose.connection?.readyState === 1) {
+    if (decision === 'CONFIRM_REVIEWED') {
+      await Attendance.updateMany(
+        { organisationId, userId, businessDate: { $gte: `${month}-01`, $lte: `${month}-31` } },
+        { $set: { isEmployeeAttested: true, attestedAt: new Date() } }
+      );
+    } else {
+      const cafeId = request.auth.primaryCafeId || request.auth.assignedCafeIds?.[0] || null;
+      const [employee, managers] = await Promise.all([
+        User.findOne({ organisationId, userId }).select('name').lean(),
+        listCafeManagerIds({ organisationId, cafeId }),
+      ]);
+      await notifyStaff({
+        organisationId,
+        cafeId,
+        userIds: managers,
+        eventType: 'ATTENDANCE_DISCREPANCY_REPORTED',
+        title: 'Attendance problem reported',
+        message: `${employee?.name || userId} says the attendance for ${month} is not right: ${String(remarks).trim().slice(0, 300) || 'no details given'}`,
+        deepLink: '#attendance',
+        sourceModule: 'ATTENDANCE',
+        sourceEntityType: 'AttendancePeriod',
+        sourceEntityId: `PER-${month}`,
+        actorUserId: userId,
+      });
+    }
+  }
 
   await recordRequestAudit({
     request,
     module: 'ATTENDANCE',
     action: 'STAFF_PERIOD_ATTESTATION',
     entityType: 'AttendancePeriod',
-    entityId: `PER-${month || getIstBusinessDate().slice(0, 7)}`,
+    entityId: `PER-${month}`,
     metadata: { userId, month, decision, remarks },
   });
 
@@ -2317,7 +2463,7 @@ const recordStaffAttestation = asyncHandler(async (request, response) => {
       : 'Discrepancy reported for administrative review.',
     data: {
       userId,
-      month: month || getIstBusinessDate().slice(0, 7),
+      month,
       decision,
       attestedAt: new Date().toISOString(),
     },
@@ -2397,6 +2543,12 @@ const getExceptionList = asyncHandler(async (request, response) => {
     filter.cafeId = { $in: request.auth.assignedCafeIds || [] };
   }
 
+  await refreshExceptions({
+    organisationId,
+    cafeIds: filter.cafeId ? filter.cafeId.$in || [filter.cafeId] : null,
+    month: request.query.month || null,
+  });
+
   if (request.query.status) filter.status = request.query.status.toUpperCase();
   else filter.status = { $in: ['OPEN', 'UNDER_REVIEW'] };
 
@@ -2425,7 +2577,7 @@ const getExceptionList = asyncHandler(async (request, response) => {
 
 // EXC-2. POST /api/v1/attendance/exceptions/:exceptionId/resolve
 const resolveException = asyncHandler(async (request, response) => {
-  if (!['MASTER', 'OWNER', 'CAFE_ADMIN'].includes(request.auth.role)) {
+  if (!['MASTER', 'CAFE_ADMIN'].includes(request.auth.role)) {
     throw new ApiError(403, 'PERMISSION_DENIED', 'Insufficient permissions to resolve attendance exceptions.');
   }
 
@@ -2528,9 +2680,10 @@ const verifyScannedQr = asyncHandler(async (request, response) => {
       primaryCafeId,
     ].filter(Boolean),
     employeeRole: role,
+    userId: request.auth.userId,
   });
 
-  const cafe = await Cafe.findOne({ cafeId: result.resolvedCafeId }).lean();
+  const cafe = await Cafe.findOne({ cafeId: result.resolvedCafeId, organisationId }).lean();
 
   return response.status(200).json({
     success: true,
@@ -2540,6 +2693,12 @@ const verifyScannedQr = asyncHandler(async (request, response) => {
       cafeId: result.resolvedCafeId,
       cafeName: cafe?.name || result.resolvedCafeId,
       expiresAt: result.expiresAt,
+      ...attendanceQrService.issuePunchPass({
+        userId: request.auth.userId,
+        organisationId,
+        cafeId: result.resolvedCafeId,
+        challengeId: result.challengeId,
+      }),
     },
     correlationId: request.correlationId || null,
   });
@@ -2794,14 +2953,7 @@ const getEvidenceMedia = asyncHandler(async (request, response) => {
   // Fetch image bytes
   const buffer = await defaultStorageService.readObjectBuffer({ fileKey: privateFile.fileKey || privateFile.storagePath });
   if (!buffer) {
-    // Fallback: 1x1 png image buffer for in-memory unit tests
-    const fallbackBuffer = Buffer.from(
-      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-      'base64'
-    );
-    response.setHeader('Content-Type', privateFile.mimeType || 'image/png');
-    response.setHeader('Cache-Control', 'private, no-cache, no-store, must-revalidate');
-    return response.status(200).send(fallbackBuffer);
+    throw new ApiError(404, 'PHOTO_NOT_STORED', 'This photo is no longer in storage.');
   }
 
   response.setHeader('Content-Type', privateFile.mimeType || 'image/jpeg');
@@ -2831,7 +2983,7 @@ const getAttendanceEvidenceRecord = asyncHandler(async (request, response) => {
     throw new ApiError(403, 'FORBIDDEN', 'Access denied to other employees attendance records.');
   }
 
-  if (role === 'CAFE_ADMIN') {
+  if (['CAFE_ADMIN', 'OWNER'].includes(role)) {
     const allowedCafes = new Set([
       ...(assignedCafeIds || []),
       assignedCafeId,
@@ -2876,8 +3028,8 @@ const getAttendanceEvidenceRecord = asyncHandler(async (request, response) => {
       checkIn: {
         time: attendance.checkInAt,
         selfieMediaId: checkInEvidence?.selfieMediaId || attendance.selfieFileId,
-        qrVerified: checkInEvidence?.qrVerified ?? Boolean(attendance.checkInAt),
-        geofenceVerified: checkInEvidence?.geofenceVerified ?? true,
+        qrVerified: checkInEvidence?.qrVerified ?? false,
+        geofenceVerified: checkInEvidence?.geofenceVerified ?? false,
         distanceMeters: isManagement ? checkInEvidence?.distanceMeters ?? null : null,
         accuracyMeters: isManagement ? checkInEvidence?.accuracyMeters ?? null : null,
         serverTimestamp: checkInEvidence?.serverTimestamp || attendance.checkInAt,
@@ -2885,8 +3037,8 @@ const getAttendanceEvidenceRecord = asyncHandler(async (request, response) => {
       checkOut: attendance.checkOutAt ? {
         time: attendance.checkOutAt,
         selfieMediaId: checkOutEvidence?.selfieMediaId || null,
-        qrVerified: checkOutEvidence?.qrVerified ?? true,
-        geofenceVerified: checkOutEvidence?.geofenceVerified ?? true,
+        qrVerified: checkOutEvidence?.qrVerified ?? false,
+        geofenceVerified: checkOutEvidence?.geofenceVerified ?? false,
         distanceMeters: isManagement ? checkOutEvidence?.distanceMeters ?? null : null,
         accuracyMeters: isManagement ? checkOutEvidence?.accuracyMeters ?? null : null,
         serverTimestamp: checkOutEvidence?.serverTimestamp || attendance.checkOutAt,
@@ -2899,6 +3051,7 @@ const getAttendanceEvidenceRecord = asyncHandler(async (request, response) => {
 });
 
 module.exports = {
+  isForgottenSession,
   getAttendanceOverview,
   getLiveAttendance,
   recordMasterManualAttendance,

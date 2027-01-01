@@ -73,13 +73,44 @@ const SENTINEL_NOT_CONFIGURED = 'NOT_CONFIGURED';
 const SENTINEL_UNAVAILABLE = 'UNAVAILABLE';
 const ACTIVE_EMPLOYMENT_STATUSES = ['ACTIVE', 'PROBATION', 'NOTICE_PERIOD'];
 
+/** Minutes after midnight on the India clock, whatever the server's own time zone is. */
+function indiaMinuteOfDay(date) {
+  return Math.floor((date.getTime() + 330 * 60000) / 60000) % 1440;
+}
+
+const indiaToday = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+const round1 = (value) => Number(value.toFixed(1));
+const share = (part, whole) => (whole > 0 ? round1((part / whole) * 100) : 0);
+
+// The masters and vendors hold accounts but do not work shifts.
+const NOT_STAFF_ROLES = ['MASTER', 'OWNER', 'VENDOR'];
+const PRESENT_STATUSES = ['CHECKED_IN', 'ON_BREAK', 'CHECKED_OUT', 'MANUALLY_CORRECTED', 'HALF_DAY'];
+
+/** Rows for a headcount table: active, inactive and share of all active people. */
+function headcountRows(people, activePeople, keysOf, label) {
+  const rows = new Map();
+  const add = (person, field) => {
+    for (const key of keysOf(person)) {
+      const row = rows.get(key) || { [label]: key, headcount: 0, activeHeadcount: 0, inactiveHeadcount: 0 };
+      row.headcount++;
+      row[field]++;
+      rows.set(key, row);
+    }
+  };
+  const active = new Set(activePeople);
+  for (const person of people) add(person, active.has(person) ? 'activeHeadcount' : 'inactiveHeadcount');
+  return [...rows.values()]
+    .map((row) => ({ ...row, sharePercent: share(row.activeHeadcount, activePeople.length) }))
+    .sort((a, b) => b.headcount - a.headcount);
+}
+
 function isLateArrival(punchTime, shiftStartTime, graceMinutes = 15) {
   if (!punchTime || !shiftStartTime) return { isLate: false, lateMinutes: 0 };
   const d = new Date(punchTime);
   if (isNaN(d.getTime())) return { isLate: false, lateMinutes: 0 };
 
   const [sH, sM] = shiftStartTime.split(':').map(Number);
-  const punchMin = d.getHours() * 60 + d.getMinutes();
+  const punchMin = indiaMinuteOfDay(d);
   const shiftStartMin = sH * 60 + (sM || 0);
   const lateMin = punchMin - shiftStartMin;
 
@@ -95,7 +126,7 @@ function isEarlyDeparture(punchTime, shiftEndTime) {
   if (isNaN(d.getTime())) return { isEarly: false, earlyMinutes: 0 };
 
   const [eH, eM] = shiftEndTime.split(':').map(Number);
-  const punchMin = d.getHours() * 60 + d.getMinutes();
+  const punchMin = indiaMinuteOfDay(d);
   const shiftEndMin = eH * 60 + (eM || 0);
 
   if (punchMin < shiftEndMin) {
@@ -163,6 +194,7 @@ async function calculateWorkforceMetrics({
 
   // Filter users by cafe scope if provided
   const scopedUsers = allUsers.filter(u => {
+    if (u.role === 'VENDOR') return false;
     if (!cafes) return true;
     const pCafe = u.primaryCafeId ? u.primaryCafeId.trim().toUpperCase() : null;
     const aCafes = Array.isArray(u.assignedCafeIds) ? u.assignedCafeIds.map(c => c.trim().toUpperCase()) : [];
@@ -226,7 +258,14 @@ async function calculateWorkforceMetrics({
       }
     }
   }
-  const headcountByCafe = Object.values(cafeHeadcountMap);
+  const cafesOf = (u) => {
+    const ids = [...new Set([u.primaryCafeId, ...(u.assignedCafeIds || [])].filter(Boolean).map((id) => id.trim().toUpperCase()))];
+    const inScope = cafes ? ids.filter((id) => cafes.includes(id)) : ids;
+    return inScope.length || cafes ? inScope : ['UNASSIGNED'];
+  };
+  const headcountByCafe = headcountRows(scopedUsers, activeEmployees, cafesOf, 'cafeId')
+    .map((row) => ({ uniqueEmployees: 0, totalAssignments: 0, primaryCount: 0, ...cafeHeadcountMap[row.cafeId], ...row }));
+  const headcountByRole = headcountRows(scopedUsers, activeEmployees, (u) => [u.role || 'STAFF'], 'role');
 
   // Headcount by Auth Role
   const roleDistribution = { MASTER: 0, OWNER: 0, CAFE_ADMIN: 0, STAFF: 0 };
@@ -290,6 +329,8 @@ async function calculateWorkforceMetrics({
   const scheduledEmployeesSet = new Set();
   const scheduledHoursByCafe = {};
   const scheduledHoursByDay = {};
+  const endedShifts = [];
+  const now = Date.now();
 
   for (const roster of rawRosters) {
     const rCafe = roster.cafeId || 'CAFE-01';
@@ -303,6 +344,10 @@ async function calculateWorkforceMetrics({
       totalScheduledMinutes += durMin;
       scheduledShiftsCount++;
       scheduledEmployeesSet.add(a.userId);
+
+      const endsNextDay = a.startTime && a.endTime && a.endTime <= a.startTime;
+      const endsAt = new Date(`${a.date}T${a.endTime || '23:59'}:00+05:30`).getTime() + (endsNextDay ? 86400000 : 0);
+      if (endsAt < now) endedShifts.push({ userId: a.userId, date: a.date, cafeId: rCafe });
 
       scheduledHoursByCafe[rCafe] = (scheduledHoursByCafe[rCafe] || 0) + (durMin / 60);
       scheduledHoursByDay[a.date] = (scheduledHoursByDay[a.date] || 0) + (durMin / 60);
@@ -353,6 +398,24 @@ async function calculateWorkforceMetrics({
   let missedPunchCount = 0;
   let missingClockOutCount = 0;
   let missingClockInCount = 0;
+  let presentOnTimeCount = 0;
+  let pendingOvertimeMinutes = 0;
+  const employeeRows = new Map();
+  const rowFor = (userId, cafeId) => {
+    const key = `${userId}|${cafeId}`;
+    if (!employeeRows.has(key)) {
+      employeeRows.set(key, {
+        userId, employeeName: allUsers.find((u) => u.userId === userId)?.name || `Staff ${userId}`, cafeId,
+        daysPresent: 0, daysLate: 0, lateMinutes: 0, daysAbsent: 0, daysOnLeave: 0, missingCheckOuts: 0,
+        workedMinutes: 0, approvedOvertimeMinutes: 0, pendingOvertimeMinutes: 0,
+      });
+    }
+    return employeeRows.get(key);
+  };
+  const today = indiaToday();
+  // A shift that is still running is not a missing check-out.
+  const lacksCheckOut = (att) => Boolean(att.checkInAt && !att.checkOutAt)
+    && (!att.businessDate || att.businessDate < today || att.status === 'MISSED_PUNCH');
 
   const workedEmployeesSet = new Set();
   const actualHoursByCafe = {};
@@ -368,7 +431,7 @@ async function calculateWorkforceMetrics({
     const aDate = att.businessDate;
 
     // Incomplete punch detection
-    if (att.checkInAt && !att.checkOutAt) {
+    if (lacksCheckOut(att)) {
       missingClockOutCount++;
     }
     if (!att.checkInAt && att.checkOutAt) {
@@ -393,16 +456,21 @@ async function calculateWorkforceMetrics({
         : 0
     );
 
-    if (workedMin > 0 || ['CHECKED_IN', 'CHECKED_OUT', 'MANUALLY_CORRECTED', 'HALF_DAY'].includes(att.status)) {
+    if (workedMin > 0 || PRESENT_STATUSES.includes(att.status)) {
       presentCount++;
+      if (!att.isLate && !(att.lateMinutes > 0)) presentOnTimeCount++;
       workedEmployeesSet.add(att.userId);
     }
 
     actualWorkedMinutes += workedMin;
     regularMinutesTotal += (att.regularMinutes || workedMin);
 
-    const otMin = att.approvedOvertimeMinutes || att.overtimeMinutes || 0;
-    overtimeMinutesTotal += (att.overtimeMinutes || 0);
+    const decided = ['APPROVED_BY_PRIMARY', 'REJECTED'].includes(att.overtimeStatus);
+    const waiting = decided ? 0 : Math.max(0, (att.detectedOvertimeMinutes || 0) - (att.approvedOvertimeMinutes || 0));
+    pendingOvertimeMinutes += waiting;
+    // Records made before overtime approval existed only carry the total.
+    const otMin = att.overtimeStatus ? (att.approvedOvertimeMinutes || 0) : (att.approvedOvertimeMinutes || att.overtimeMinutes || 0);
+    overtimeMinutesTotal += otMin;
     approvedOvertimeMinutesTotal += otMin;
 
     breakMinutesTotal += (att.breakMinutes || 0);
@@ -422,6 +490,15 @@ async function calculateWorkforceMetrics({
 
     // Café & Daily distributions
     const workedHours = workedMin / 60;
+    const person = rowFor(att.userId, aCafe);
+    if (workedMin > 0 || PRESENT_STATUSES.includes(att.status)) person.daysPresent++;
+    if (att.isLate) { person.daysLate++; person.lateMinutes += att.lateMinutes || 0; }
+    if (att.status === 'ABSENT') person.daysAbsent++;
+    if (att.status === 'ON_LEAVE') person.daysOnLeave++;
+    if (lacksCheckOut(att)) person.missingCheckOuts++;
+    person.workedMinutes += workedMin;
+    person.approvedOvertimeMinutes += otMin;
+    person.pendingOvertimeMinutes += waiting;
     actualHoursByCafe[aCafe] = (actualHoursByCafe[aCafe] || 0) + workedHours;
     actualHoursByDay[aDate] = (actualHoursByDay[aDate] || 0) + workedHours;
 
@@ -448,6 +525,12 @@ async function calculateWorkforceMetrics({
       }
     }
   }
+
+  // Rostered people without any record, once their shift is over.
+  const recordedDays = new Set(rawAttendance.map((att) => `${att.userId}|${att.businessDate}`));
+  const noShows = endedShifts.filter((entry) => !recordedDays.has(`${entry.userId}|${entry.date}`));
+  noShowCount = noShows.length + absentCount;
+  for (const entry of noShows) rowFor(entry.userId, entry.cafeId).daysAbsent++;
 
   // If no rosters were seeded, fallback scheduled hours from Attendance.scheduledDurationMinutes / scheduledStart/End
   if (scheduledShiftsCount === 0 && rawAttendance.length > 0) {
@@ -477,7 +560,7 @@ async function calculateWorkforceMetrics({
 
   // Attendance Rate: Fulfilled Shifts / Scheduled Shifts
   const attendanceRatePct = scheduledShiftsCount > 0
-    ? Number(((presentCount / scheduledShiftsCount) * 100).toFixed(1))
+    ? Math.min(100, round1((presentCount / scheduledShiftsCount) * 100))
     : (rawAttendance.length > 0 ? 100.0 : 0.0);
 
   // Break statistics
@@ -532,6 +615,7 @@ async function calculateWorkforceMetrics({
   let historicalRoleSnapshotCount = 0;
   let missingRoleSnapshotCount = 0;
   const payrollByCafeMap = {};
+  const payrollPeopleByCafe = {};
   const payrollByRoleMap = {};
 
   if (!isDbConnected) {
@@ -578,6 +662,7 @@ async function calculateWorkforceMetrics({
         }
         const cId = pr.cafeId || 'CAFE-01';
         payrollByCafeMap[cId] = (payrollByCafeMap[cId] || 0) + val;
+        payrollPeopleByCafe[cId] = Math.max(payrollPeopleByCafe[cId] || 0, pr.employeeCount || 0);
       }
     } else {
       // Step 5B: Payslip Fallback (Only if PayrollRun returned 0 records and DB is connected)
@@ -621,6 +706,8 @@ async function calculateWorkforceMetrics({
         for (const ps of rawPayslips) {
           // Strict Gross Pay extraction: NET PAY MUST NEVER SUBSTITUTE FOR GROSS PAYROLL
           const hasGross = Number.isFinite(ps.earnings?.grossPayPaise) && ps.earnings.grossPayPaise >= 0;
+          const paidCafe = ps.cafeId || 'CAFE-01';
+          (payrollPeopleByCafe[paidCafe] ||= new Set()).add(ps.employeeUserId);
           if (hasGross) {
             validGrossPayslipCount++;
             const rawGross = ps.earnings.grossPayPaise;
@@ -683,6 +770,7 @@ async function calculateWorkforceMetrics({
   // Payroll by Café breakdown
   const payrollByCafe = Object.entries(payrollByCafeMap).map(([cId, amountPaise]) => ({
     cafeId: cId,
+    employeeCount: payrollPeopleByCafe[cId]?.size ?? payrollPeopleByCafe[cId] ?? 0,
     grossPayrollPaise: amountPaise,
     grossPayroll: Number((amountPaise / 100).toFixed(2)),
     sharePercent: (grossPayrollPaise && grossPayrollPaise > 0) ? Number(((amountPaise / grossPayrollPaise) * 100).toFixed(1)) : 0,
@@ -812,7 +900,7 @@ async function calculateWorkforceMetrics({
       if (dateFrom && dateTo) {
         excMatch.businessDate = dateFrom === dateTo ? dateFrom : { $gte: dateFrom, $lte: dateTo };
       }
-      rawExceptions = await AttendanceException.find(excMatch).limit(50).lean();
+      rawExceptions = await AttendanceException.find(excMatch).lean();
     } catch (_) {
       rawExceptions = [];
     }
@@ -836,7 +924,7 @@ async function calculateWorkforceMetrics({
 
   // Synthesize factual attendance anomalies if not already logged
   for (const att of rawAttendance) {
-    if (att.checkInAt && !att.checkOutAt) {
+    if (lacksCheckOut(att)) {
       const matchedUser = allUsers.find(u => u.userId === att.userId);
       const exists = exceptions.some(e => e.employeeUserId === att.userId && e.businessDate === att.businessDate && e.type === 'MISSED_PUNCH');
       if (!exists) {
@@ -874,8 +962,24 @@ async function calculateWorkforceMetrics({
     }
   }
 
+  for (const entry of noShows) {
+    exceptions.push({
+      exceptionId: `SYN-ABSENT-${entry.userId}-${entry.date}`,
+      employeeUserId: entry.userId,
+      employeeName: allUsers.find(u => u.userId === entry.userId)?.name || `Staff ${entry.userId}`,
+      cafe: entry.cafeId,
+      businessDate: entry.date,
+      type: 'UNEXPECTED_ABSENCE',
+      severity: 'HIGH',
+      status: 'OPEN',
+      description: 'On the published roster, but there is no attendance for the day.',
+      minutes: 0,
+    });
+  }
+
   // Detect unassigned active employees (Compliance exception)
   for (const u of activeEmployees) {
+    if (NOT_STAFF_ROLES.includes(u.role)) continue;
     const hasPrimary = Boolean(u.primaryCafeId);
     const hasAssigned = Array.isArray(u.assignedCafeIds) && u.assignedCafeIds.length > 0;
     if (!hasPrimary && !hasAssigned) {
@@ -981,10 +1085,14 @@ async function calculateWorkforceMetrics({
     overallEmployeeScoreNotice: 'NOT_CONFIGURED',
   };
 
+  // A role or café with one person would show that person's wage.
+  const wagesHidden = Boolean(userRole && !['MASTER', 'OWNER'].includes(userRole));
+  const hideWages = (rows) => (wagesHidden ? rows.map((row) => ({ ...row, grossPayroll: null, grossPayrollPaise: null })) : rows);
+
   return {
     workforceMetrics,
     headcountByCafe,
-    headcountByRole: roleDistribution,
+    headcountByRole,
     roleDistribution,
     designationDistribution,
     departmentDistribution,
@@ -997,11 +1105,12 @@ async function calculateWorkforceMetrics({
       actualHoursWorked,
       varianceHours,
       variancePct,
-      byCafe: Object.entries(scheduledHoursByCafe).map(([cId, sH]) => ({
+      byCafe: Object.entries({ ...Object.fromEntries(Object.keys(actualHoursByCafe).map((id) => [id, 0])), ...scheduledHoursByCafe }).map(([cId, sH]) => ({
         cafeId: cId,
         scheduledHours: Number(sH.toFixed(2)),
         actualHoursWorked: Number((actualHoursByCafe[cId] || 0).toFixed(2)),
         varianceHours: Number(((actualHoursByCafe[cId] || 0) - sH).toFixed(2)),
+        rosterCompliancePct: sH > 0 ? Math.min(100, share(actualHoursByCafe[cId] || 0, sH)) : null,
       })),
       byDay: Object.entries(scheduledHoursByDay).map(([dStr, sH]) => ({
         date: dStr,
@@ -1021,12 +1130,22 @@ async function calculateWorkforceMetrics({
       attendanceRatePct,
       heatmap: attendanceHeatmap,
       leaveByType,
+      leaveBreakdown: Object.entries(leaveByType).map(([leaveType, daysApproved]) => ({ leaveType, daysApproved })),
+      totalScheduledShifts: scheduledShiftsCount,
+      actualWorkedShifts: presentCount,
+      presentOnTimeCount,
+      byEmployee: [...employeeRows.values()].sort((a, b) => a.employeeName.localeCompare(b.employeeName)),
+      lateArrivalCount: lateCount,
+      onTimeRatePct: share(presentOnTimeCount, presentCount),
+      incompletePunchesCount: missingClockOutCount + missingClockInCount,
+      avgDailyWorkedHours: presentCount > 0 ? round1(actualHoursWorked / presentCount) : 0,
       totalLeaveDays,
     },
     overtime: {
       overtimeHours,
       totalOvertimeHours: overtimeHours,
       approvedOvertimeHours,
+      pendingOvertimeHours: Number((pendingOvertimeMinutes / 60).toFixed(2)),
       unapprovedOvertimeHours: 0,
       policy: 'Unapproved overtime is never generated or recognized.',
       overtimeIncidenceRatePct: actualHoursWorked > 0 ? Number(((overtimeHours / actualHoursWorked) * 100).toFixed(1)) : 0,
@@ -1050,8 +1169,8 @@ async function calculateWorkforceMetrics({
       baseSalaryTotal: Boolean(userRole && !['MASTER', 'OWNER'].includes(userRole)) ? null : grossPayrollRupees,
       netPayTotal: Boolean(userRole && !['MASTER', 'OWNER'].includes(userRole)) ? null : (netPayPaiseTotal > 0 ? Number((netPayPaiseTotal / 100).toFixed(2)) : (grossPayrollPaise === 0 ? 0.0 : null)),
       netPayPaise: Boolean(userRole && !['MASTER', 'OWNER'].includes(userRole)) ? null : netPayPaiseTotal,
-      byCafe: payrollByCafe,
-      byRole: payrollByRole,
+      byCafe: hideWages(payrollByCafe),
+      byRole: hideWages(payrollByRole),
       byCafeBasis: payrollSource === 'AUTHORITATIVE_PAYROLL_RUN' ? 'AUTHORITATIVE_PAYROLL_RUN_CAFE' : (payrollByCafe.length > 0 ? 'PAYSLIP_ISSUING_CAFE' : 'UNAVAILABLE'),
       byRoleBasis,
       byRoleAvailability,

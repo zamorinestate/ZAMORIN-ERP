@@ -93,8 +93,8 @@ async function reconcileAttendanceForDate({ organisationId, userId, cafeId, busi
       });
     }
     // Check for MISSED_PUNCH (checked in but no check-out and it's past the day)
-    if (attendance.status === 'CHECKED_IN' && !attendance.checkOutAt) {
-      const today = new Date().toISOString().slice(0, 10);
+    if (['CHECKED_IN', 'ON_BREAK'].includes(attendance.status) && !attendance.checkOutAt) {
+      const today = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10); // India date
       if (businessDate < today) {
         await _upsertException({
           organisationId,
@@ -165,7 +165,7 @@ async function reconcileAttendanceForDate({ organisationId, userId, cafeId, busi
         organisationId,
         cafeId,
         weekStartDate,
-        status: 'PUBLISHED',
+        status: { $in: ['PUBLISHED', 'LOCKED'] },
       }).lean()
     : null;
 

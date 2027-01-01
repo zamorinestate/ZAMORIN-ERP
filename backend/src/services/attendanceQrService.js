@@ -19,6 +19,34 @@ const QR_SIGNING_SECRET =
   process.env.QR_SIGNING_SECRET ||
   (process.env.NODE_ENV === 'production' ? null : 'zamorin_qr_master_signing_secret_key_2026_dsec');
 
+// How long a person has to finish the location check and photo after scanning.
+const PUNCH_PASS_SECONDS = 5 * 60;
+const PUNCH_PASS_PREFIX = 'ZAM_PASS_';
+
+/** Secret for the compact QR text. Never a value that is published in the source code of a live server. */
+function compactTokenSecret() {
+  const secret = process.env.ATTENDANCE_QR_SECRET || QR_SIGNING_SECRET;
+  if (!secret) {
+    throw new ApiError(500, 'QR_SIGNING_SECRET_NOT_CONFIGURED', 'QR_SIGNING_SECRET must be configured.');
+  }
+  return secret;
+}
+
+function sameText(a, b) {
+  const left = Buffer.from(String(a || ''));
+  const right = Buffer.from(String(b || ''));
+  return left.length === right.length && crypto.timingSafeEqual(left, right);
+}
+
+/** Staff may only punch at a café they are assigned to. */
+function ensureStaffAssigned(role, assignedCafes, cafeId) {
+  if (role !== 'STAFF') return;
+  const allowed = (assignedCafes || []).map((id) => String(id).toUpperCase());
+  if (!allowed.includes(String(cafeId).toUpperCase())) {
+    throw new ApiError(403, 'CROSS_CAFE_UNAUTHORIZED', 'You are not assigned to check in at this café.');
+  }
+}
+
 function calculateDistanceMetres(lat1, lon1, lat2, lon2) {
   const R = 6371000; // Earth radius in metres
   const toRad = (deg) => (deg * Math.PI) / 180;
@@ -223,11 +251,10 @@ class AttendanceQrService {
       sig: challenge.signature,
     };
 
-    const secret = process.env.ATTENDANCE_QR_SECRET || 'zamorin-attendance-presence-secret-salt-2026';
     const expiresAtSec = Math.floor(challenge.expiresAt.getTime() / 1000);
     const issuedAtSec = Math.floor(challenge.issuedAt.getTime() / 1000);
     const dotPayload = `${challenge.challengeId}.${challenge.organisationId}.${challenge.cafeId}.${issuedAtSec}.${expiresAtSec}`;
-    const dotSig = crypto.createHmac('sha256', secret).update(dotPayload).digest('hex');
+    const dotSig = crypto.createHmac('sha256', compactTokenSecret()).update(dotPayload).digest('hex');
     const dotToken = `${challenge.challengeId}.${challenge.organisationId}.${challenge.cafeId}.${expiresAtSec}.${dotSig}`;
 
     return {
@@ -249,46 +276,78 @@ class AttendanceQrService {
   }
 
   /**
+   * The QR changes every 45 seconds, but the location check and the photo come after the scan.
+   * A successful scan therefore gives that one person a pass to finish within a few minutes.
+   */
+  issuePunchPass({ userId, organisationId, cafeId, challengeId }) {
+    const expiresAt = Date.now() + PUNCH_PASS_SECONDS * 1000;
+    const data = Buffer.from(JSON.stringify({ userId, organisationId, cafeId, challengeId, expiresAt })).toString('base64url');
+    const signature = crypto.createHmac('sha256', compactTokenSecret()).update(`pass.${data}`).digest('hex');
+    return { punchToken: `${PUNCH_PASS_PREFIX}${data}.${signature}`, punchTokenExpiresAt: new Date(expiresAt) };
+  }
+
+  readPunchPass(token, { userId, employeeOrgId, employeeAssignedCafes, employeeRole }) {
+    const [data = '', signature = ''] = token.slice(PUNCH_PASS_PREFIX.length).split('.');
+    const expected = crypto.createHmac('sha256', compactTokenSecret()).update(`pass.${data}`).digest('hex');
+    if (!sameText(signature, expected)) {
+      throw new ApiError(403, 'INVALID_CHALLENGE_SIGNATURE', 'This code is not valid. Scan the café QR again.');
+    }
+    const pass = JSON.parse(Buffer.from(data, 'base64url').toString('utf8'));
+    if (!userId || pass.userId !== userId || pass.organisationId !== employeeOrgId) {
+      throw new ApiError(403, 'SCAN_BELONGS_TO_SOMEONE_ELSE', 'This scan belongs to another person. Scan the café QR yourself.');
+    }
+    if (Date.now() > pass.expiresAt) {
+      throw new ApiError(403, 'EXPIRED_ATTENDANCE_QR', 'Too much time passed since you scanned. Scan the café QR again.');
+    }
+    ensureStaffAssigned(employeeRole, employeeAssignedCafes, pass.cafeId);
+    return {
+      valid: true,
+      verified: true,
+      challenge: { challengeId: pass.challengeId, cafeId: pass.cafeId, organisationId: pass.organisationId },
+      challengeId: pass.challengeId,
+      resolvedCafeId: pass.cafeId,
+      cafeId: pass.cafeId,
+      organisationId: pass.organisationId,
+      expiresAt: new Date(pass.expiresAt),
+    };
+  }
+
+  /**
    * Validates a scanned QR token and resolves the authoritative organisationId and cafeId.
    */
-  async validateChallengeToken(qrToken, { employeeOrgId, employeeAssignedCafes = [], employeeRole = 'STAFF', isPrimaryMaster = false } = {}) {
+  async validateChallengeToken(qrToken, { employeeOrgId, employeeAssignedCafes = [], employeeRole = 'STAFF', userId = null } = {}) {
     if (!qrToken) {
-      throw new ApiError(400, 'QR_TOKEN_REQUIRED', 'Attendance QR token is required.');
+      throw new ApiError(400, 'QR_TOKEN_REQUIRED', 'Scan the café QR code first.');
     }
 
     const trimmedToken = typeof qrToken === 'string' ? qrToken.trim() : '';
+
+    if (trimmedToken.startsWith(PUNCH_PASS_PREFIX)) {
+      return this.readPunchPass(trimmedToken, { userId, employeeOrgId, employeeAssignedCafes, employeeRole });
+    }
 
     // Branch 0: Opaque High-Entropy Token (ZAM_ATT_<hex>)
     // Privacy-hardened architecture: Does not expose organisationId, cafeId, or DB identifiers in QR payload
     if (trimmedToken.startsWith('ZAM_ATT_')) {
       const challenge = await AttendanceQrChallenge.findOne({ opaqueToken: trimmedToken });
       if (!challenge || challenge.isRevoked) {
-        throw new ApiError(404, 'QR_CHALLENGE_NOT_FOUND', 'Attendance QR challenge not found or revoked.');
+        throw new ApiError(404, 'QR_CHALLENGE_NOT_FOUND', 'This is not a current attendance code. Scan the code on the café screen.');
       }
 
       if (Date.now() > new Date(challenge.expiresAt).getTime()) {
-        throw new ApiError(403, 'EXPIRED_ATTENDANCE_QR', 'Attendance QR token has expired. Please scan the latest rotating QR.');
+        throw new ApiError(403, 'EXPIRED_ATTENDANCE_QR', 'This code is out of date. Scan the code now on the café screen.');
       }
 
       if (challenge.purpose && challenge.purpose !== 'ATTENDANCE_PUNCH') {
-        throw new ApiError(403, 'INVALID_CHALLENGE_PURPOSE', 'Invalid challenge purpose.');
+        throw new ApiError(403, 'INVALID_CHALLENGE_PURPOSE', 'This code is not for attendance.');
       }
 
       if (employeeOrgId && challenge.organisationId !== String(employeeOrgId).toUpperCase()) {
-        throw new ApiError(403, 'ORGANISATION_MISMATCH', 'Attendance QR belongs to a different organisation.');
+        throw new ApiError(403, 'ORGANISATION_MISMATCH', 'This code belongs to another company.');
       }
 
       const resolvedCafeId = challenge.cafeId;
-      if (employeeRole === 'STAFF' && !isPrimaryMaster) {
-        if (Array.isArray(employeeAssignedCafes) && employeeAssignedCafes.length > 0) {
-          const cafeAllowed = employeeAssignedCafes
-            .map((c) => String(c).toUpperCase())
-            .includes(String(resolvedCafeId).toUpperCase());
-          if (!cafeAllowed) {
-            throw new ApiError(403, 'CROSS_CAFE_UNAUTHORIZED', 'You are not assigned to check in at this café.');
-          }
-        }
-      }
+      ensureStaffAssigned(employeeRole, employeeAssignedCafes, resolvedCafeId);
 
       return {
         valid: true,
@@ -304,77 +363,48 @@ class AttendanceQrService {
       };
     }
 
-    const secret = process.env.ATTENDANCE_QR_SECRET || 'zamorin-attendance-presence-secret-salt-2026';
-
     // Branch A: Dot-separated compact token (challengeId.orgId.cafeId.expiresAt.signature)
     if (typeof qrToken === 'string' && !qrToken.trim().startsWith('{')) {
       const parts = qrToken.split('.');
       if (parts.length !== 5) {
-        throw new ApiError(400, 'INVALID_CHALLENGE_FORMAT', 'Attendance QR token format is invalid.');
+        throw new ApiError(400, 'INVALID_CHALLENGE_FORMAT', 'This is not an attendance code.');
       }
 
       const [tokenCid, tokenOrgId, tokenCafeId, tokenExp, tokenSig] = parts;
       const expSec = Number(tokenExp);
       if (isNaN(expSec)) {
-        throw new ApiError(400, 'INVALID_CHALLENGE_FORMAT', 'Attendance QR expiration timestamp is invalid.');
+        throw new ApiError(400, 'INVALID_CHALLENGE_FORMAT', 'This is not an attendance code.');
       }
 
       if (Date.now() > expSec * 1000) {
-        throw new ApiError(403, 'EXPIRED_ATTENDANCE_QR', 'Attendance QR token has expired. Please scan the latest rotating QR.');
+        throw new ApiError(403, 'EXPIRED_ATTENDANCE_QR', 'This code is out of date. Scan the code now on the café screen.');
       }
 
+      // Only a code that this server issued and still holds can be accepted.
       const challenge = await AttendanceQrChallenge.findOne({ challengeId: tokenCid });
-      if (challenge && challenge.isRevoked) {
-        throw new ApiError(404, 'QR_CHALLENGE_NOT_FOUND', 'Attendance QR challenge revoked.');
+      if (!challenge || challenge.isRevoked) {
+        throw new ApiError(404, 'QR_CHALLENGE_NOT_FOUND', 'This is not a current attendance code. Scan the code on the café screen.');
       }
 
-      // Cryptographic signature check
-      let validSig = false;
-      if (challenge?.signature === tokenSig) {
-        validSig = true;
-      }
-      if (!validSig && challenge?.issuedAt) {
-        const iatSec = Math.floor(new Date(challenge.issuedAt).getTime() / 1000);
-        const testPayload = `${tokenCid}.${tokenOrgId}.${tokenCafeId}.${iatSec}.${tokenExp}`;
-        if (crypto.createHmac('sha256', secret).update(testPayload).digest('hex') === tokenSig) {
-          validSig = true;
-        }
-      }
-      if (!validSig) {
-        const directPayload = `${tokenCid}.${tokenOrgId}.${tokenCafeId}.${tokenExp}`;
-        if (crypto.createHmac('sha256', secret).update(directPayload).digest('hex') === tokenSig) {
-          validSig = true;
-        }
-      }
-      if (!validSig) {
-        for (let offset = 40; offset <= 50; offset++) {
-          const testPayload = `${tokenCid}.${tokenOrgId}.${tokenCafeId}.${expSec - offset}.${tokenExp}`;
-          if (crypto.createHmac('sha256', secret).update(testPayload).digest('hex') === tokenSig) {
-            validSig = true;
-            break;
-          }
-        }
-      }
-
-      if (!validSig) {
-        throw new ApiError(403, 'INVALID_CHALLENGE_SIGNATURE', 'QR cryptographic verification failed.');
+      const issuedAtSec = Math.floor(new Date(challenge.issuedAt).getTime() / 1000);
+      const expiresAtSec = Math.floor(new Date(challenge.expiresAt).getTime() / 1000);
+      const signed = `${challenge.challengeId}.${challenge.organisationId}.${challenge.cafeId}.${issuedAtSec}.${expiresAtSec}`;
+      const expected = crypto.createHmac('sha256', compactTokenSecret()).update(signed).digest('hex');
+      const unchanged = tokenOrgId === challenge.organisationId && tokenCafeId === challenge.cafeId && expSec === expiresAtSec;
+      if (!unchanged || !sameText(tokenSig, expected)) {
+        throw new ApiError(403, 'INVALID_CHALLENGE_SIGNATURE', 'This is not a valid attendance code. Scan the café QR again.');
       }
 
       if (employeeOrgId && tokenOrgId !== employeeOrgId) {
-        throw new ApiError(403, 'ORGANISATION_MISMATCH', 'QR challenge belongs to a different organisation.');
+        throw new ApiError(403, 'ORGANISATION_MISMATCH', 'This code belongs to another company.');
       }
 
-      if (employeeRole === 'STAFF' && Array.isArray(employeeAssignedCafes) && employeeAssignedCafes.length > 0) {
-        const allowedSet = new Set(employeeAssignedCafes.map((c) => String(c).toUpperCase()));
-        if (!allowedSet.has(tokenCafeId.toUpperCase())) {
-          throw new ApiError(403, 'CROSS_CAFE_UNAUTHORIZED', 'You are not assigned to check in at this café.');
-        }
-      }
+      ensureStaffAssigned(employeeRole, employeeAssignedCafes, tokenCafeId);
 
       return {
         valid: true,
         verified: true,
-        challenge: challenge || { challengeId: tokenCid, cafeId: tokenCafeId, organisationId: tokenOrgId },
+        challenge,
         challengeId: tokenCid,
         resolvedCafeId: tokenCafeId,
         cafeId: tokenCafeId,
@@ -392,49 +422,44 @@ class AttendanceQrService {
         try {
           envelopeData = JSON.parse(Buffer.from(qrToken, 'base64').toString('utf8'));
         } catch (e) {
-          throw new ApiError(400, 'INVALID_QR_PAYLOAD', 'Scanned QR token could not be parsed.');
+          throw new ApiError(400, 'INVALID_QR_PAYLOAD', 'This is not an attendance code.');
         }
       }
     } else if (typeof qrToken === 'object' && qrToken !== null) {
       envelopeData = qrToken;
     } else {
-      throw new ApiError(400, 'INVALID_QR_PAYLOAD', 'Scanned QR token format is invalid.');
+      throw new ApiError(400, 'INVALID_QR_PAYLOAD', 'This is not an attendance code.');
     }
 
     if (!envelopeData.sig || !envelopeData.cid) {
-      throw new ApiError(400, 'INVALID_QR_STRUCTURE', 'QR envelope is missing signature or challenge ID.');
+      throw new ApiError(400, 'INVALID_QR_STRUCTURE', 'This is not an attendance code.');
     }
 
     if (envelopeData.purpose && envelopeData.purpose !== 'ATTENDANCE_PUNCH') {
-      throw new ApiError(400, 'INVALID_QR_PURPOSE', 'Scanned QR code is not valid for attendance punches.');
+      throw new ApiError(400, 'INVALID_QR_PURPOSE', 'This code is not for attendance.');
     }
 
     const { sig, ...dataToVerify } = envelopeData;
     const expectedSig = this.signPayload(dataToVerify);
     if (sig !== expectedSig) {
-      throw new ApiError(400, 'INVALID_QR_SIGNATURE', 'QR cryptographic verification failed.');
+      throw new ApiError(400, 'INVALID_QR_SIGNATURE', 'This is not a valid attendance code. Scan the café QR again.');
     }
 
     const challenge = await AttendanceQrChallenge.findOne({ challengeId: envelopeData.cid });
     if (!challenge || challenge.isRevoked) {
-      throw new ApiError(404, 'QR_CHALLENGE_NOT_FOUND', 'Attendance QR challenge not found or revoked.');
+      throw new ApiError(404, 'QR_CHALLENGE_NOT_FOUND', 'This is not a current attendance code. Scan the code on the café screen.');
     }
 
     if (new Date() > challenge.expiresAt) {
-      throw new ApiError(400, 'QR_CHALLENGE_EXPIRED', 'Attendance QR has expired. Please scan the current rotating code.');
+      throw new ApiError(400, 'QR_CHALLENGE_EXPIRED', 'This code is out of date. Scan the code now on the café screen.');
     }
 
     if (employeeOrgId && challenge.organisationId !== employeeOrgId) {
-      throw new ApiError(403, 'ORGANISATION_MISMATCH', 'QR challenge belongs to a different organisation.');
+      throw new ApiError(403, 'ORGANISATION_MISMATCH', 'This code belongs to another company.');
     }
 
     const resolvedCafeId = challenge.cafeId;
-    if (employeeRole === 'STAFF' && Array.isArray(employeeAssignedCafes) && employeeAssignedCafes.length > 0) {
-      const allowedSet = new Set(employeeAssignedCafes.map((c) => String(c).toUpperCase()));
-      if (!allowedSet.has(resolvedCafeId.toUpperCase())) {
-        throw new ApiError(403, 'CROSS_CAFE_UNAUTHORIZED', 'You are not assigned to check in at this café.');
-      }
-    }
+    ensureStaffAssigned(employeeRole, employeeAssignedCafes, resolvedCafeId);
 
     return {
       valid: true,

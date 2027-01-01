@@ -1978,6 +1978,12 @@ const runSensitivityAnalysis = asyncHandler(async (request, response) => {
 
 // ─── 18. POST /api/v1/reports/export ──────────────────────────────────────────
 
+/** MISSED_PUNCH becomes "Missed punch". */
+function plainCode(code) {
+  const text = String(code || '').replace(/_/g, ' ').toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 const generateZurfExport = asyncHandler(async (request, response) => {
   // Results kept for the notes printed under the PDF.
   const exportSources = {};
@@ -2068,7 +2074,10 @@ const generateZurfExport = asyncHandler(async (request, response) => {
     { label: 'Operating Expenses', value: formatInrShort(totalExpensePaisa) },
   ];
 
-  const resolvedScope = baseFilter.cafeId ? `Café ${baseFilter.cafeId}` : (scope || 'All Cafés — Global Portfolio');
+  const periodLabel = dateFilters.dateFrom && dateFilters.dateTo
+    ? (dateFilters.dateFrom === dateFilters.dateTo ? dateFilters.dateFrom : `${dateFilters.dateFrom} to ${dateFilters.dateTo}`)
+    : (period || currentMonthLabel());
+  const resolvedScope = baseFilter.cafeId ? `Café ${[].concat(baseFilter.cafeId.$in || baseFilter.cafeId).join(', ')}` : (scope || 'All Cafés — Global Portfolio');
   const hasData = totalOrders > 0;
   const notes = hasData
     ? 'ZURF v1 governed export. Figures calculated from canonical enterprise read models.'
@@ -2086,6 +2095,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
   }
 
   let sheets = null;
+  const salesColumns = columns;
   if (reportId === 'daily-sales') {
     const catRows = (salesResult.categorySales || []).map(c => ({
       category: c.category,
@@ -2132,7 +2142,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
     const paramRows = [
       { parameter: 'Report Title', value: 'Daily Sales & Operations Summary' },
       { parameter: 'Scope', value: resolvedScope },
-      { parameter: 'Period', value: period || 'Current Period' },
+      { parameter: 'Period', value: periodLabel },
       { parameter: 'Data Quality State', value: salesResult.dataQuality?.state || 'CLEAN' },
       { parameter: 'Generated At', value: new Date().toISOString() },
       { parameter: 'Costing Notice', value: 'Actual COGS unavailable. Operational report only.' },
@@ -2222,7 +2232,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
     const paramRows = [
       { parameter: 'Report Title', value: 'Menu Engineering & Contribution Intelligence' },
       { parameter: 'Scope', value: resolvedScope },
-      { parameter: 'Period', value: period || 'Current Period' },
+      { parameter: 'Period', value: periodLabel },
       { parameter: 'Data Quality State', value: menuResult.dataQuality?.state || 'CLEAN' },
       { parameter: 'Costing Notice', value: menuResult.theoreticalCostingNotice || 'Estimated contribution based on theoretical recipe cost. Actual COGS unavailable.' },
       { parameter: 'Cost As Of', value: menuResult.costAsOf || 'Unavailable' },
@@ -2367,7 +2377,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
     const paramRows = [
       { parameter: 'Report Title', value: 'Inventory Valuation & Stock Movement' },
       { parameter: 'Scope', value: resolvedScope },
-      { parameter: 'Period', value: period || 'Current Period' },
+      { parameter: 'Period', value: periodLabel },
       { parameter: 'Data Quality State', value: invResult.dataQuality?.state || 'CLEAN' },
       { parameter: 'Cost Basis', value: 'OPERATIONAL_STANDARD_UNIT_COST (remainingQuantity × unitCostPaisa)' },
       { parameter: 'Restricted Stock Valuation', value: 'Physical On-Hand includes Quarantine, Recall-Hold, and Expired exposure at operational standard cost.' },
@@ -2479,7 +2489,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
     const paramRows = [
       { parameter: 'Report Title', value: reportTitle },
       { parameter: 'Scope', value: resolvedScope },
-      { parameter: 'Period', value: period || 'Current Period' },
+      { parameter: 'Period', value: periodLabel },
       { parameter: 'Total PO Commitments', value: '₹' + procResult.spendSummary.totalPoCommitments.toLocaleString('en-IN') },
       { parameter: 'Received Value Provenance', value: 'PO_PRICED_RECEIPT_VALUE (Operational trust; dock verified quantities evaluated at PO unit price)' },
       { parameter: 'Outstanding Payables Basis', value: String(procResult.provenance?.outstandingPayableBasis || 'APInvoice.outstandingPaisa authoritative remaining balance') },
@@ -2655,7 +2665,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
     const paramRows = [
       { parameter: 'Report Title', value: 'Profit & Loss — Partial Operational View' },
       { parameter: 'Scope', value: resolvedScope },
-      { parameter: 'Period', value: period || 'Current Period' },
+      { parameter: 'Period', value: periodLabel },
       { parameter: 'Data Quality State', value: finResult.dataQuality?.status || 'PARTIAL_SOURCE' },
       { parameter: 'Accounting Status', value: 'Partial Operating View. Actual COGS and EBITDA are UNAVAILABLE.' },
       { parameter: 'Double Count Protection', value: 'INVENTORY, PAYROLL, CAPEX, TAX categories excluded from Operating Expenses.' },
@@ -2768,7 +2778,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
     const paramRows = [
       { parameter: 'Report Title', value: 'Operational Cash Movement Report' },
       { parameter: 'Scope', value: resolvedScope },
-      { parameter: 'Period', value: period || 'Current Period' },
+      { parameter: 'Period', value: periodLabel },
       { parameter: 'Data Quality State', value: finResult.dataQuality?.status || 'PARTIAL_SOURCE' },
       { parameter: 'Guardrail Notice', value: 'Operational cash movement and till reconciliation only. Not a formal IAS-7 Statement of Cash Flows.' },
       { parameter: 'Bank Balance Notice', value: 'Bank balance is UNAVAILABLE due to missing authoritative bank transaction feeds.' },
@@ -2856,14 +2866,14 @@ const generateZurfExport = asyncHandler(async (request, response) => {
       { metric: 'Inactive / Terminated Headcount', value: String(wf.inactiveHeadcount ?? 0), status: 'Terminated, suspended, or inactive' },
       { metric: 'Scheduled Roster Hours', value: String(wf.scheduledHours ?? 0) + ' hrs', status: 'Published weekly rosters within date range' },
       { metric: 'Actual Hours Worked', value: String(wf.actualHoursWorked ?? 0) + ' hrs', status: 'Authoritative completed attendance entries' },
-      { metric: 'Overtime Hours', value: String(wf.overtimeHours ?? 0) + ' hrs', status: 'Authoritative attendance overtime minutes' },
+      { metric: 'Approved Overtime Hours', value: String(wf.overtimeHours ?? 0) + ' hrs', status: 'Overtime approved by the primary master' },
       { metric: 'Total Break Minutes', value: String(wf.totalBreakMinutes ?? 0) + ' mins', status: 'Authoritative attendance break minutes' },
       { metric: 'Gross Payroll', value: pay.wagePrivacyRedacted ? 'REDACTED' : (pay.grossPayroll === null ? 'Unavailable' : ('₹' + Number(pay.grossPayroll || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 }) + (pay.payrollAvailability === 'PARTIAL_SOURCE' ? ' (Partial)' : ''))), status: pay.wagePrivacyRedacted ? 'Restricted to Master/Owner' : (pay.grossPayroll === null ? 'UNAVAILABLE (Payroll source error or database disconnected)' : (pay.payrollAvailability === 'PARTIAL_SOURCE' ? 'PARTIAL_SOURCE (Incomplete Payslip Gross)' : 'Authoritative PayrollRun with fallback')) },
       { metric: 'Labour Cost % of Net Sales', value: wf.labourCostPctOfSales !== null ? wf.labourCostPctOfSales + '%' : 'Unavailable', status: wf.labourCostPctOfSales !== null ? 'Governed ratio against operational net sales' : 'Zero or missing net sales denominator' },
       { metric: 'Sales Per Labour Hour (SPLH)', value: prod.salesPerLabourHour !== null ? '₹' + prod.salesPerLabourHour.toLocaleString('en-IN', { minimumFractionDigits: 2 }) : 'Unavailable', status: prod.salesPerLabourHour !== null ? 'Net sales / actual hours worked' : 'Zero actual hours worked' },
       { metric: 'Scheduled Labour Cost', value: 'Unavailable', status: 'UNAVAILABLE (Hourly wage rate unlinked to shift slots)' },
       { metric: 'Overall Employee Score', value: 'NOT_CONFIGURED', status: 'NOT_CONFIGURED (Unapproved employee scoring strictly prohibited)' },
-      { metric: 'Unapproved Overtime', value: '0', status: 'Strictly zero; unapproved overtime is never generated' },
+      { metric: 'Overtime Waiting for Approval', value: String(ot.pendingOvertimeHours ?? 0) + ' hrs', status: 'Worked beyond the shift, not yet decided, not paid' },
     ];
 
     const cafeHeadcountRows = (wfResult.headcountByCafe || []).map(c => ({
@@ -2882,12 +2892,12 @@ const generateZurfExport = asyncHandler(async (request, response) => {
       sharePercent: r.sharePercent + '%',
     }));
 
-    const schedRows = (wfResult.scheduledVsActual || []).map(s => ({
+    const schedRows = (wfResult.scheduledVsActual?.byCafe || []).map(s => ({
       cafeId: s.cafeId,
       scheduledHours: s.scheduledHours,
-      actualHours: s.actualHours,
+      actualHours: s.actualHoursWorked,
       varianceHours: s.varianceHours,
-      rosterCompliancePct: s.rosterCompliancePct + '%',
+      rosterCompliancePct: s.rosterCompliancePct === null ? 'No roster' : s.rosterCompliancePct + '%',
     }));
 
     const attSummaryRows = [
@@ -2902,12 +2912,21 @@ const generateZurfExport = asyncHandler(async (request, response) => {
       { metric: 'Average Daily Worked Hours', value: (att.avgDailyWorkedHours ?? 0) + ' hrs' },
     ];
 
+    const inHours = (minutes) => Number(((minutes || 0) / 60).toFixed(2));
+    const employeeAttendanceRows = (att.byEmployee || []).map((row) => ({
+      ...row,
+      hoursWorked: inHours(row.workedMinutes),
+      approvedOvertimeHours: inHours(row.approvedOvertimeMinutes),
+      pendingOvertimeHours: inHours(row.pendingOvertimeMinutes),
+    }));
+
     const excRows = (wfResult.exceptions || []).map(e => ({
+      businessDate: e.businessDate || '',
       employeeName: e.employeeName,
       cafe: e.cafe,
-      type: e.type,
-      minutes: e.minutes,
-      status: e.status,
+      type: plainCode(e.type),
+      minutes: e.minutes || '',
+      status: plainCode(e.status),
     }));
 
     const payCafeRows = (pay.byCafe || []).map(p => ({
@@ -2918,19 +2937,19 @@ const generateZurfExport = asyncHandler(async (request, response) => {
     }));
 
     const leaveRows = (att.leaveBreakdown || []).map(l => ({
-      leaveType: l.leaveType,
+      leaveType: plainCode(l.leaveType),
       daysApproved: l.daysApproved,
-      status: 'APPROVED',
+      status: 'Approved',
     }));
 
     const paramRows = [
       { parameter: 'Report Title', value: reportTitle },
       { parameter: 'Scope', value: resolvedScope },
-      { parameter: 'Period', value: period || 'Current Period' },
+      { parameter: 'Period', value: periodLabel },
       { parameter: 'Active Headcount', value: String(wf.activeHeadcount ?? 0) },
       { parameter: 'Overall Employee Score', value: 'NOT_CONFIGURED (Governed)' },
       { parameter: 'Scheduled Labour Cost', value: 'UNAVAILABLE (Hourly wage rate table unlinked)' },
-      { parameter: 'Unapproved Overtime', value: '0 (Strictly zero unapproved overtime)' },
+      { parameter: 'Overtime Waiting for Approval', value: String(ot.pendingOvertimeHours ?? 0) + ' hrs' },
       { parameter: 'Data Quality State', value: wfResult.dataQuality?.status || 'CLEAN' },
       { parameter: 'Payroll by Role Availability', value: pay.byRoleAvailability || 'UNAVAILABLE' },
       { parameter: 'Payroll by Role Basis', value: pay.byRoleBasis || 'UNAVAILABLE' },
@@ -2967,6 +2986,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
           { key: 'value', label: 'Count / Value' },
         ], rows: attSummaryRows },
         { sheetName: 'Exceptions', sheetTitle: 'Workforce & Attendance Exceptions', columns: [
+          { key: 'businessDate', label: 'Date' },
           { key: 'employeeName', label: 'Employee' },
           { key: 'cafe', label: 'Café' },
           { key: 'type', label: 'Exception Type' },
@@ -2984,7 +3004,31 @@ const generateZurfExport = asyncHandler(async (request, response) => {
           { key: 'metric', label: 'Attendance Control Metric' },
           { key: 'value', label: 'Count / Value' },
         ], rows: attSummaryRows },
+        { sheetName: 'By Employee', sheetTitle: 'Attendance by Employee', columns: [
+          { key: 'employeeName', label: 'Employee' },
+          { key: 'userId', label: 'ID' },
+          { key: 'cafeId', label: 'Café' },
+          { key: 'daysPresent', label: 'Days Present' },
+          { key: 'daysLate', label: 'Days Late' },
+          { key: 'lateMinutes', label: 'Minutes Late' },
+          { key: 'daysAbsent', label: 'Days Absent' },
+          { key: 'daysOnLeave', label: 'Days on Leave' },
+          { key: 'missingCheckOuts', label: 'Missing Check-outs' },
+          { key: 'hoursWorked', label: 'Hours Worked' },
+          { key: 'approvedOvertimeHours', label: 'Approved Overtime (hrs)' },
+          { key: 'pendingOvertimeHours', label: 'Overtime to Decide (hrs)' },
+        ], pdfColumns: [
+          { key: 'employeeName', label: 'Employee' },
+          { key: 'cafeId', label: 'Café' },
+          { key: 'daysPresent', label: 'Present' },
+          { key: 'daysLate', label: 'Late' },
+          { key: 'daysAbsent', label: 'Absent' },
+          { key: 'daysOnLeave', label: 'Leave' },
+          { key: 'hoursWorked', label: 'Hours' },
+          { key: 'approvedOvertimeHours', label: 'Overtime' },
+        ], main: true, rows: employeeAttendanceRows },
         { sheetName: 'Exceptions Detail', sheetTitle: 'Exception Incident Register', columns: [
+          { key: 'businessDate', label: 'Date' },
           { key: 'employeeName', label: 'Employee' },
           { key: 'cafe', label: 'Café' },
           { key: 'type', label: 'Exception Type' },
@@ -3149,7 +3193,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
     const paramRows = [
       { parameter: 'Report Title', value: reportTitle },
       { parameter: 'Scope', value: resolvedScope },
-      { parameter: 'Period', value: period || 'Current Period' },
+      { parameter: 'Period', value: periodLabel },
       { parameter: 'Privacy Mode', value: 'ANONYMIZED_AGGREGATES_ONLY (Zero PII)' },
       { parameter: 'Net Promoter Score (NPS)', value: 'UNAVAILABLE (No 0–10 NPS question in schema)' },
       { parameter: 'Dining Table Reservations', value: 'UNAVAILABLE (Reservation module unavailable)' },
@@ -3390,7 +3434,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
     const paramRows = [
       { parameter: 'Report Title', value: reportTitle },
       { parameter: 'Scope', value: resolvedScope },
-      { parameter: 'Period', value: period || 'Current Period' },
+      { parameter: 'Period', value: periodLabel },
       { parameter: 'Comparison Baseline', value: request.body?.comparison || request.query?.comparison || 'PRIOR_YEAR' },
       { parameter: 'Actuality', value: 'ACTUAL' },
       { parameter: 'Overall Café Score', value: 'NOT_CONFIGURED (Unapproved composite scoring prohibited)' },
@@ -3681,18 +3725,29 @@ const generateZurfExport = asyncHandler(async (request, response) => {
         : (pay.byRoleAvailability === 'UNAVAILABLE'
           ? ` Historical Payroll-by-Role is UNAVAILABLE (${pay.byRoleBasis || 'Snapshots missing'}).`
           : '');
-      exportNotes = `${notes} Headcount reflects unique active employee records. Unapproved overtime is strictly 0 (no synthetic overtime). Overall Employee Score is NOT_CONFIGURED. Scheduled labour cost is UNAVAILABLE due to unlinked hourly wage rates.${roleNotice}`;
+      exportNotes = `${notes} Headcount reflects unique active employee records. Overtime counts once the primary master approves it. Overall Employee Score is NOT_CONFIGURED. Scheduled labour cost is UNAVAILABLE due to unlinked hourly wage rates.${roleNotice}`;
     } else if (reportId === 'customer-retention' || reportId === 'pos-exceptions' || reportId === 'service-speed') {
       exportNotes = `${notes} Privacy Mode: ANONYMIZED_AGGREGATES_ONLY. Zero PII exported. Net Promoter Score is UNAVAILABLE (no 0–10 NPS question in schema). Dining table reservations are UNAVAILABLE. Overall Customer and Operator Scores are NOT_CONFIGURED. Component metrics presented side-by-side.`;
     } else if (reportId === 'same-store-sales' || reportId === 'multi-cafe-benchmark' || reportId === 'portfolio') {
       exportNotes = `${notes} Multi-Café Benchmarking & Comparative Intelligence. Overall Café Score is NOT_CONFIGURED. Like-for-like growth isolates mature locations (>= 12m operating history) with prior year baselines. Accounting COGS, Gross Profit, and EBITDA are strictly UNAVAILABLE (cost ledger unposted).`;
     }
 
+    // Reports with their own tables print those, not the sales table above.
+    let sections = null;
+    if (sheets && columns === salesColumns) {
+      sections = sheets
+        .filter((sheet) => sheet.sheetName !== 'Parameters')
+        .map((sheet) => ({ title: sheet.sheetTitle || sheet.sheetName, columns: sheet.pdfColumns || sheet.columns, rows: sheet.rows }));
+      const main = sheets.find((sheet) => sheet.main) || sheets[0];
+      columns = main.columns;
+      rows = main.rows;
+    }
+
     const [html, branding, binaryPdf] = await Promise.all([
       ZurfService.renderZurfHtml({
         reportTitle,
         scope: resolvedScope,
-        period: period || currentMonthLabel(),
+        period: periodLabel,
         classification,
         generatedBy: user,
         kpiCards,
@@ -3705,9 +3760,10 @@ const generateZurfExport = asyncHandler(async (request, response) => {
         reportTitle,
         reportCode: reportId ? `ZURF-${reportId.toUpperCase()}` : 'ZURF-STD-01',
         scope: resolvedScope,
-        period: period || currentMonthLabel(),
+        period: periodLabel,
         columns,
         rows,
+        sections,
         kpiCards,
       })
     ]);
@@ -3785,7 +3841,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
         manifest: {
           reportTitle,
           scope: resolvedScope,
-          period: period || currentMonthLabel(),
+          period: periodLabel,
           runId: xlsxResult.runId,
           rowCount: rows.length,
         },

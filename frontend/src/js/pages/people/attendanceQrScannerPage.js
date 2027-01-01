@@ -18,7 +18,10 @@
 import { apiGet, apiPost } from '../../apiClient.js';
 import { state } from '../../state.js';
 import { generateQrSvg, CANONICAL_ZAMORIN_COMPANY_LOGO_SVG } from '../../utils/qrCodeGen.js';
-import { openCamera, stopCamera, scanQrFromVideo, friendlyCameraError } from '../../utils/cameraGeo.js';
+import { openCamera, stopCamera, scanQrFromVideo } from '../../utils/cameraGeo.js';
+import { loadCafeChoices, singleCafeId, startLiveAttendanceQr } from '../../utils/liveAttendanceQr.js';
+import { showToast } from '../../components.js';
+import { escapeHtml } from '../../utils/html.js';
 
 // ─── Module State ─────────────────────────────────────────────────────────────
 
@@ -26,11 +29,10 @@ let pageState = {
   selectedCafeId: '',
   cafesList: [],
   activeChallenge: null,
-  countdownSec: 45,
-  timerInterval: null,
+  liveQr: null,
   clockInterval: null,
   serverTimeStr: 'Loading...',
-  qrStatus: 'ACTIVE', // 'ACTIVE' | 'REFRESHING' | 'EXPIRED' | 'OFFLINE' | 'UNAVAILABLE'
+  qrStatus: 'REFRESHING', // 'ACTIVE' | 'REFRESHING' | 'UNAVAILABLE'
   
   // Scanner state (Diagnostic only)
   scannerActive: false,
@@ -48,10 +50,12 @@ let pageState = {
   cameraPermissionState: 'Not Checked', // 'Ready' | 'Permission Required' | 'Not Checked'
 };
 
+const _currentRole = () => String(state.role || state.user?.role || '').toUpperCase();
+
 // ─── Main Render ──────────────────────────────────────────────────────────────
 
 export function renderAttendanceQrScannerPage() {
-  const role = state.role || state.user?.role || 'MASTER';
+  const role = _currentRole();
   const isPrimary = state.user?.isPrimaryMaster === true;
   const isMaster = role === 'MASTER';
   const isOwner = role === 'OWNER';
@@ -59,12 +63,10 @@ export function renderAttendanceQrScannerPage() {
 
   // Cafe selection rules:
   // Ops is strictly locked to their bound cafe; Masters/Owners can select
-  const boundCafeId = state.user?.primaryCafeId || state.currentCafeId || '';
-  if (isCafeOps) {
-    pageState.selectedCafeId = boundCafeId;
-  } else if (!pageState.selectedCafeId) {
-    pageState.selectedCafeId = boundCafeId;
-  }
+  const boundCafeId = isCafeOps
+    ? singleCafeId(state.user?.primaryCafeId, state.user?.assignedCafeIds?.[0], state.currentCafeId)
+    : singleCafeId(pageState.selectedCafeId, state.currentCafeId, state.user?.primaryCafeId);
+  pageState.selectedCafeId = boundCafeId;
 
   return `
     <div id="attendance-qr-scanner-root" class="page-enter" style="display:flex; flex-direction:column; gap:20px; padding-bottom:60px;">
@@ -120,7 +122,7 @@ export function renderAttendanceQrScannerPage() {
       </div>
 
       <!-- MAIN SPLIT: AREA B (LIVE ATTENDANCE QR) + AREA C (DIAGNOSTIC QR SCANNER) -->
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(380px, 1fr)); gap:20px;">
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap:20px;">
         
         <!-- AREA B: LIVE ATTENDANCE QR CARD -->
         <div class="z-card" style="padding:24px; text-align:center; display:flex; flex-direction:column; align-items:center;">
@@ -135,8 +137,8 @@ export function renderAttendanceQrScannerPage() {
           </div>
 
           <!-- Central Rendered QR Box with Neutral Plate and Real Logo -->
-          <div id="attendance-qr-box" style="margin:12px auto; padding:20px; background:#ffffff; border-radius:12px; border:1px solid rgba(0,0,0,0.12); box-shadow:0 4px 16px rgba(0,0,0,0.08); display:inline-block; max-width:100%; box-sizing:border-box;">
-            <div style="width:460px; height:460px; display:flex; align-items:center; justify-content:center; color:#888;">
+          <div id="attendance-qr-box" style="margin:12px auto; padding:20px; background:#ffffff; border-radius:12px; border:1px solid rgba(0,0,0,0.12); box-shadow:0 4px 16px rgba(0,0,0,0.08); width:100%; max-width:460px; box-sizing:border-box;">
+            <div style="width:min(420px, 100%); aspect-ratio:1; display:flex; align-items:center; justify-content:center; color:#888;">
               Loading authoritative QR challenge...
             </div>
           </div>
@@ -144,13 +146,13 @@ export function renderAttendanceQrScannerPage() {
           <!-- Rotation Countdown & Café Label -->
           <div style="margin-top:6px; width:100%;">
             <div style="font-size:14px; font-weight:800; color:var(--ink);" id="qr-cafe-name-display">
-              ${_getCafeDisplayName(pageState.selectedCafeId)}
+              ${escapeHtml(_getCafeDisplayName(pageState.selectedCafeId))}
             </div>
             <div style="font-size:11.5px; font-family:var(--font-mono); color:var(--muted); margin-top:2px;" id="qr-cafe-id-display">
-              Reference: ${pageState.selectedCafeId || ''} · 45s Rotation
+              Reference: ${pageState.selectedCafeId || ''} · changes about every 40 seconds
             </div>
             <div style="margin-top:10px; font-size:13px; font-weight:700; color:var(--bronze-600);" id="qr-countdown-display">
-              Refreshes in ${pageState.countdownSec} sec
+              &nbsp;
             </div>
           </div>
 
@@ -232,18 +234,13 @@ export function renderAttendanceQrScannerPage() {
         <div style="font-size:12px; font-weight:800; text-transform:uppercase; letter-spacing:0.6px; color:var(--muted); margin-bottom:8px;">
           Operational Presence Readiness &amp; Security Health
         </div>
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:12px;">
-          ${_renderHealthCard("QR Service", pageState.qrStatus === 'ACTIVE' ? 'Active' : pageState.qrStatus, pageState.qrStatus === 'ACTIVE' ? 'success' : 'warning')}
-          ${_renderHealthCard("Geofence", pageState.geofenceData?.configured ? 'Configured' : 'Not Configured', pageState.geofenceData?.configured ? 'success' : 'danger')}
-          ${_renderHealthCard("Selfie Requirement", "Enabled", "success")}
-          ${_renderHealthCard("Camera", pageState.cameraPermissionState, pageState.cameraPermissionState === 'Ready' ? 'success' : 'info')}
-          ${_renderHealthCard("Location Policy", "Required (Strict)", "success")}
-          ${_renderHealthCard("Server Time Sync", "Active (IST)", "success")}
+        <div id="presence-health-cards" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:12px;">
+          ${_renderHealthCards()}
         </div>
       </div>
 
       <!-- MAIN SPLIT: AREA E (LOCATION & GEOFENCE) + AREA G (DIAGNOSTICS & LAST TEST) -->
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(380px, 1fr)); gap:20px;">
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(380px, 100%), 1fr)); gap:20px;">
         
         <!-- AREA E: ATTENDANCE LOCATION / GEOFENCE STATUS CARD -->
         <div class="z-card" style="padding:20px;">
@@ -292,6 +289,23 @@ function _renderStatusBadge(status) {
   }
 }
 
+function _renderHealthCards() {
+  const located = pageState.geofenceData?.configured;
+  const cameraOk = pageState.cameraPermissionState === 'Ready';
+  return [
+    _renderHealthCard('QR code', { ACTIVE: 'Working', REFRESHING: 'Loading' }[pageState.qrStatus] || 'Not available', { ACTIVE: 'success', REFRESHING: 'info' }[pageState.qrStatus] || 'danger'),
+    _renderHealthCard('Café location', !pageState.geofenceData ? 'Loading' : located ? 'Set' : 'Not set', !pageState.geofenceData ? 'info' : located ? 'success' : 'danger'),
+    _renderHealthCard('This device\'s camera', pageState.cameraPermissionState, cameraOk ? 'success' : pageState.cameraPermissionState === 'Not Checked' ? 'info' : 'danger'),
+    _renderHealthCard('Photo at check-in', 'Required', 'success'),
+    _renderHealthCard('Location at check-in', 'Required', 'success'),
+  ].join('');
+}
+
+function _refreshHealthCards(container) {
+  const cards = container.querySelector('#presence-health-cards');
+  if (cards) cards.innerHTML = _renderHealthCards();
+}
+
 function _renderHealthCard(title, val, badgeType) {
   const badgeClass = badgeType === 'success' ? 'z-badge-success' : badgeType === 'danger' ? 'z-badge-danger' : badgeType === 'warning' ? 'z-badge-warning' : 'z-badge-info';
   return `
@@ -299,7 +313,7 @@ function _renderHealthCard(title, val, badgeType) {
       <div style="font-size:11px; font-weight:700; text-transform:uppercase; color:var(--muted); letter-spacing:0.5px;">${title}</div>
       <div style="margin-top:6px; display:flex; align-items:center; justify-content:space-between;">
         <strong style="font-size:13.5px; color:var(--ink);">${val}</strong>
-        <span class="z-badge ${badgeClass}" style="font-size:10px;">${badgeType === 'success' ? 'VERIFIED' : val === 'Not Checked' ? 'STANDBY' : 'ACTION'}</span>
+        <span class="z-badge ${badgeClass}" style="font-size:10px;">${{ success: 'OK', info: 'WAITING' }[badgeType] || 'ACTION'}</span>
       </div>
     </div>
   `;
@@ -309,7 +323,7 @@ function _renderCafeSelectorHtml(role, isPrimary, isMaster, isOwner, isCafeOps) 
   if (isCafeOps) {
     const name = _getCafeDisplayName(pageState.selectedCafeId);
     return `
-      <span style="font-size:14px; font-weight:800; color:var(--ink);">${name}</span>
+      <span style="font-size:14px; font-weight:800; color:var(--ink);">${escapeHtml(name)}</span>
       <span class="z-badge z-badge-info" style="font-size:10px; margin-left:6px;">BOUND OUTLET (LOCKED)</span>
     `;
   }
@@ -318,9 +332,10 @@ function _renderCafeSelectorHtml(role, isPrimary, isMaster, isOwner, isCafeOps) 
   const cafes = pageState.cafesList || [];
   return `
     <select id="qr-cafe-selector" class="z-input" style="font-size:13px; font-weight:700; padding:4px 8px; max-width:280px;">
+      ${cafes.length ? '' : '<option value="">Loading cafés...</option>'}
       ${cafes.map(c => `
-        <option value="${c.cafeId}" ${c.cafeId === pageState.selectedCafeId ? 'selected' : ''}>
-          ${c.name} (${c.cafeId})
+        <option value="${escapeHtml(c.cafeId)}" ${c.cafeId === pageState.selectedCafeId ? 'selected' : ''}>
+          ${escapeHtml(c.name)} (${escapeHtml(c.cafeId)})
         </option>
       `).join('')}
     </select>
@@ -329,10 +344,12 @@ function _renderCafeSelectorHtml(role, isPrimary, isMaster, isOwner, isCafeOps) 
 
 function _renderGeofenceDetailsHtml(isMaster, isOwner) {
   const geo = pageState.geofenceData;
-  if (!geo || !geo.configured) {
+  if (!geo) return '<div style="font-size:12px; color:var(--muted);">Loading café location...</div>';
+  if (geo.error) return `<div class="notice-banner notice-warning" style="font-size:12px;">The café location could not be loaded: ${escapeHtml(geo.error)}</div>`;
+  if (!geo.configured) {
     return `
       <div class="notice-banner notice-warning" style="margin-bottom:12px; font-size:12px;">
-        <strong>ATTENDANCE GEOFENCE NOT CONFIGURED.</strong> This café does not have registered GPS coordinates. Employee secure punches will fail closed until configured.
+        <strong>ATTENDANCE GEOFENCE NOT CONFIGURED.</strong> Staff cannot check in at this café until its map location is set. Set it in Administration, under Cafés.
       </div>
       <div style="font-size:12px; color:var(--muted); display:flex; flex-direction:column; gap:6px;">
         <div>Status: <strong style="color:var(--color-danger);">Unconfigured</strong></div>
@@ -346,7 +363,7 @@ function _renderGeofenceDetailsHtml(isMaster, isOwner) {
     <div style="display:flex; flex-direction:column; gap:10px; font-size:12.5px;">
       <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--line); padding-bottom:6px;">
         <span style="color:var(--muted);">Outlet Reference:</span>
-        <strong>${pageState.selectedCafeId} (${geo.cafeName || 'Outlet'})</strong>
+        <strong>${pageState.selectedCafeId} (${escapeHtml(geo.cafeName || 'Outlet')})</strong>
       </div>
       <div style="display:flex; justify-content:space-between; border-bottom:1px solid var(--line); padding-bottom:6px;">
         <span style="color:var(--muted);">Geofence Status:</span>
@@ -392,7 +409,7 @@ function _renderDiagnosticLastTestHtml() {
       </div>
       <div style="display:flex; justify-content:space-between;">
         <span style="color:var(--muted);">Target Café:</span>
-        <strong>${t.cafeName || t.cafeId || '—'} (${t.cafeId || '—'})</strong>
+        <strong>${escapeHtml(t.cafeName || '—')}${t.cafeId ? ` (${escapeHtml(t.cafeId)})` : ''}</strong>
       </div>
       <div style="display:flex; justify-content:space-between;">
         <span style="color:var(--muted);">Challenge Purpose:</span>
@@ -412,7 +429,7 @@ function _renderDiagnosticLastTestHtml() {
 
 function _getCafeDisplayName(cafeId) {
   const found = (pageState.cafesList || []).find(c => c.cafeId === cafeId);
-  return found?.name || `Zamorin Café (${cafeId || ''})`;
+  return found?.name || cafeId || 'No café selected';
 }
 
 // ─── Wiring & Lifecycle ───────────────────────────────────────────────────────
@@ -420,25 +437,31 @@ function _getCafeDisplayName(cafeId) {
 export async function wireAttendanceQrScannerPage(container) {
   if (!container) return;
 
-  // Clear existing intervals
-  if (pageState.timerInterval) clearInterval(pageState.timerInterval);
-  if (pageState.clockInterval) clearInterval(pageState.clockInterval);
+  cleanupAttendanceQrScannerPage();
 
   // Live Server Clock
   _updateLiveClock(container);
-  pageState.clockInterval = setInterval(() => _updateLiveClock(container), 1000);
+  const page = container.querySelector('#attendance-qr-scanner-root');
+  if (!page) return;
+  pageState.clockInterval = setInterval(() => {
+    // Leaving the page by any route also releases the camera.
+    if (page.isConnected) _updateLiveClock(container);
+    else if (!document.querySelector('#attendance-qr-scanner-root')) cleanupAttendanceQrScannerPage();
+  }, 1000);
 
-  // Load Café List & Initialize
-  await _loadCafesList(container);
-
-  // Load Active QR for Selected Café
-  await _fetchAndRenderActiveQr(container);
-
-  // Start 45s Countdown & Refresh Loop
-  _startCountdownLoop(container);
-
-  // Wire Events
   _bindEvents(container);
+  await _loadCafesList(container);
+  if (!page.isConnected) return;
+
+  pageState.liveQr = startLiveAttendanceQr({
+    anchor: page,
+    getCafeId: () => pageState.selectedCafeId,
+    onQr: (challenge) => _showQr(container, challenge),
+    onTick: (seconds) => _showCountdown(container, seconds),
+    onError: (error) => _showQrError(container, error),
+  });
+  if (!pageState.selectedCafeId) _showQrError(container, new Error('Add a café under Administration first.'));
+  await _fetchGeofenceDetails(container);
 }
 
 function _updateLiveClock(container) {
@@ -447,120 +470,91 @@ function _updateLiveClock(container) {
   pageState.serverTimeStr = timeStr;
   const clockEl = container.querySelector('#server-clock-display');
   if (clockEl) clockEl.textContent = timeStr;
+  const displayClock = document.querySelector('#dm-clock');
+  if (displayClock) displayClock.textContent = timeStr;
 }
 
 async function _loadCafesList(container) {
   try {
-    const res = await apiGet('/api/v1/cafes');
-    if (res?.data && Array.isArray(res.data)) {
-      pageState.cafesList = res.data;
-    }
+    pageState.cafesList = await loadCafeChoices();
   } catch (err) {
-    pageState.cafesList = [];
+    showToast(err?.message || 'The café list could not be loaded.', 'error');
   }
-
-  // Load Geofence Info for selected café
-  await _fetchGeofenceDetails(container);
+  const selector = container.querySelector('#qr-cafe-selector');
+  if (!selector) return;
+  if (!pageState.cafesList.some((cafe) => cafe.cafeId === pageState.selectedCafeId)) {
+    pageState.selectedCafeId = pageState.cafesList[0]?.cafeId || '';
+  }
+  selector.innerHTML = pageState.cafesList.length
+    ? pageState.cafesList.map((cafe) => `<option value="${escapeHtml(cafe.cafeId)}" ${cafe.cafeId === pageState.selectedCafeId ? 'selected' : ''}>${escapeHtml(cafe.name)} (${escapeHtml(cafe.cafeId)})</option>`).join('')
+    : '<option value="">No cafés</option>';
 }
 
 async function _fetchGeofenceDetails(container) {
+  const cafeId = pageState.selectedCafeId;
+  if (!cafeId) return;
   try {
-    const cafeId = pageState.selectedCafeId || '';
-    const res = await apiGet(`/api/v1/cafes/${cafeId}`);
-    if (res?.data) {
-      const c = res.data;
-      const addr = c.address || {};
-      const hasCoords = typeof addr.latitude === 'number' && typeof addr.longitude === 'number';
-      pageState.geofenceData = {
-        configured: hasCoords,
-        latitude: addr.latitude,
-        longitude: addr.longitude,
-        radiusMeters: addr.geofenceRadiusMetres || 100,
-        cafeName: c.name || c.displayName,
-      };
-    }
+    const res = await apiGet(`/cafes/${encodeURIComponent(cafeId)}`);
+    if (cafeId !== pageState.selectedCafeId) return;
+    const cafe = res?.data?.cafe || {};
+    const address = cafe.address || {};
+    pageState.geofenceData = {
+      configured: typeof address.latitude === 'number' && typeof address.longitude === 'number',
+      latitude: address.latitude,
+      longitude: address.longitude,
+      radiusMeters: address.geofenceRadiusMetres || 100,
+      cafeName: cafe.name || cafe.displayName,
+    };
   } catch (err) {
-    pageState.geofenceData = { configured: false };
+    if (cafeId !== pageState.selectedCafeId) return;
+    pageState.geofenceData = { configured: false, error: err?.message || 'Please try again.' };
   }
+  _refreshHealthCards(container);
 
   const geoBox = container.querySelector('#geofence-details-content');
   if (geoBox) {
-    const isMaster = (state.role || state.user?.role) === 'MASTER';
-    const isOwner = (state.role || state.user?.role) === 'OWNER';
+    const isMaster = _currentRole() === 'MASTER';
+    const isOwner = _currentRole() === 'OWNER';
     geoBox.innerHTML = _renderGeofenceDetailsHtml(isMaster, isOwner);
   }
 }
 
-async function _fetchAndRenderActiveQr(container) {
-  const qrBox = container.querySelector('#attendance-qr-box');
-  const statusBadge = container.querySelector('#qr-status-badge');
-  const cafeNameEl = container.querySelector('#qr-cafe-name-display');
-  const cafeIdEl = container.querySelector('#qr-cafe-id-display');
-  const countdownEl = container.querySelector('#qr-countdown-display');
+function _setQrStatus(container, status) {
+  pageState.qrStatus = status;
+  const badge = container.querySelector('#qr-status-badge');
+  if (badge) badge.innerHTML = _renderStatusBadge(status);
+  _refreshHealthCards(container);
+}
 
-  // Guard: no café selected — show a prompt instead of calling the backend
-  const cafeId = pageState.selectedCafeId || '';
-  if (!cafeId) {
-    pageState.qrStatus = 'UNAVAILABLE';
-    if (statusBadge) statusBadge.innerHTML = _renderStatusBadge('UNAVAILABLE');
-    if (qrBox) {
-      qrBox.innerHTML = `
-        <div style="display:flex;flex-direction:column;align-items:center;justify-content:center;height:260px;color:var(--muted);font-size:13px;text-align:center;padding:20px;">
-          <div style="font-size:40px;margin-bottom:8px;">📍</div>
-          <div style="font-weight:700;color:var(--ink);margin-bottom:4px;">Select a café</div>
-          <div style="font-size:11px;">Use the café selector above to view the live attendance QR.</div>
-        </div>
-      `;
-    }
-    if (cafeNameEl) cafeNameEl.textContent = '—';
-    if (cafeIdEl) cafeIdEl.textContent = 'Reference: — · 45s Rotation';
-    if (countdownEl) countdownEl.textContent = 'Refreshes in — sec';
-    return;
-  }
+function _showQr(container, challenge) {
+  pageState.activeChallenge = challenge;
+  _setQrStatus(container, 'ACTIVE');
+  const svg = generateQrSvg(challenge.token, { size: 420, margin: 6, includeLogo: true }).replace('<svg ', '<svg style="width:100%;height:auto;display:block;" ');
+  const box = container.querySelector('#attendance-qr-box');
+  if (box) box.innerHTML = svg;
+  const displayBox = document.querySelector('#dm-qr-box');
+  if (displayBox) displayBox.innerHTML = svg;
+  const name = container.querySelector('#qr-cafe-name-display');
+  if (name) name.textContent = challenge.cafeName || _getCafeDisplayName(challenge.cafeId);
+  const reference = container.querySelector('#qr-cafe-id-display');
+  if (reference) reference.textContent = `Reference: ${challenge.cafeId} · changes about every 40 seconds`;
+}
 
-  try {
-    pageState.qrStatus = 'REFRESHING';
-    if (statusBadge) statusBadge.innerHTML = _renderStatusBadge('REFRESHING');
-
-    const res = await apiGet(`/api/v1/attendance/qr/active?cafeId=${cafeId}`);
-
-    if (res?.success && res.data) {
-      pageState.activeChallenge = res.data;
-      pageState.qrStatus = 'ACTIVE';
-      pageState.countdownSec = res.data.remainingSeconds || 45;
-
-      const payload = res.data.opaqueToken || res.data.qrToken;
-      const svg = generateQrSvg(payload, { size: 460, margin: 6, includeLogo: true });
-
-      if (qrBox) qrBox.innerHTML = svg;
-      if (statusBadge) statusBadge.innerHTML = _renderStatusBadge('ACTIVE');
-      if (cafeNameEl) cafeNameEl.textContent = res.data.cafeName || _getCafeDisplayName(cafeId);
-      if (cafeIdEl) cafeIdEl.textContent = `Reference: ${res.data.cafeId} · 45s Rotation`;
-      if (countdownEl) countdownEl.textContent = `Refreshes in ${pageState.countdownSec} sec`;
-    } else {
-      throw new Error('Could not fetch active QR challenge');
-    }
-  } catch (err) {
-    pageState.qrStatus = 'UNAVAILABLE';
-    if (statusBadge) statusBadge.innerHTML = _renderStatusBadge('UNAVAILABLE');
-    if (qrBox) qrBox.innerHTML = `<div style="color:var(--color-danger); padding:20px;">Failed to load QR challenge: ${err?.message || 'Offline'}</div>`;
+function _showCountdown(container, seconds) {
+  const text = pageState.qrStatus === 'ACTIVE' ? `New code in ${seconds} sec` : `Trying again in ${seconds} sec`;
+  for (const element of [container.querySelector('#qr-countdown-display'), document.querySelector('#dm-countdown')]) {
+    if (element) element.textContent = text;
   }
 }
 
-function _startCountdownLoop(container) {
-  if (pageState.timerInterval) clearInterval(pageState.timerInterval);
-  
-  pageState.timerInterval = setInterval(async () => {
-    pageState.countdownSec--;
-    const countdownEl = container.querySelector('#qr-countdown-display');
-    if (countdownEl) {
-      countdownEl.textContent = `Refreshes in ${Math.max(0, pageState.countdownSec)} sec`;
-    }
-
-    if (pageState.countdownSec <= 0) {
-      await _fetchAndRenderActiveQr(container);
-    }
-  }, 1000);
+function _showQrError(container, error) {
+  pageState.activeChallenge = null;
+  _setQrStatus(container, 'UNAVAILABLE');
+  const message = `<div style="color:#b3261e; padding:40px 20px; font-size:13px; text-align:center;">The QR code could not be loaded.<br>${escapeHtml(error?.message || 'Check the internet connection.')}</div>`;
+  const box = container.querySelector('#attendance-qr-box');
+  if (box) box.innerHTML = message;
+  const displayBox = document.querySelector('#dm-qr-box');
+  if (displayBox) displayBox.innerHTML = message;
 }
 
 function _bindEvents(container) {
@@ -568,8 +562,10 @@ function _bindEvents(container) {
   const cafeSel = container.querySelector('#qr-cafe-selector');
   cafeSel?.addEventListener('change', async (e) => {
     pageState.selectedCafeId = e.target.value;
+    pageState.geofenceData = null;
+    _setQrStatus(container, 'REFRESHING');
+    pageState.liveQr?.refresh();
     await _fetchGeofenceDetails(container);
-    await _fetchAndRenderActiveQr(container);
   });
 
   // Action: Open Display Mode / Full Screen
@@ -583,8 +579,9 @@ function _bindEvents(container) {
   const refreshBtn = container.querySelector('#btn-refresh-all-status');
   const cardRefreshBtn = container.querySelector('#btn-qr-card-refresh');
   const triggerRefresh = async () => {
+    _setQrStatus(container, 'REFRESHING');
+    pageState.liveQr?.refresh();
     await _fetchGeofenceDetails(container);
-    await _fetchAndRenderActiveQr(container);
   };
   refreshBtn?.addEventListener('click', triggerRefresh);
   cardRefreshBtn?.addEventListener('click', triggerRefresh);
@@ -593,11 +590,10 @@ function _bindEvents(container) {
   const testCurrentBtn = container.querySelector('#btn-qr-card-test');
   testCurrentBtn?.addEventListener('click', async () => {
     if (!pageState.activeChallenge) {
-      alert('No active QR challenge loaded.');
+      showToast('There is no QR code to test yet.', 'warning');
       return;
     }
-    const token = pageState.activeChallenge.opaqueToken || pageState.activeChallenge.qrToken;
-    await _performDiagnosticScan(token, container);
+    await _performDiagnosticScan(pageState.activeChallenge.token, container);
   });
 
   // Scanner controls
@@ -618,15 +614,8 @@ function _bindEvents(container) {
 
 function _openDisplayModeModal(container) {
   const mount = container.querySelector('#attendance-display-mode-mount') || document.body;
-  const payload = pageState.activeChallenge?.opaqueToken || pageState.activeChallenge?.qrToken || 'ZAMORIN_ATTENDANCE';
   const cafeName = pageState.activeChallenge?.cafeName || _getCafeDisplayName(pageState.selectedCafeId);
   const cleanCafeId = pageState.selectedCafeId || '';
-
-  const svgLarge = generateQrSvg(payload, {
-    size: Math.min(480, Math.floor(window.innerWidth * 0.82)),
-    margin: 4,
-    includeLogo: true,
-  });
 
   const overlayEl = document.createElement('div');
   overlayEl.id = 'attendance-display-mode-overlay';
@@ -654,16 +643,16 @@ function _openDisplayModeModal(container) {
           Zamorin Café ERP · Attendance Terminal
         </span>
       </div>
-      <h1 style="margin:4px 0 2px; font-size:30px; font-weight:800; color:#ffffff;">${cafeName}</h1>
+      <h1 style="margin:4px 0 2px; font-size:30px; font-weight:800; color:#ffffff;">${escapeHtml(cafeName)}</h1>
       <div style="font-family:monospace; font-size:15px; color:#a0a0a0; font-weight:700;">Outlet: ${cleanCafeId} · Server Clock: <span id="dm-clock">${pageState.serverTimeStr}</span></div>
     </div>
 
-    <div style="background:#ffffff; padding:24px; border-radius:18px; box-shadow:0 0 60px rgba(212,163,89,0.25); display:inline-block;">
-      ${svgLarge}
+    <div style="background:#ffffff; padding:24px; border-radius:18px; box-shadow:0 0 60px rgba(212,163,89,0.25); width:min(480px, 82vw, 56vh); box-sizing:border-box;" id="dm-qr-box">
+      ${container.querySelector('#attendance-qr-box')?.innerHTML || ''}
     </div>
 
     <div style="margin-top:28px; text-align:center;">
-      <div style="font-size:16px; font-weight:700; color:#d4a359;" id="dm-countdown">Refreshes in ${pageState.countdownSec} sec</div>
+      <div style="font-size:16px; font-weight:700; color:#d4a359;" id="dm-countdown">${escapeHtml(container.querySelector('#qr-countdown-display')?.textContent.trim() || '')}</div>
       <div style="font-size:12.5px; color:#666666; margin-top:8px;">Press <kbd style="background:#222; color:#eee; padding:2px 8px; border-radius:4px; border:1px solid #444;">ESC</kbd> or tap anywhere to exit kiosk display</div>
     </div>
   `;
@@ -698,10 +687,15 @@ async function _startDiagnosticScanner(container) {
     pageState.scannerStatus = 'Scanning';
     if (statusBadge) statusBadge.innerHTML = `<span class="z-badge info" style="font-size:11px;">Scanning...</span>`;
 
-    const stream = await openCamera(videoEl, { facingMode: pageState.cameraFacing });
+    const stream = await openCamera(videoEl, pageState.cameraFacing);
+    if (!videoEl.isConnected) {
+      stopCamera(stream);
+      return;
+    }
     pageState.scannerStream = stream;
     pageState.scannerActive = true;
     pageState.cameraPermissionState = 'Ready';
+    _refreshHealthCards(container);
 
     videoEl.style.display = 'block';
     if (placeholderEl) placeholderEl.style.display = 'none';
@@ -730,11 +724,13 @@ async function _startDiagnosticScanner(container) {
         }
       });
   } catch (err) {
-    const friendly = friendlyCameraError(err);
-    pageState.cameraPermissionState = 'Permission Required';
-    pageState.scannerStatus = 'Permission Required';
-    if (statusBadge) statusBadge.innerHTML = `<span class="z-badge danger" style="font-size:11px;">Permission Required</span>`;
-    alert(friendly.message);
+    stopCamera(err?.stream);
+    const label = { CAMERA_PERMISSION_DENIED: 'Permission Required', CAMERA_NOT_FOUND: 'No Camera', CAMERA_IN_USE: 'Camera in Use' }[err?.code] || 'Not Working';
+    pageState.cameraPermissionState = label;
+    pageState.scannerStatus = label;
+    if (statusBadge) statusBadge.innerHTML = `<span class="z-badge danger" style="font-size:11px;">${label}</span>`;
+    _refreshHealthCards(container);
+    showToast(err?.message || 'The camera could not be started.', 'error');
   }
 }
 
@@ -779,7 +775,7 @@ function _toggleTorch(container) {
 
   const capabilities = track.getCapabilities ? track.getCapabilities() : {};
   if (!capabilities.torch) {
-    alert('Torch is not supported by this camera.');
+    showToast('This camera has no torch.', 'warning');
     return;
   }
 
@@ -787,16 +783,23 @@ function _toggleTorch(container) {
   track.applyConstraints({
     advanced: [{ torch: pageState.torchActive }]
   }).catch(() => {
-    alert('Could not toggle torch.');
+    showToast('The torch could not be switched.', 'error');
   });
 }
 
-function _testCameraSupport(container) {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-    alert('Camera API is not supported on this device/browser.');
-    return;
+async function _testCameraSupport(container) {
+  let stream = null;
+  try {
+    stream = await openCamera(null, pageState.cameraFacing);
+    pageState.cameraPermissionState = 'Ready';
+    showToast('The camera works.', 'success');
+  } catch (err) {
+    pageState.cameraPermissionState = { CAMERA_PERMISSION_DENIED: 'Permission Required', CAMERA_NOT_FOUND: 'No Camera', CAMERA_IN_USE: 'Camera in Use' }[err?.code] || 'Not Working';
+    showToast(err?.message || 'The camera could not be started.', 'error');
+  } finally {
+    stopCamera(stream);
   }
-  alert('Camera API is supported. Click "Open Scanner" to grant permissions and begin diagnostic scanning.');
+  _refreshHealthCards(container);
 }
 
 async function _performDiagnosticScan(qrToken, container) {
@@ -804,7 +807,7 @@ async function _performDiagnosticScan(qrToken, container) {
   const scannerStatusBadge = container.querySelector('#scanner-status-badge');
 
   try {
-    const res = await apiPost('/api/v1/attendance/qr/verify', { qrToken });
+    const res = await apiPost('/attendance/qr/verify', { qrToken });
 
     if (res?.success && res.data?.valid) {
       pageState.lastTestResult = {
@@ -822,12 +825,12 @@ async function _performDiagnosticScan(qrToken, container) {
     }
   } catch (err) {
     const msg = err?.message || 'Invalid QR code';
-    const status = msg.includes('expired') ? 'QR Expired' : msg.includes('assigned') ? 'Wrong Café' : 'QR Invalid';
+    const status = err?.code === 'QR_CHALLENGE_EXPIRED' || /expired/i.test(msg) ? 'QR Expired' : /assigned/i.test(msg) ? 'Wrong Café' : 'QR Invalid';
     pageState.lastTestResult = {
       timestamp: new Date().toLocaleTimeString('en-IN') + ' IST',
       status,
-      cafeId: pageState.selectedCafeId,
-      cafeName: 'Verification Target',
+      cafeId: '',
+      cafeName: msg,
       purpose: 'ATTENDANCE_PUNCH',
       expiresAt: null,
     };
@@ -842,7 +845,12 @@ async function _performDiagnosticScan(qrToken, container) {
 
 // Cleanup hook on unmount
 export function cleanupAttendanceQrScannerPage() {
-  if (pageState.timerInterval) clearInterval(pageState.timerInterval);
+  pageState.liveQr?.stop();
+  pageState.liveQr = null;
   if (pageState.clockInterval) clearInterval(pageState.clockInterval);
-  if (pageState.scannerStream) stopCamera(pageState.scannerStream);
+  pageState.clockInterval = null;
+  pageState.scannerScanHandle?.cancel();
+  pageState.scannerScanHandle = null;
+  stopCamera(pageState.scannerStream);
+  pageState.scannerStream = null;
 }

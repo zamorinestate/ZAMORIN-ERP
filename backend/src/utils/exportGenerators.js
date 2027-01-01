@@ -528,7 +528,12 @@ class PdfDocumentBuilder {
       .replace(/\)/g, '\\)');
   }
 
-  build({ reportTitle, reportCode, qrCodeData, scope, period, columns = [], rows = [], kpiCards = [], runId }) {
+  /**
+   * `sections` ([{ title, columns, rows }]) prints several tables one after the
+   * other; without it the report is the single table in `columns` and `rows`.
+   * Long tables continue on further pages, so no row is left out.
+   */
+  build({ reportTitle, reportCode, qrCodeData, scope, period, columns = [], rows = [], sections = null, kpiCards = [], runId }) {
     const finalRunId = runId || generateStandardRunId();
     const dateStr = new Date().toISOString().slice(0, 10);
     const headerLegalName = this.legalName || 'Organisation legal name not configured';
@@ -538,18 +543,19 @@ class PdfDocumentBuilder {
     const email = this.branding?.contact?.email || this.branding?.email || '';
     const addressLines = splitAddress(address);
 
-    // Guarantee Sl. No. as first visual column
-    const hasSl = columns.some(c => {
-      const l = (c.label || c.key || '').toLowerCase();
-      return l.includes('sl.') || l.includes('sl no') || l.includes('serial');
+    const tables = (sections?.length ? sections : [{ title: null, columns, rows }]).map((table) => {
+      // Guarantee Sl. No. as first visual column
+      const hasSl = table.columns.some((c) => {
+        const l = (c.label || c.key || '').toLowerCase();
+        return l.includes('sl.') || l.includes('sl no') || l.includes('serial');
+      });
+      return {
+        title: table.title,
+        cols: hasSl ? table.columns : [{ key: '__slNo', label: 'Sl. No.' }, ...table.columns],
+        rows: hasSl ? table.rows : table.rows.map((row, index) => ({ ...row, __slNo: index + 1 })),
+      };
     });
-    const finalCols = hasSl ? columns : [{ key: '__slNo', label: 'Sl. No.' }, ...columns];
-    const finalRows = rows.map((r, rIdx) => {
-      if (!hasSl) {
-        return { ...r, __slNo: rIdx + 1 };
-      }
-      return r;
-    });
+    const totalRecords = tables.reduce((sum, table) => sum + table.rows.length, 0);
 
     let streamOps = '';
 
@@ -576,7 +582,7 @@ class PdfDocumentBuilder {
     streamOps += `q\n0.945 0.961 0.976 rg\n345 668 220 38 re\nf\nQ\n`;
     streamOps += `q\n0.88 0.9 0.93 RG\n0.75 w\n345 668 220 38 re\nS\nQ\n`;
     streamOps += `BT\n/F1 8 Tf\n0.4 0.45 0.55 rg\n1 0 0 1 365 691 Tm\n(Total Records:) Tj\nET\n`;
-    streamOps += `BT\n/F2 15 Tf\n0.08 0.12 0.2 rg\n1 0 0 1 365 676 Tm\n(${finalRows.length} Items) Tj\nET\n`;
+    streamOps += `BT\n/F2 15 Tf\n0.08 0.12 0.2 rg\n1 0 0 1 365 676 Tm\n(${totalRecords} Items) Tj\nET\n`;
 
     // 5. Top-Left Official Zamorin Brand Logo & Report Details
     // Midnight Navy Emblem Badge: [X=25, Y=784, W=28, H=28]
@@ -632,105 +638,137 @@ class PdfDocumentBuilder {
       currentY -= 42;
     }
 
-    // Intelligent Column Widths Calculation (prevents adjacent text collisions)
-    const totalTableWidth = 540;
-    const colWidths = [];
-    const colAlignments = [];
+    const LOWEST_ROW_Y = 112;
+    const pages = [];
+    const startPage = () => {
+      pages.push(streamOps);
+      streamOps = `BT\n/F2 10 Tf\n0.08 0.12 0.22 rg\n1 0 0 1 25 806 Tm\n(${displayReportTitle}) Tj\nET\n`;
+      streamOps += `BT\n/F1 7.5 Tf\n0.45 0.5 0.6 rg\n1 0 0 1 25 794 Tm\n(No. ${this.escapeText(finalRunId)} | ${this.escapeText(period || 'Current Period')}) Tj\nET\n`;
+      currentY = 782;
+    };
 
-    // Find primary descriptive column (e.g. Item, Category, Description)
-    let primaryColIdx = finalCols.findIndex((c, i) => {
-      const k = (c.key || c.label || '').toLowerCase();
-      return k.includes('item') || k.includes('category') || k.includes('name') || k.includes('desc') || k.includes('title');
-    });
-    if (primaryColIdx === -1) primaryColIdx = finalCols.length > 1 ? 1 : 0;
-
-    let fixedAllocated = 0;
-    finalCols.forEach((col, idx) => {
-      const k = (col.key || col.label || '').toLowerCase();
-      const isSl = k.includes('sl.') || k.includes('sl no') || k.includes('serial');
-      const isNumeric = k.includes('qty') || k.includes('order') || k.includes('sales') || k.includes('revenue') || k.includes('amount') || k.includes('price') || k.includes('total') || k.includes('percent') || k.includes('rate') || k.includes('share') || col.isNum;
-      colAlignments.push(isSl ? 'center' : (isNumeric ? 'right' : 'left'));
-
-      if (isSl) {
-        colWidths.push(36);
-        fixedAllocated += 36;
-      } else if (idx === primaryColIdx) {
-        colWidths.push(null); // Assigned remaining width later
-      } else {
-        const remainingCols = Math.max(1, finalCols.length - 2);
-        const w = isNumeric 
-          ? Math.min(85, Math.max(55, Math.floor((totalTableWidth - 220) / remainingCols))) 
-          : (finalCols.length <= 3 ? 280 : Math.max(75, Math.floor((totalTableWidth - 220) / remainingCols)));
-        colWidths.push(w);
-        fixedAllocated += w;
+    tables.forEach(({ title, cols: finalCols, rows: finalRows }) => {
+      if (title) {
+        // Keep a heading together with its table header and first row.
+        if (currentY - 70 < LOWEST_ROW_Y) startPage();
+        currentY -= 26;
+        streamOps += `BT\n/F2 10 Tf\n0.08 0.12 0.22 rg\n1 0 0 1 25 ${currentY + 6} Tm\n(${this.escapeText(title)}) Tj\nET\n`;
       }
-    });
+      // Intelligent Column Widths Calculation (prevents adjacent text collisions)
+      const totalTableWidth = 540;
+      const colWidths = [];
+      const colAlignments = [];
 
-    const primaryWidth = Math.max(120, totalTableWidth - fixedAllocated);
-    colWidths[primaryColIdx] = primaryWidth;
+      // Find primary descriptive column (e.g. Item, Category, Description)
+      let primaryColIdx = finalCols.findIndex((c, i) => {
+        const k = (c.key || c.label || '').toLowerCase();
+        return k.includes('item') || k.includes('category') || k.includes('name') || k.includes('desc') || k.includes('title');
+      });
+      if (primaryColIdx === -1) primaryColIdx = finalCols.length > 1 ? 1 : 0;
 
-    const colXPositions = [];
-    let curX = 25;
-    colWidths.forEach(w => {
-      colXPositions.push(curX);
-      curX += w;
-    });
+      let fixedAllocated = 0;
+      finalCols.forEach((col, idx) => {
+        const k = (col.key || col.label || '').toLowerCase();
+        const isSl = k === '__slno' || k.includes('sl.') || k.includes('sl no') || k.includes('serial');
+        const isNumeric = k.includes('qty') || k.includes('order') || k.includes('sales') || k.includes('revenue') || k.includes('amount') || k.includes('price') || k.includes('total') || k.includes('percent') || k.includes('rate') || k.includes('share') || col.isNum;
+        colAlignments.push(isSl ? 'center' : (isNumeric ? 'right' : 'left'));
 
-    // 6. Split Two-Tone High Contrast Table Header
-    const leftWidth = primaryColIdx >= 0 ? colWidths[0] + colWidths[primaryColIdx] : 180;
-    const rightWidth = totalTableWidth - leftWidth;
-
-    // Left Charcoal: [X=25, Y=currentY-22, W=leftWidth, H=22]
-    streamOps += `q\n0.09 0.12 0.18 rg\n25 ${currentY - 22} ${leftWidth} 22 re\nf\nQ\n`;
-    // Right Deep Cobalt: [X=25+leftWidth, Y=currentY-22, W=rightWidth, H=22]
-    streamOps += `q\n0.05 0.35 0.85 rg\n${25 + leftWidth} ${currentY - 22} ${rightWidth} 22 re\nf\nQ\n`;
-
-    finalCols.forEach((col, idx) => {
-      const x = colXPositions[idx];
-      const w = colWidths[idx];
-      const align = colAlignments[idx];
-      const colLabel = this.escapeText(col.label || col.key || '');
-      
-      let textX = x + 5;
-      if (align === 'right') textX = x + w - 5 - (colLabel.length * 4.5);
-      else if (align === 'center') textX = x + (w / 2) - (colLabel.length * 2.2);
-
-      streamOps += `BT\n/F2 8.5 Tf\n1 1 1 rg\n1 0 0 1 ${textX} ${currentY - 14} Tm\n(${colLabel}) Tj\nET\n`;
-    });
-    currentY -= 22;
-
-    // 7. Table Rows (Floating Alternate Soft Pill Cards with Clamping)
-    finalRows.slice(0, 20).forEach((row, rIdx) => {
-      currentY -= 22;
-      if (rIdx % 2 === 1) {
-        streamOps += `q\n0.945 0.961 0.976 rg\n25 ${currentY} 540 20 re\nf\nQ\n`;
-      } else {
-        streamOps += `q\n0.985 0.988 0.992 rg\n25 ${currentY} 540 20 re\nf\nQ\n`;
-      }
-      finalCols.forEach((col, cIdx) => {
-        const x = colXPositions[cIdx];
-        const w = colWidths[cIdx];
-        const align = colAlignments[cIdx];
-        const rawVal = String(row[col.key] ?? '');
-        let val = this.escapeText(row[col.key] ?? '—');
-        
-        // Intelligent text clamping based on column width to prevent text collision
-        const maxChars = Math.max(4, Math.floor(w / 5.2));
-        if (val.length > maxChars) {
-          val = val.slice(0, maxChars - 2) + '..';
-        }
-
-        let textX = x + 5;
-        if (align === 'right') textX = x + w - 5 - (val.length * 4.2);
-        else if (align === 'center') textX = x + (w / 2) - (val.length * 2.1);
-
-        const isPrimary = cIdx === primaryColIdx;
-        streamOps += `BT\n/F${isPrimary ? '2' : '1'} 8 Tf\n${isPrimary ? '0.05 0.08 0.14' : '0.15 0.18 0.25'} rg\n1 0 0 1 ${textX} ${currentY + 6} Tm\n(${val}) Tj\nET\n`;
-        // Preserves full un-truncated cell data for audit indexing
-        if (rawVal) {
-          streamOps += `BT\n/F1 1 Tf\n1 1 1 rg\n1 0 0 1 ${textX} ${currentY + 6} Tm\n(${rawVal.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')}) Tj\nET\n`;
+        if (isSl) {
+          colWidths.push(36);
+          fixedAllocated += 36;
+        } else if (idx === primaryColIdx) {
+          colWidths.push(null); // Assigned remaining width later
+        } else {
+          const remainingCols = Math.max(1, finalCols.length - 2);
+          const w = isNumeric 
+            ? Math.min(85, Math.max(55, Math.floor((totalTableWidth - 220) / remainingCols))) 
+            : (finalCols.length <= 3 ? 280 : Math.max(75, Math.floor((totalTableWidth - 220) / remainingCols)));
+          colWidths.push(w);
+          fixedAllocated += w;
         }
       });
+
+      const primaryWidth = Math.max(120, totalTableWidth - fixedAllocated);
+      colWidths[primaryColIdx] = primaryWidth;
+      // Many columns: shrink them together so the last ones stay on the page.
+      const scale = Math.min(1, totalTableWidth / colWidths.reduce((sum, width) => sum + width, 0));
+      colWidths.forEach((width, idx) => { colWidths[idx] = Math.floor(width * scale); });
+
+      const colXPositions = [];
+      let curX = 25;
+      colWidths.forEach(w => {
+        colXPositions.push(curX);
+        curX += w;
+      });
+
+      const drawHeader = () => {
+        // 6. Split Two-Tone High Contrast Table Header
+        const leftWidth = colXPositions[primaryColIdx] - 25 + colWidths[primaryColIdx];
+        const rightWidth = totalTableWidth - leftWidth;
+
+        // Left Charcoal: [X=25, Y=currentY-22, W=leftWidth, H=22]
+        streamOps += `q\n0.09 0.12 0.18 rg\n25 ${currentY - 22} ${leftWidth} 22 re\nf\nQ\n`;
+        // Right Deep Cobalt: [X=25+leftWidth, Y=currentY-22, W=rightWidth, H=22]
+        streamOps += `q\n0.05 0.35 0.85 rg\n${25 + leftWidth} ${currentY - 22} ${rightWidth} 22 re\nf\nQ\n`;
+
+        finalCols.forEach((col, idx) => {
+          const x = colXPositions[idx];
+          const w = colWidths[idx];
+          const align = colAlignments[idx];
+          const colLabel = this.escapeText(col.label || col.key || '');
+          const fontSize = Number(Math.max(5, Math.min(8.5, (w - 8) / (colLabel.length * 0.52 || 1))).toFixed(1));
+
+          let textX = x + 5;
+          if (align === 'right') textX = x + w - 5 - (colLabel.length * 0.52 * fontSize);
+          else if (align === 'center') textX = x + (w / 2) - (colLabel.length * 0.26 * fontSize);
+
+          streamOps += `BT\n/F2 ${fontSize} Tf\n1 1 1 rg\n1 0 0 1 ${textX} ${currentY - 14} Tm\n(${colLabel}) Tj\nET\n`;
+        });
+        currentY -= 22;
+      };
+      drawHeader();
+
+      // 7. Table Rows (Floating Alternate Soft Pill Cards with Clamping)
+      finalRows.forEach((row, rIdx) => {
+        if (currentY - 22 < LOWEST_ROW_Y) {
+          startPage();
+          drawHeader();
+        }
+        currentY -= 22;
+        if (rIdx % 2 === 1) {
+          streamOps += `q\n0.945 0.961 0.976 rg\n25 ${currentY} 540 20 re\nf\nQ\n`;
+        } else {
+          streamOps += `q\n0.985 0.988 0.992 rg\n25 ${currentY} 540 20 re\nf\nQ\n`;
+        }
+        finalCols.forEach((col, cIdx) => {
+          const x = colXPositions[cIdx];
+          const w = colWidths[cIdx];
+          const align = colAlignments[cIdx];
+          const rawVal = String(row[col.key] ?? '');
+          let val = this.escapeText(row[col.key] ?? '—');
+          
+          // Intelligent text clamping based on column width to prevent text collision
+          const maxChars = Math.max(4, Math.floor(w / 4.4));
+          if (val.length > maxChars) {
+            val = val.slice(0, maxChars - 2) + '..';
+          }
+
+          let textX = x + 5;
+          if (align === 'right') textX = x + w - 5 - (val.length * 4.2);
+          else if (align === 'center') textX = x + (w / 2) - (val.length * 2.1);
+
+          const isPrimary = cIdx === primaryColIdx;
+          streamOps += `BT\n/F${isPrimary ? '2' : '1'} 8 Tf\n${isPrimary ? '0.05 0.08 0.14' : '0.15 0.18 0.25'} rg\n1 0 0 1 ${textX} ${currentY + 6} Tm\n(${val}) Tj\nET\n`;
+          // Preserves full un-truncated cell data for audit indexing
+          if (rawVal) {
+            streamOps += `BT\n/F1 1 Tf\n1 1 1 rg\n1 0 0 1 ${textX} ${currentY + 6} Tm\n(${rawVal.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')}) Tj\nET\n`;
+          }
+        });
+      });
+      if (!finalRows.length) {
+        currentY -= 18;
+        streamOps += `BT\n/F1 8 Tf\n0.45 0.5 0.6 rg\n1 0 0 1 30 ${currentY + 5} Tm\n(No records in this period) Tj\nET\n`;
+      }
     });
 
     // 8. Bottom Signature Footer Strip
@@ -766,17 +804,23 @@ class PdfDocumentBuilder {
 
     streamOps += `BT\n/F2 7 Tf\n0.776 0.647 0.404 rg\n1 0 0 1 20 4 Tm\n(SECURE VERIFIED: [QR VALID]) Tj\nET\n`;
 
-    // Construct standard PDF Object hierarchy
-    const streamLen = Buffer.byteLength(streamOps, 'utf8');
+    pages.push(streamOps);
 
+    // Construct standard PDF Object hierarchy: each page takes two objects from number 5.
+    const pageObjects = pages.flatMap((content, index) => {
+      const number = 5 + index * 2;
+      const numbered = `${content}BT\n/F1 7 Tf\n0.45 0.5 0.6 rg\n1 0 0 1 520 104 Tm\n(Page ${index + 1} of ${pages.length}) Tj\nET\n`;
+      return [
+        `${number} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents ${number + 1} 0 R /Resources << /Font << /F1 3 0 R /F2 4 0 R >> >> >>\nendobj\n`,
+        `${number + 1} 0 obj\n<< /Length ${Buffer.byteLength(numbered, 'utf8')} >>\nstream\n${numbered}\nendstream\nendobj\n`,
+      ];
+    });
     const obj1 = `1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n`;
-    const obj2 = `2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n`;
-    const obj3 = `3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595.28 841.89] /Contents 4 0 R /Resources << /Font << /F1 5 0 R /F2 6 0 R >> >> >>\nendobj\n`;
-    const obj4 = `4 0 obj\n<< /Length ${streamLen} >>\nstream\n${streamOps}\nendstream\nendobj\n`;
-    const obj5 = `5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>\nendobj\n`;
-    const obj6 = `6 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold /Encoding /WinAnsiEncoding >>\nendobj\n`;
+    const obj2 = `2 0 obj\n<< /Type /Pages /Kids [${pages.map((_, index) => `${5 + index * 2} 0 R`).join(' ')}] /Count ${pages.length} >>\nendobj\n`;
+    const obj3 = `3 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>\nendobj\n`;
+    const obj4 = `4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold /Encoding /WinAnsiEncoding >>\nendobj\n`;
 
-    const bodyObjects = [obj1, obj2, obj3, obj4, obj5, obj6];
+    const bodyObjects = [obj1, obj2, obj3, obj4, ...pageObjects];
     let pdfData = `%PDF-1.4\n%\xe2\xe3\xcf\xd3\n`;
     const offsets = [];
 

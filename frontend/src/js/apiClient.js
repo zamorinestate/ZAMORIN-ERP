@@ -241,6 +241,11 @@ const DEFAULT_POLICY_MAP = [
   { prefix: "/auth/step-up", policy: CachePolicy.SENSITIVE_NO_CACHE },
   { prefix: "/auth/login", policy: CachePolicy.SENSITIVE_NO_CACHE },
   { prefix: "/auth/me", policy: CachePolicy.SENSITIVE_NO_CACHE },
+  // Live lists: Refresh must show what just happened on another phone or computer
+  { prefix: "/attendance", policy: CachePolicy.SENSITIVE_NO_CACHE },
+  { prefix: "/shifts", policy: CachePolicy.SENSITIVE_NO_CACHE },
+  { prefix: "/devices", policy: CachePolicy.SENSITIVE_NO_CACHE },
+  { prefix: "/approvals", policy: CachePolicy.SENSITIVE_NO_CACHE },
   { prefix: "/cafes", policy: CachePolicy.SESSION_STATIC },
   { prefix: "/reports/catalogue", policy: CachePolicy.SESSION_STATIC },
   { prefix: "/settings/system", policy: CachePolicy.SESSION_STATIC },
