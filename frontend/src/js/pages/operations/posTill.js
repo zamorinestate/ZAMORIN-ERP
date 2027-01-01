@@ -1090,10 +1090,10 @@ function renderPastOrdersListSubTab(isMaster) {
                   <div style="display:flex;gap:3px;justify-content:flex-end;">
                     <button class="z-btn z-btn-sm z-btn-ghost" data-inspect-bill="${o.billId}" style="padding:2px 5px;font-size:11px;" title="View 360 Detail" type="button">👁️</button>
                     <button class="z-btn z-btn-sm z-btn-ghost" data-reprint-bill="${o.billId}" style="padding:2px 5px;font-size:11px;" title="Reprint Receipt" type="button">🖨️</button>
-                    ${o.status === "COMPLETED" || o.status === "SAVED" ? `
+                    ${o.status === "SAVED" ? `
                       <button class="z-btn z-btn-sm z-btn-ghost" data-split-bill="${o.billId}" style="padding:2px 5px;font-size:11px;color:var(--bronze-600);" title="Split Bill" type="button">✂️</button>
                     ` : ""}
-                    ${o.status === "COMPLETED" ? `
+                    ${o.status === "COMPLETED" && o.paymentStatus !== "REFUNDED" ? `
                       <button class="z-btn z-btn-sm z-btn-ghost" data-refund-bill="${o.billId}" style="padding:2px 5px;font-size:11px;color:var(--danger);" title="Issue Refund" type="button">↩️</button>
                     ` : ""}
                     ${(isMaster || state.role === ROLES.CAFE_ADMIN) && o.status === "COMPLETED" ? `

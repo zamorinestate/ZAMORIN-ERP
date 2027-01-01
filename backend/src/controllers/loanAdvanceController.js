@@ -194,6 +194,13 @@ const getMyLoanAdvance = asyncHandler(async (request, response) => {
   });
 });
 
+/** Staff sessions do not always carry a café, but the employee record does. */
+async function getOwnCafeId(organisationId, userId) {
+  const { User } = require('../models/User');
+  const user = await User.findOne({ organisationId, userId }).select('primaryCafeId assignedCafeIds').lean();
+  return user?.primaryCafeId || user?.assignedCafeIds?.[0] || null;
+}
+
 const requestLoan = asyncHandler(async (request, response) => {
   assertNotNormalMaster(request);
   const { organisationId, userId, fullName, assignedCafeIds } = request.auth;
@@ -206,7 +213,7 @@ const requestLoan = asyncHandler(async (request, response) => {
 
   const count = await StaffLoanAdvance.countDocuments({ organisationId });
   const loanAdvanceId = `LN-${new Date().getFullYear()}-${String(count + 1).padStart(4, '0')}`;
-  const cafeId = assignedCafeIds?.[0] || request.auth.primaryCafeId;
+  const cafeId = request.auth.primaryCafeId || assignedCafeIds?.[0] || (await getOwnCafeId(organisationId, userId));
   if (!cafeId) {
     throw new ApiError(400, 'CAFE_ID_REQUIRED', 'A café assignment is required for a loan or advance request.');
   }
@@ -253,7 +260,7 @@ const requestSalaryAdvance = asyncHandler(async (request, response) => {
 
   const count = await StaffLoanAdvance.countDocuments({ organisationId });
   const loanAdvanceId = `ADV-${new Date().getFullYear()}-${String(count + 1).padStart(4, '0')}`;
-  const cafeId = assignedCafeIds?.[0] || request.auth.primaryCafeId;
+  const cafeId = request.auth.primaryCafeId || assignedCafeIds?.[0] || (await getOwnCafeId(organisationId, userId));
   if (!cafeId) {
     throw new ApiError(400, 'CAFE_ID_REQUIRED', 'A café assignment is required for a loan or advance request.');
   }

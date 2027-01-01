@@ -1931,7 +1931,7 @@ function openDiscrepancyModal(onDoneCallback) {
   modal.querySelector("#dmodal-submit-btn")?.addEventListener("click", async () => {
     const memo = modal.querySelector("#dmodal-memo").value.trim();
     if (!memo) {
-      showToast("Please provide details for the discrepancy.");
+      showToast("Please provide details for the discrepancy.", "error");
       return;
     }
 

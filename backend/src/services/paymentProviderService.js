@@ -447,7 +447,10 @@ class PaymentProviderService {
   /**
    * Generate device dynamic BharatQR for EDC / Android POS terminal (Benchmark A060)
    */
-  static generateDeviceDynamicQR({ billId, amountPaisa, terminalId = 'EDC-01', cafeVpa = 'zamorin@icici' } = {}) {
+  static generateDeviceDynamicQR({ billId, amountPaisa, terminalId = 'EDC-01', cafeVpa = '' } = {}) {
+    if (!cafeVpa) {
+      throw new ApiError(400, 'UPI_ID_REQUIRED', 'Add the café UPI ID before making a payment code.');
+    }
     const amount = Math.round(Number(amountPaisa || 0));
     if (amount <= 0) {
       throw new ApiError(400, 'INVALID_AMOUNT', 'QR amount must be positive paise.');

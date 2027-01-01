@@ -21,6 +21,7 @@ import { applyAppearance, startAutoPagination } from "./utils/zui.js";
 import { startEmojiIcons } from "./utils/emojiIcons.js";
 import { startNotConnected } from "./utils/notConnected.js";
 import { startRecordPickers } from "./utils/recordPicker.js";
+import { loadSavedPreferences } from "./utils/preferences.js";
 import { startPosPhase3 } from "./utils/posPhase3.js";
 import { installAlertShim } from "./utils/dialogs.js";
 import { NAVIGATION, ROLES, isRouteAllowed } from "./navigation.js";
@@ -1079,7 +1080,7 @@ startNotConnected(); startPosPhase3(); installAlertShim();
         window.history.replaceState(null, "", `/#${state.route || "dashboard"}`);
       }
     }
-    await loadCafesForSelector();
+    await Promise.all([loadCafesForSelector(), loadSavedPreferences()]);
     renderShell();
     registerServiceWorker().catch(() => {});
     return;
@@ -1170,7 +1171,7 @@ startNotConnected(); startPosPhase3(); installAlertShim();
           window.history.replaceState(null, "", `/#${urlHash || state.route || "dashboard"}`);
         }
       }
-      await loadCafesForSelector();
+      await Promise.all([loadCafesForSelector(), loadSavedPreferences()]);
       renderShell();
       registerServiceWorker().catch(() => {});
       return;

@@ -657,7 +657,7 @@ async function recordVendorPayment({
       cashTx = new CashTransaction({
         cashTransactionId: cashSeq,
         organisationId,
-        cafeId: openInvoices[0]?.cafeId || effectiveAuth.cafeId || 'CAFE-001',
+        cafeId: openInvoices[0]?.cafeId || effectiveAuth.cafeId,
         businessDate,
         transactionType: 'PAID_OUT',
         direction: 'OUT',
@@ -837,7 +837,7 @@ async function recordVendorAdvance({
       cashTx = new CashTransaction({
         cashTransactionId: cashSeq,
         organisationId,
-        cafeId: cafeId || effectiveAuth.cafeId || 'CAFE-001',
+        cafeId: cafeId || effectiveAuth.cafeId,
         businessDate,
         transactionType: 'PAID_OUT',
         direction: 'OUT',
@@ -1305,7 +1305,7 @@ async function reversePayment({
       const reversalCashTx = new CashTransaction({
         cashTransactionId: cashSeq,
         organisationId,
-        cafeId: originalEntry.cafeId || 'CAFE-001',
+        cafeId: originalEntry.cafeId,
         businessDate,
         transactionType: 'PAID_IN',
         direction: 'IN',

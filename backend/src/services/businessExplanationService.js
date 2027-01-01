@@ -22,7 +22,12 @@ const SalesForecastingService = require('./salesForecastingService');
 const StockoutRiskService = require('./stockoutRiskService');
 const SupplierPriceVarianceService = require('./supplierPriceVarianceService');
 const { Bill } = require('../models/Bill');
+const { Cafe } = require('../models/Cafe');
 const ApiError = require('../utils/ApiError');
+
+async function listActiveCafes(organisationId) {
+  return Cafe.find({ organisationId, status: 'ACTIVE' }).select('cafeId name').sort({ cafeId: 1 }).limit(100).lean();
+}
 
 const APPROVED_QUESTION_CATALOG = [
   {
@@ -53,7 +58,7 @@ const APPROVED_QUESTION_CATALOG = [
     questionKey: 'CAFE_COMPARISON',
     category: 'MULTI_OUTLET_BENCHMARK',
     title: 'Multi-Outlet Sales & Risk Comparison',
-    description: 'Compares sales volumes and critical stockout alerts across Kozhikode Beach and Wayanad.',
+    description: 'Compares sales volumes and critical stockout alerts across your cafés.',
   },
 ];
 
@@ -206,14 +211,18 @@ class BusinessExplanationService {
         reportingPeriod = 'Next 14 Days';
         drillDownLink = '/procurement';
 
-        const targetCafe = cleanCafe || 'KOZHIKODE_BEACH';
-        const riskReport = await StockoutRiskService.evaluateStockoutRisk({
-          organisationId: cleanOrg,
-          cafeId: targetCafe,
-          horizonDays: 14,
-        });
+        const targets = cleanCafe ? [{ cafeId: cleanCafe, name: cleanCafe }] : await listActiveCafes(cleanOrg);
+        const criticalItems = [];
+        for (const cafe of targets) {
+          const riskReport = await StockoutRiskService.evaluateStockoutRisk({
+            organisationId: cleanOrg,
+            cafeId: cafe.cafeId,
+            horizonDays: 14,
+          });
+          criticalItems.push(...riskReport.itemsAtRisk.filter(i => i.riskLevel === 'CRITICAL'));
+        }
+        const targetCafe = cleanCafe || (targets.length === 1 ? targets[0].name : `your ${targets.length} cafés`);
 
-        const criticalItems = riskReport.itemsAtRisk.filter(i => i.riskLevel === 'CRITICAL');
         resultData = {
           criticalCount: criticalItems.length,
           criticalItems: criticalItems.map(i => ({
@@ -280,16 +289,18 @@ class BusinessExplanationService {
         reportingPeriod = 'Past 30 Days & Current State';
         drillDownLink = '/reports/consolidated';
 
-        const cafes = ['KOZHIKODE_BEACH', 'WAYANAD'];
+        const cafes = (await listActiveCafes(cleanOrg)).filter(c => !cleanCafe || c.cafeId === cleanCafe);
         const comparisons = [];
+        const periodStart = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
 
-        for (const cid of cafes) {
+        for (const cafe of cafes) {
           const bills = await Bill.find({
             organisationId: cleanOrg,
-            cafeId: cid,
+            cafeId: cafe.cafeId,
             status: 'COMPLETED',
             paymentStatus: { $nin: ['REFUNDED', 'UNPAID'] },
             isTraining: { $ne: true },
+            createdAt: { $gte: periodStart },
           }).select('totalPaisa refundedTotalPaisa').lean();
 
           const totalRev = bills.reduce(
@@ -298,17 +309,21 @@ class BusinessExplanationService {
           );
 
           comparisons.push({
-            cafeId: cid,
+            cafeId: cafe.cafeId,
+            cafeName: cafe.name,
             completedBillsCount: bills.length,
             totalRevenuePaisa: totalRev,
           });
         }
 
         resultData = { multiOutletComparison: comparisons };
-        summaryExplanation = `Compared ${comparisons.length} outlets. Kozhikode Beach has ₹${(comparisons[0].totalRevenuePaisa / 100).toLocaleString('en-IN')} across ${comparisons[0].completedBillsCount} bills; Wayanad has ₹${(comparisons[1].totalRevenuePaisa / 100).toLocaleString('en-IN')} across ${comparisons[1].completedBillsCount} bills.`;
+        comparisons.sort((a, b) => b.totalRevenuePaisa - a.totalRevenuePaisa);
+        summaryExplanation = comparisons.length
+          ? `Compared ${comparisons.length} café(s) over the past 30 days. ${comparisons.map(c => `${c.cafeName} has ₹${(c.totalRevenuePaisa / 100).toLocaleString('en-IN')} across ${c.completedBillsCount} bills`).join('; ')}.`
+          : 'There is no active café to compare yet.';
 
         comparisons.forEach(c => {
-          contributingFactors.push(`${c.cafeId}: ₹${(c.totalRevenuePaisa / 100).toFixed(2)} total net revenue.`);
+          contributingFactors.push(`${c.cafeName}: ₹${(c.totalRevenuePaisa / 100).toFixed(2)} total net revenue.`);
         });
         break;
       }

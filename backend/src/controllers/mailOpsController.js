@@ -56,7 +56,7 @@ const getMailOpsStatus = asyncHandler(async (request, response) => {
   const rawSettings = await SystemCommunicationSettings.findOne({ organisationId });
   const settings = (rawSettings?.toObject ? rawSettings.toObject() : rawSettings) || {
     operationsEmail: 'zamorinestatepvtltd.erp@gmail.com',
-    primaryMasterEmail: 'pradeeshk331@gmail.com',
+    primaryMasterEmail: 'zamorinestatepvtltd.erp@gmail.com',
     provider: 'GMAIL_API',
     oauthStatus: 'CONNECTED',
     oauthCapabilities: { readMail: true, sendMail: true, modifyLabels: true, sendAsSettings: false },

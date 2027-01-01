@@ -241,13 +241,14 @@ NAME = ANEESH R
     assert.equal(step3.sessionStep, 'CART_UPDATED');
     assert.ok(step3.responsePayload.interactive.body.text.includes('Added ESPRESSO'));
 
-    // 5. Checkout and dynamic UPI link generation
+    // 5. Checkout and dynamic UPI link generation, to the configured UPI ID only
+    process.env.WHATSAPP_ORDER_UPI_ID = 'orders@testbank';
     const step4 = await WhatsAppOrderingBotService.handleIncomingMessage({
       fromPhone: customerPhone,
       text: 'action_checkout',
     });
     assert.equal(step4.sessionStep, 'CHECKOUT');
-    assert.ok(step4.responsePayload.text.includes('upi://pay?pa=zamorin.cafe@okhdfcbank'));
+    assert.ok(step4.responsePayload.text.includes('upi://pay?pa=orders@testbank'));
 
     // 6. Dispatch Notification Template
     const dispatchPing = WhatsAppOrderingBotService.generateDispatchNotification({

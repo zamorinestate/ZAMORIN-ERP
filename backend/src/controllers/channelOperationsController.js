@@ -21,7 +21,7 @@ const { FrontServiceTools } = require('../services/frontServiceTools');
 const { AggregatorIntakeService } = require('../services/aggregatorIntakeService');
 const { AggregatorPayoutReconciliationService } = require('../services/aggregatorPayoutReconciliationService');
 const { ChannelOrder } = require('../models/ChannelOrder');
-const { findCafeForGuest, tableOrderNumber } = require('../services/channelPricingService');
+const { findCafeForGuest, getChannelMenu, tableOrderNumber } = require('../services/channelPricingService');
 const { OnlineChannelConfig } = require('../models/OnlineChannelConfig');
 const { DiningTable } = require('../models/DiningTable');
 const { ApiError } = require('../utils/ApiError');
@@ -1407,40 +1407,34 @@ async function requestBillHandler(req, res, next) {
 // ── Benchmark F287–F291: Digital Menu Board Signage TV Studio ──
 async function getMenuBoardSlidesHandler(req, res, next) {
   try {
-    const cafeId = (req.query.cafeId || req.auth?.primaryCafeId || 'ZC-0001').trim().toUpperCase();
-    const pairingCode = req.query.pairingCode || 'TV-ZAMORIN-2026';
+    const cafeId = String(req.query.cafeId || req.auth?.primaryCafeId || '').trim().toUpperCase();
+    assertCafeAccess(req, cafeId);
+    const pairingCode = req.query.pairingCode || null;
 
-    const slides = [
-      {
-        slideId: 'SLIDE-01',
-        title: 'Estate Specialty Brews',
-        category: 'COFFEE',
-        imageUrl: 'https://images.unsplash.com/photo-1501339847302-ac426a4a7cbb',
-        specials: [
-          { name: 'Monsooned Malabar Pour Over', priceRupees: 280, tag: 'Chef Choice' },
-          { name: 'Wayanad Cardamom Cold Brew', priceRupees: 240, tag: 'Signature' },
-        ],
-        rotationSeconds: 15,
-      },
-      {
-        slideId: 'SLIDE-02',
-        title: 'Fresh Malabar Artisanal Bakes',
-        category: 'BAKERY',
-        imageUrl: 'https://images.unsplash.com/photo-1509440159596-0249088772ff',
-        specials: [
-          { name: 'Almond & Cardamom Frangipane Tart', priceRupees: 310, tag: 'Fresh Baked' },
-          { name: 'Spiced Jaggery Sourdough Bun', priceRupees: 180, tag: 'Bestseller' },
-        ],
-        rotationSeconds: 15,
-      },
-    ];
+    // One slide for each dish on sale now, from the café's own dine-in menu
+    const categories = await getChannelMenu({
+      cafeId,
+      organisationId: req.auth.organisationId,
+      modes: ['DINE_IN'],
+    });
+    const slides = Object.entries(categories)
+      .flatMap(([category, items]) => items.filter((item) => !item.isSoldOut).map((item) => ({
+        slideId: item.menuItemId,
+        category,
+        title: item.name,
+        subtitle: item.description || '',
+        imageUrl: item.imageUrl || null,
+        pricePaisa: item.pricePaisa,
+        displayDurationSeconds: 10,
+      })))
+      .slice(0, 60);
 
     return res.status(200).json({
       success: true,
       data: {
         cafeId,
         pairingCode,
-        isPaired: true,
+        isPaired: Boolean(pairingCode),
         transitionEffect: 'CROSSFADE',
         totalSlides: slides.length,
         slides,

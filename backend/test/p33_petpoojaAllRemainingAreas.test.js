@@ -35,6 +35,7 @@ const { CafeInventoryConfig } = require('../src/models/CafeInventoryConfig');
 const { StockTransfer } = require('../src/models/StockTransfer');
 const { Customer } = require('../src/models/Customer');
 const { Cafe } = require('../src/models/Cafe');
+const { ChannelOrder } = require('../src/models/ChannelOrder');
 const { OnlineChannelConfig } = require('../src/models/OnlineChannelConfig');
 
 // Services & Controllers
@@ -290,7 +291,21 @@ test('Area 3: Day-Specific Timing Windows in Menu Availability (A036, F048)', as
 });
 
 test('Area 3: Locality-Based Distance Delivery Fee Matrix (A037, F078)', async () => {
-  // Configured default tiers: Zone 1 (3000p / ₹30), Zone 2 (5000p / ₹50), Zone 3 (8000p / ₹80)
+  // No distance zones set up yet: nothing is charged that the café did not choose
+  const { req: req0, res: res0, getData: getData0 } = buildMockReqRes('STAFF', {}, { cafeId: 'ZC-0001', localityZone: 'ZONE_1' });
+  await channelOperationsController.calculateDeliveryFeeHandler(req0, res0);
+  assert.equal(getData0().data?.deliveryFeePaisa, 0);
+
+  // Zones chosen by the café: Zone 1 (₹30), Zone 2 (₹50), Zone 3 (₹80)
+  await OnlineChannelConfig.findOneAndUpdate(
+    { organisationId: 'ORG-ZAMORIN', cafeId: 'ZC-0001' },
+    { $set: { 'directWeb.localityDistanceTiers': [
+      { zoneName: 'Zone 1', maxDistanceKm: 3, feePaisa: 3000 },
+      { zoneName: 'Zone 2', maxDistanceKm: 6, feePaisa: 5000 },
+      { zoneName: 'Zone 3', maxDistanceKm: 10, feePaisa: 8000 },
+    ] } },
+    { upsert: true }
+  );
   const { req: req1, res: res1, getData: getData1 } = buildMockReqRes('STAFF', {}, { cafeId: 'ZC-0001', localityZone: 'ZONE_1' });
   await channelOperationsController.calculateDeliveryFeeHandler(req1, res1);
   assert.equal(getData1().data?.deliveryFeePaisa, 3000);
@@ -389,6 +404,17 @@ test('Area 5: 30-Minute Kitchen Snooze pauses incoming online channels (A081, F0
 });
 
 test('Area 5: Self-Delivery Driver WhatsApp Dispatch (A077, F096)', async () => {
+  await ChannelOrder.create({
+    orderId: 'ORD-DEL-77',
+    orderNumber: 'WEB-77',
+    organisationId: 'ORG-ZAMORIN',
+    cafeId: 'ZC-0001',
+    channel: 'DIRECT_WEB',
+    fulfilmentMode: 'DELIVERY',
+    customer: { name: 'Amina', phone: '9847012345', deliveryAddress: 'Beach Road, Villa 4' },
+    lineItems: [{ menuItemId: 'MENU-1', itemNameSnapshot: 'Latte', quantity: 1, unitPricePaisa: 10000, lineSubtotalPaisa: 10000, lineTotalPaisa: 10000 }],
+    pricing: { subtotalPaisa: 10000, totalPaisa: 10000 },
+  });
   const { req, res, getStatus, getData } = buildMockReqRes('STAFF', {}, {
     driverPhone: '9847099999',
     customerName: 'Amina',
@@ -398,7 +424,7 @@ test('Area 5: Self-Delivery Driver WhatsApp Dispatch (A077, F096)', async () => 
 
   await channelOperationsController.whatsAppDispatchHandler(req, res);
   assert.equal(getStatus(), 200);
-  assert.ok(getData().data.clickToChatUrl.includes('wa.me/9847099999'));
+  assert.ok(getData().data.clickToChatUrl.includes('wa.me/919847099999'));
   assert.ok(getData().data.clickToChatUrl.includes('Beach'));
 });
 
@@ -598,11 +624,12 @@ test('Area 8: Wireless Table Calling Chime with 60-Sec Anti-Abuse Cooldown (F281
 });
 
 test('Area 8: Digital Menu Board Signage TV Slides (F287–F291)', async () => {
-  const { req, res, getStatus, getData } = buildMockReqRes('STAFF', {}, {}, { cafeId: 'ZC-0001' });
+  const { req, res, getStatus, getData } = buildMockReqRes('STAFF', {}, {}, { cafeId: 'ZC-0001', pairingCode: 'TV-ZAMORIN-2026' });
   await channelOperationsController.getMenuBoardSlidesHandler(req, res);
 
   assert.equal(getStatus(), 200);
-  assert.ok(getData().data?.slides?.length > 0);
+  // The slides are the café's own dishes, never samples
+  assert.ok(getData().data.slides.some((slide) => slide.title === 'Unqualified Pastry' && slide.pricePaisa === 15000));
   assert.equal(getData().data?.pairingCode, 'TV-ZAMORIN-2026');
 });
 

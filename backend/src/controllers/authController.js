@@ -941,15 +941,10 @@ const loginWithAppPin = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'INVALID_PIN_FORMAT', 'A valid 6-digit numeric PIN is required.');
   }
 
-  const searchEmails = [userEmail];
-  if (userEmail === 'master@zamorin.cafe' || userEmail === 'admin@zamorin.com') {
-    searchEmails.push('pradeeshk331@gmail.com');
-  }
-
   const { User } = require('../models/User');
   const user = await User.findOne({
     organisationId: orgId,
-    email: { $in: searchEmails },
+    email: userEmail,
     accountStatus: 'ACTIVE',
     archivedAt: null,
   }).select('+appPinHash');
@@ -2487,8 +2482,8 @@ const getSelfPrivacySecurity = asyncHandler(
           noticeVersion: '2026.1',
           governanceStandard: 'Digital Personal Data Protection Act (DPDP) 2023 & ISO/IEC 27001',
           statement:
-            'Zamorin Café LLP processes your personal information strictly for employment administration, statutory compliance, and operational duties. You have the right to review your data, request correction of inaccurate records, and submit governed privacy requests.',
-          dataProtectionOfficer: 'privacy-officer@zamorin.cafe',
+            'Zamorin Estate Pvt. Ltd. processes your personal information strictly for employment administration, statutory compliance, and operational duties. You have the right to review your data, request correction of inaccurate records, and submit governed privacy requests.',
+          dataProtectionOfficer: 'zamorinestatepvtltd.erp@gmail.com',
         },
         personalInfo,
         sessions: safeSessions,

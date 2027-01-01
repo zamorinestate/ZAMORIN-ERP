@@ -103,6 +103,7 @@ async function getChannelMenu({ organisationId, cafeId, modes }) {
       menuItemId: item.menuItemId,
       name: item.name,
       description: item.description || '',
+      imageUrl: item.imageUrl || null,
       pricePaisa: basePricePaisa(item, offering),
       taxRatePercent: item.taxRatePercent ?? 5,
       isVegetarian: !(item.dietaryTags || []).some((tag) => ['NON_VEG', 'CONTAINS_EGG'].includes(tag)),

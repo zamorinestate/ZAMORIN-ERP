@@ -435,14 +435,13 @@ function renderDailyPayoutWidget(payouts) {
             <div style="font-size:11.5px; color:var(--muted);">Consolidates daily platform sales, commissions, EDC card batches, and estimated bank deposits.</div>
           </div>
         </div>
-        <span class="z-badge info" style="font-size:11px; font-weight:700;">ACTIVE GATEWAY</span>
       </div>
     `;
   }
 
   const grossAgg = fmtInr((payouts.aggregatorSettlement?.aggregatorGrossPaisa || 0) / 100);
-  const commAgg = fmtInr((payouts.aggregatorSettlement?.estimatedCommissionPaisa || 0) / 100);
-  const netAgg = fmtInr((payouts.aggregatorSettlement?.estimatedNetPayoutPaisa || 0) / 100);
+  const commAgg = payouts.aggregatorSettlement?.estimatedCommissionPaisa == null ? "Not known yet" : fmtInr((payouts.aggregatorSettlement.estimatedCommissionPaisa) / 100);
+  const netAgg = payouts.aggregatorSettlement?.estimatedNetPayoutPaisa == null ? "Not known yet" : fmtInr(payouts.aggregatorSettlement.estimatedNetPayoutPaisa / 100);
   const directBank = fmtInr((payouts.bankSettlement?.directTerminalSettlementPaisa || 0) / 100);
   const totalDeposit = fmtInr((payouts.bankSettlement?.estimatedTotalBankDepositPaisa || 0) / 100);
   const status = payouts.bankSettlement?.status || "PENDING_RECONCILIATION";
@@ -451,7 +450,6 @@ function renderDailyPayoutWidget(payouts) {
     <div class="z-card" style="padding:16px 20px; margin-bottom:20px; border-left:4px solid #2563EB;">
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
         <div style="display:flex; align-items:center; gap:8px;">
-          <span style="background:#2563EB; color:#FFF; font-size:10px; font-weight:800; padding:2px 6px; border-radius:4px;">A001 GATEWAY</span>
           <h4 style="font-size:14px; font-weight:800; margin:0; color:var(--ink);">Daily Financial Activity &amp; Bank Payout Summary</h4>
         </div>
         <div style="display:flex; align-items:center; gap:8px;">
@@ -468,7 +466,7 @@ function renderDailyPayoutWidget(payouts) {
         </div>
         <div style="background:var(--surface-sunken); padding:10px; border-radius:6px; border:1px solid var(--border-subtle);">
           <div style="color:var(--muted); font-size:11px;">Platform Deductions</div>
-          <div style="font-size:15px; font-weight:800; color:var(--color-danger); font-family:var(--font-mono); margin-top:2px;">-${commAgg}</div>
+          <div style="font-size:15px; font-weight:800; color:var(--color-danger); font-family:var(--font-mono); margin-top:2px;">${commAgg}</div>
           <div style="font-size:10.5px; color:var(--muted);">Commission, GST &amp; tech fees</div>
         </div>
         <div style="background:var(--surface-sunken); padding:10px; border-radius:6px; border:1px solid var(--border-subtle);">
@@ -484,7 +482,7 @@ function renderDailyPayoutWidget(payouts) {
         <div style="background:linear-gradient(135deg, rgba(16,185,129,0.1), rgba(37,99,235,0.1)); padding:10px; border-radius:6px; border:1px solid rgba(16,185,129,0.3);">
           <div style="color:var(--muted); font-size:11px; font-weight:700;">Est. Total Bank Deposit</div>
           <div style="font-size:16px; font-weight:900; color:#059669; font-family:var(--font-mono); margin-top:2px;">${totalDeposit}</div>
-          <div style="font-size:10.5px; color:var(--muted);">Aggregator net + Direct terminals</div>
+          <div style="font-size:10.5px; color:var(--muted);">Cards and UPI. App payouts come separately.</div>
         </div>
       </div>
     </div>
@@ -494,8 +492,8 @@ function renderDailyPayoutWidget(payouts) {
 function renderDailyPayoutsTab(payouts) {
   const p = payouts || {};
   const gross = fmtInr((p.aggregatorSettlement?.aggregatorGrossPaisa || 0) / 100);
-  const comm = fmtInr((p.aggregatorSettlement?.estimatedCommissionPaisa || 0) / 100);
-  const net = fmtInr((p.aggregatorSettlement?.estimatedNetPayoutPaisa || 0) / 100);
+  const comm = p.aggregatorSettlement?.estimatedCommissionPaisa == null ? "Not known yet" : fmtInr(p.aggregatorSettlement.estimatedCommissionPaisa / 100);
+  const net = p.aggregatorSettlement?.estimatedNetPayoutPaisa == null ? "Not known yet" : fmtInr(p.aggregatorSettlement.estimatedNetPayoutPaisa / 100);
   const direct = fmtInr((p.bankSettlement?.directTerminalSettlementPaisa || 0) / 100);
   const cash = fmtInr((p.collectionsByChannel?.cashDrawerPaisa || 0) / 100);
   const upi = fmtInr((p.collectionsByChannel?.upiPaisa || 0) / 100);
@@ -509,7 +507,6 @@ function renderDailyPayoutsTab(payouts) {
           <h3 style="font-size:16px; font-weight:800; margin:0 0 4px; color:var(--ink);">Daily Financial Activity, Payouts &amp; Bank Remittances</h3>
           <p style="font-size:12px; color:var(--muted); margin:0;">Authoritative consolidation of aggregator payouts, commission deductions, card terminals and bank accounts.</p>
         </div>
-        <span class="z-badge info" style="font-size:11px; font-weight:700;">AUDIT COMPLIANT</span>
       </div>
 
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-bottom:20px;">
@@ -520,7 +517,7 @@ function renderDailyPayoutsTab(payouts) {
         </div>
         <div style="background:var(--surface-sunken); padding:14px; border-radius:8px; border:1px solid var(--border-subtle);">
           <div style="font-size:11.5px; color:var(--muted); margin-bottom:2px;">Platform Deductions &amp; TDS</div>
-          <div style="font-size:18px; font-weight:800; color:var(--color-danger); font-family:var(--font-mono);">-${comm}</div>
+          <div style="font-size:18px; font-weight:800; color:var(--color-danger); font-family:var(--font-mono);">${comm}</div>
           <div style="font-size:11px; color:var(--muted); margin-top:2px;">Aggregator fee + GST deduction</div>
         </div>
         <div style="background:var(--surface-sunken); padding:14px; border-radius:8px; border:1px solid var(--border-subtle);">

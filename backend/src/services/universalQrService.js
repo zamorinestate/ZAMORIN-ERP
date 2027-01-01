@@ -61,7 +61,10 @@ class UniversalQrService {
         payload = `ZAMORIN:ATT:${encodeURIComponent(cafeId || 'HQ')}:${opaqueToken}`;
         break;
       case 'PAYMENT_UPI':
-        payload = metadata.upiUri || `upi://pay?pa=ops@zamorin&pn=ZamorinCafe&am=${metadata.amount || '0'}&cu=INR&tn=${encodeURIComponent(targetEntityId)}`;
+        if (!metadata.upiUri && !metadata.upiId) {
+          throw new ApiError(400, 'UPI_ID_REQUIRED', 'Add the UPI ID that should receive the money.');
+        }
+        payload = metadata.upiUri || `upi://pay?pa=${encodeURIComponent(metadata.upiId)}&pn=ZamorinCafe&am=${metadata.amount || '0'}&cu=INR&tn=${encodeURIComponent(targetEntityId)}`;
         break;
       case 'DOCUMENT_VERIFICATION':
         payload = `https://zamorin.app/verify/doc/${encodeURIComponent(targetEntityId)}?t=${opaqueToken}`;

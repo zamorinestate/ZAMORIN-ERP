@@ -13,6 +13,7 @@ const { Bill } = require('../models/Bill');
 const { Expense } = require('../models/Expense');
 const { DepartmentOrder } = require('../models/DepartmentOrder');
 const { Cafe } = require('../models/Cafe');
+const { buildTaxInvoiceFromBill } = require('../utils/billTaxInvoice');
 const { RegisterSession } = require('../models/RegisterSession');
 const { Payslip } = require('../models/Payslip');
 const { PersonalLedger } = require('../models/PersonalLedger');
@@ -1677,51 +1678,8 @@ const getEInvoicePayloadHandler = asyncHandler(async (request, response) => {
       throw new ApiError(400, 'SELLER_GSTIN_REQUIRED', 'This bill was issued without a GST number.');
     }
 
-    invoice = {
-      invoiceId: bill.billId,
-      invoiceNumber: bill.invoiceNumber || bill.billId,
-      invoiceDate: bill.businessDate ? new Date(bill.businessDate) : bill.createdAt,
-      cafeId: bill.cafeId,
-      supplierDetails: {
-        legalName: 'ZAMORIN CAFE PRIVATE LIMITED',
-        tradeName: 'Zamorin Café',
-        gstin: bill.gstRegistrationNumber,
-        addressLine1: 'Ground Floor, Cyberpark, Kozhikode',
-        city: 'Kozhikode',
-        stateCode: '32',
-        stateName: 'Kerala',
-        pincode: '673016',
-      },
-      recipientDetails: {
-        legalName: bill.customerName || 'Registered Enterprise Guest',
-        gstin: bill.b2bCustomerGstin || null,
-        addressLine1: 'Commercial Delivery Address',
-        city: 'Kozhikode',
-        stateCode: '32',
-        stateName: 'Kerala',
-        pincode: '673001',
-      },
-      taxSummary: {
-        taxableAmountPaisa: bill.taxableAmountPaisa || bill.subtotalPaisa || 0,
-        cgstPaisa: bill.cgstPaisa || (bill.taxPaisa ? Math.round(bill.taxPaisa / 2) : 0),
-        sgstPaisa: bill.sgstPaisa || (bill.taxPaisa ? Math.round(bill.taxPaisa / 2) : 0),
-        totalTaxPaisa: bill.taxPaisa || 0,
-        grandTotalPaisa: bill.totalPaisa || 0,
-      },
-      lineItems: (bill.lineItems || []).map((li, idx) => ({
-        itemNumber: idx + 1,
-        itemName: li.itemNameSnapshot || 'Food & Beverage Item',
-        hsnSacCode: li.hsnSacCode || '996331',
-        quantity: li.quantity || 1,
-        unitOfMeasure: 'OTH',
-        unitPricePaisa: li.unitPricePaisa || 0,
-        lineTaxablePaisa: li.lineSubtotalPaisa || (li.unitPricePaisa * (li.quantity || 1)),
-        gstRatePercent: 5,
-        cgstPaisa: Math.round(((li.lineSubtotalPaisa || 0) * 0.025)),
-        sgstPaisa: Math.round(((li.lineSubtotalPaisa || 0) * 0.025)),
-        totalLineAmountPaisa: Math.round((li.lineSubtotalPaisa || 0) * 1.05),
-      })),
-    };
+    const cafe = await Cafe.findOne({ organisationId, cafeId: bill.cafeId }).lean();
+    invoice = buildTaxInvoiceFromBill(bill, cafe);
   }
 
   ensureCafeAccess(request, invoice.cafeId);
@@ -1771,51 +1729,8 @@ const getEWayBillPayloadHandler = asyncHandler(async (request, response) => {
       throw new ApiError(400, 'SELLER_GSTIN_REQUIRED', 'This bill was issued without a GST number.');
     }
 
-    invoice = {
-      invoiceId: bill.billId,
-      invoiceNumber: bill.invoiceNumber || bill.billId,
-      invoiceDate: bill.businessDate ? new Date(bill.businessDate) : bill.createdAt,
-      cafeId: bill.cafeId,
-      supplierDetails: {
-        legalName: 'ZAMORIN CAFE PRIVATE LIMITED',
-        tradeName: 'Zamorin Café',
-        gstin: bill.gstRegistrationNumber,
-        addressLine1: 'Ground Floor, Cyberpark, Kozhikode',
-        city: 'Kozhikode',
-        stateCode: '32',
-        stateName: 'Kerala',
-        pincode: '673016',
-      },
-      recipientDetails: {
-        legalName: bill.customerName || 'Registered Enterprise Guest',
-        gstin: bill.b2bCustomerGstin || null,
-        addressLine1: 'Commercial Delivery Address',
-        city: 'Kozhikode',
-        stateCode: '32',
-        stateName: 'Kerala',
-        pincode: '673001',
-      },
-      taxSummary: {
-        taxableAmountPaisa: bill.taxableAmountPaisa || bill.subtotalPaisa || 0,
-        cgstPaisa: bill.cgstPaisa || (bill.taxPaisa ? Math.round(bill.taxPaisa / 2) : 0),
-        sgstPaisa: bill.sgstPaisa || (bill.taxPaisa ? Math.round(bill.taxPaisa / 2) : 0),
-        totalTaxPaisa: bill.taxPaisa || 0,
-        grandTotalPaisa: bill.totalPaisa || 0,
-      },
-      lineItems: (bill.lineItems || []).map((li, idx) => ({
-        itemNumber: idx + 1,
-        itemName: li.itemNameSnapshot || 'Food & Beverage Item',
-        hsnSacCode: li.hsnSacCode || '996331',
-        quantity: li.quantity || 1,
-        unitOfMeasure: 'OTH',
-        unitPricePaisa: li.unitPricePaisa || 0,
-        lineTaxablePaisa: li.lineSubtotalPaisa || (li.unitPricePaisa * (li.quantity || 1)),
-        gstRatePercent: 5,
-        cgstPaisa: Math.round(((li.lineSubtotalPaisa || 0) * 0.025)),
-        sgstPaisa: Math.round(((li.lineSubtotalPaisa || 0) * 0.025)),
-        totalLineAmountPaisa: Math.round((li.lineSubtotalPaisa || 0) * 1.05),
-      })),
-    };
+    const cafe = await Cafe.findOne({ organisationId, cafeId: bill.cafeId }).lean();
+    invoice = buildTaxInvoiceFromBill(bill, cafe);
   }
 
   ensureCafeAccess(request, invoice.cafeId);
@@ -2260,8 +2175,6 @@ const getDailyPayoutSummary = asyncHandler(async (request, response) => {
   let upiPaisa = 0;
   let cardPaisa = 0;
   let aggregatorGrossPaisa = 0;
-  let aggregatorNetPaisa = 0;
-  let estimatedAggregatorCommissionPaisa = 0;
 
   for (const b of bills) {
     grossSalesPaisa += b.subtotalPaisa || 0;
@@ -2272,10 +2185,7 @@ const getDailyPayoutSummary = asyncHandler(async (request, response) => {
     const channel = String(b.orderChannel || 'POS').toUpperCase();
     if (channel === 'ZOMATO' || channel === 'SWIGGY' || channel === 'TOING') {
       aggregatorGrossPaisa += b.totalPaisa || 0;
-      // standard ~22% commission deduction estimate
-      const comm = Math.round((b.totalPaisa || 0) * 0.22);
-      estimatedAggregatorCommissionPaisa += comm;
-      aggregatorNetPaisa += (b.totalPaisa || 0) - comm;
+      // The app keeps its share when it pays out. That share is only known from the payout statement.
     } else {
       for (const t of (b.tenders || [])) {
         const amt = t.amountPaisa || 0;
@@ -2288,7 +2198,6 @@ const getDailyPayoutSummary = asyncHandler(async (request, response) => {
   }
 
   const directBankSettlementPaisa = upiPaisa + cardPaisa;
-  const estimatedTotalBankDepositPaisa = directBankSettlementPaisa + aggregatorNetPaisa;
 
   return response.status(200).json({
     success: true,
@@ -2311,12 +2220,13 @@ const getDailyPayoutSummary = asyncHandler(async (request, response) => {
       },
       aggregatorSettlement: {
         aggregatorGrossPaisa,
-        estimatedCommissionPaisa: estimatedAggregatorCommissionPaisa,
-        estimatedNetPayoutPaisa: aggregatorNetPaisa,
+        estimatedCommissionPaisa: null,
+        estimatedNetPayoutPaisa: null,
+        note: 'The app share and payout are known once its payout statement is entered.',
       },
       bankSettlement: {
         directTerminalSettlementPaisa: directBankSettlementPaisa,
-        estimatedTotalBankDepositPaisa,
+        estimatedTotalBankDepositPaisa: directBankSettlementPaisa,
         status: 'PENDING_RECONCILIATION',
       },
       generatedAt: new Date().toISOString(),

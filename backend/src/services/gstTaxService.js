@@ -19,6 +19,7 @@ const { SequenceCounter } = require('../models/SequenceCounter');
 const { FinancialPeriod } = require('../models/FinancialPeriod');
 const { ApiError } = require('../utils/ApiError');
 const auditService = require('./auditService');
+const { COMPANY_LEGAL_NAME } = require('../utils/cafeTaxIdentity');
 const { generateUniversalQr } = require('./universalQrService');
 
 // In-memory mutex locks for concurrency-safe sequential invoice numbering
@@ -957,10 +958,10 @@ async function generateStatutoryTaxInvoice({
 
   // Default supplier details if not provided
   const fullSupplier = {
-    legalName: supplierDetails.legalName || 'Zamorin Hospitality Pvt Ltd',
+    legalName: supplierDetails.legalName || COMPANY_LEGAL_NAME,
     tradeName: supplierDetails.tradeName || 'Zamorin Café',
     gstin: supplierGstin,
-    address: supplierDetails.address || 'Beach Road, Kozhikode, Kerala — 673001',
+    address: supplierDetails.address || '',
     stateCode: supplierDetails.stateCode || '32',
     stateName: supplierDetails.stateName || 'Kerala',
     pan: supplierDetails.pan || supplierGstin.slice(2, 12),
@@ -1544,18 +1545,18 @@ function generateEInvoicePayload({ taxInvoice }) {
       Gstin: supplier.gstin || '',
       LglNm: supplier.legalName || 'Zamorin Cafe',
       TrdNm: supplier.tradeName || supplier.legalName || 'Zamorin Cafe',
-      Addr1: supplier.address || 'Calicut',
+      Addr1: supplier.address || '',
       Loc: supplier.stateName || 'Kerala',
-      Pin: Number(supplier.pin || 673001),
+      Pin: Number(supplier.pin || 0),
       Stcd: String(supplier.stateCode || '32'),
     },
     BuyerDtls: {
       Gstin: recipient.gstin || 'URP',
       LglNm: recipient.legalName || 'Counter Customer',
       Pos: taxInvoice.placeOfSupply ? String(taxInvoice.placeOfSupply).split('-')[0] : '32',
-      Addr1: recipient.address || 'Counter POS',
+      Addr1: recipient.address || '',
       Loc: recipient.stateName || 'Kerala',
-      Pin: Number(recipient.pin || 673001),
+      Pin: Number(recipient.pin || 0),
       Stcd: String(recipient.stateCode || '32'),
     },
     ItemList: itemList,
@@ -1611,16 +1612,16 @@ function generateEWayBillPayload({ taxInvoice, transporterDetails = {} }) {
     docDate: formattedDate,
     fromGstin: supplier.gstin || '',
     fromTrdName: supplier.tradeName || supplier.legalName || 'Zamorin Cafe',
-    fromAddr1: supplier.address || 'Calicut',
+    fromAddr1: supplier.address || '',
     fromPlace: supplier.stateName || 'Calicut',
-    fromPincode: Number(supplier.pin || 673001),
+    fromPincode: Number(supplier.pin || 0),
     fromStateCode: Number(supplier.stateCode || 32),
     actualFromStateCode: Number(supplier.stateCode || 32),
     toGstin: recipient.gstin || 'URP',
     toTrdName: recipient.legalName || 'Customer',
-    toAddr1: recipient.address || 'Delivery Address',
+    toAddr1: recipient.address || '',
     toPlace: recipient.stateName || 'Calicut',
-    toPincode: Number(recipient.pin || 673001),
+    toPincode: Number(recipient.pin || 0),
     toStateCode: Number(recipient.stateCode || 32),
     actualToStateCode: Number(recipient.stateCode || 32),
     totalValue: Number(fromPaisa(taxSummary.totalTaxablePaisa || 0)),
@@ -1634,10 +1635,17 @@ function generateEWayBillPayload({ taxInvoice, transporterDetails = {} }) {
     transporterName: transporterDetails.transporterName || '',
     transDocNo: transporterDetails.transDocNo || '',
     transDocDate: transporterDetails.transDocDate || '',
-    vehicleNo: transporterDetails.vehicleNo || '',
+    vehicleNo: transporterDetails.vehicleNo || transporterDetails.vehicleNumber || '',
     vehicleType: transporterDetails.vehicleType || 'R',
     itemList,
   };
+}
+
+/** The simulators below make up government reference numbers. They are for tests only. */
+function refuseMadeUpNumbers(what) {
+  if (process.env.NODE_ENV === 'production') {
+    throw new ApiError(409, 'GST_PROVIDER_NOT_CONNECTED', `${what} need a GST service provider, which is not connected yet.`);
+  }
 }
 
 /**
@@ -1686,6 +1694,7 @@ async function submitEInvoiceToGsp({ eInvoicePayload, gspConfig = {} }) {
     }
   }
 
+  refuseMadeUpNumbers('E-invoices');
   const fakeIrn = crypto.createHash('sha256').update(`${gstin}:${docNo}:${Date.now()}`).digest('hex');
   return {
     success: true,
@@ -1707,6 +1716,7 @@ async function submitEWayBillToGsp({ ewbPayload, gspConfig = {} }) {
     throw new ApiError(400, 'INVALID_EWB_PAYLOAD', 'Valid E-Way Bill payload is required.');
   }
 
+  refuseMadeUpNumbers('E-way bills');
   const fakeEwbNo = Math.floor(100000000000 + Math.random() * 900000000000);
   return {
     success: true,

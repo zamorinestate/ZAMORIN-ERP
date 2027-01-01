@@ -623,7 +623,7 @@ function renderSkillsSubpanel() {
             <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">${sk.designation || 'Staff'} — ${sk.cafeName || '—'}</div>
             <div style="margin-top:12px; display:flex; flex-wrap:wrap; gap:6px;">
               ${(sk.skills || []).map(s => `
-                <span class="z-badge ${s.proficiency === 'Expert' || s.proficiency === 'Certified' ? 'z-badge-success' : s.status === 'IN_PROGRESS' ? 'z-badge-warning' : 'z-badge-accent'}" style="font-weight:600;">
+                <span class="z-badge ${['ADVANCED', 'EXPERT'].includes(String(s.proficiency).toUpperCase()) ? 'z-badge-success' : s.status === 'IN_PROGRESS' ? 'z-badge-warning' : 'z-badge-accent'}" style="font-weight:600;">
                   ${s.name}: ${s.proficiency}
                 </span>
               `).join('')}
@@ -1457,7 +1457,7 @@ function openVerifySkillModal() {
             <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Category</label>
             <select id="vs-cat" style="width:100%; padding:8px 12px; border:1px solid rgba(0,0,0,0.15); border-radius:6px; font-size:13px;">
               <option value="BARISTA">Barista Skills</option>
-              <option value="CULINARY">Culinary &amp; Food Prep</option>
+              <option value="KITCHEN">Culinary &amp; Food Prep</option>
               <option value="COMPLIANCE">Safety &amp; Compliance</option>
               <option value="SERVICE">Customer Experience</option>
             </select>
@@ -1465,9 +1465,10 @@ function openVerifySkillModal() {
           <div>
             <label style="font-size:12px; font-weight:600; display:block; margin-bottom:4px;">Proficiency</label>
             <select id="vs-prof" style="width:100%; padding:8px 12px; border:1px solid rgba(0,0,0,0.15); border-radius:6px; font-size:13px;">
-              <option value="Competent">Competent</option>
-              <option value="Expert">Expert</option>
-              <option value="Certified">Certified Master</option>
+              <option value="FOUNDATION">Foundation</option>
+              <option value="COMPETENT" selected>Competent</option>
+              <option value="ADVANCED">Advanced</option>
+              <option value="EXPERT">Expert</option>
             </select>
           </div>
         </div>

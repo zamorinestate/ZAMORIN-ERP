@@ -760,7 +760,7 @@ function openReportProblemModal(emp) {
   modal.querySelector("#modal-submit-btn")?.addEventListener("click", async () => {
     const desc = modal.querySelector("#problem-description")?.value.trim();
     if (!desc) {
-      showToast("Please enter a description of the issue.");
+      showToast("Please enter a description of the issue.", "error");
       return;
     }
     const cat = modal.querySelector("#problem-category")?.value || "OTHER";
@@ -788,7 +788,7 @@ function openReportProblemModal(emp) {
     } catch (err) {
       submitBtn.disabled = false;
       submitBtn.textContent = "Submit Ticket";
-      showToast(err.message || "Failed to submit support ticket.");
+      showToast(err.message || "Failed to submit support ticket.", "error");
     }
   });
 }
@@ -866,7 +866,7 @@ function openScheduleRequestModal(emp) {
   modal.querySelector("#sched-submit-btn")?.addEventListener("click", async () => {
     const reason = modal.querySelector("#sched-req-reason")?.value.trim();
     if (!reason) {
-      showToast("Please provide a reason for the schedule request.");
+      showToast("Please provide a reason for the schedule request.", "error");
       return;
     }
     const reqType = modal.querySelector("#sched-req-type")?.value;
@@ -888,7 +888,7 @@ function openScheduleRequestModal(emp) {
     } catch (err) {
       submitBtn.disabled = false;
       submitBtn.textContent = "Submit Request";
-      showToast(err.message || "Failed to submit schedule request.");
+      showToast(err.message || "Failed to submit schedule request.", "error");
     }
   });
 }
@@ -974,14 +974,14 @@ function openTimecardReviewModal(emp, attSummary) {
     } catch (err) {
       submitBtn.disabled = false;
       submitBtn.textContent = "Acknowledge Timecard ✓";
-      showToast(err.message || "Failed to acknowledge timecard.");
+      showToast(err.message || "Failed to acknowledge timecard.", "error");
     }
   });
 
   modal.querySelector("#tc-report-discrepancy-btn")?.addEventListener("click", async () => {
     const notes = modal.querySelector("#tc-discrepancy-notes")?.value.trim();
     if (!notes) {
-      showToast("Please enter discrepancy details in the notes box.");
+      showToast("Please enter discrepancy details in the notes box.", "error");
       return;
     }
     const submitBtn = modal.querySelector("#tc-report-discrepancy-btn");
@@ -999,7 +999,7 @@ function openTimecardReviewModal(emp, attSummary) {
     } catch (err) {
       submitBtn.disabled = false;
       submitBtn.textContent = "⚠️ Report Discrepancy";
-      showToast(err.message || "Failed to submit discrepancy report.");
+      showToast(err.message || "Failed to submit discrepancy report.", "error");
     }
   });
 }
@@ -1075,11 +1075,11 @@ function openSalaryAdvanceModal(emp) {
     const amt = modal.querySelector("#adv-amount")?.value;
     const reason = modal.querySelector("#adv-reason")?.value.trim();
     if (!amt || Number(amt) <= 0) {
-      showToast("Please enter a valid requested amount.");
+      showToast("Please enter a valid requested amount.", "error");
       return;
     }
     if (!reason) {
-      showToast("Please provide a reason for the request.");
+      showToast("Please provide a reason for the request.", "error");
       return;
     }
     const advType = modal.querySelector("#adv-type")?.value;
@@ -1108,7 +1108,7 @@ function openSalaryAdvanceModal(emp) {
     } catch (err) {
       submitBtn.disabled = false;
       submitBtn.textContent = "Submit Request";
-      showToast(err.message || "Failed to submit advance request.");
+      showToast(err.message || "Failed to submit advance request.", "error");
     }
   });
 }
@@ -1177,7 +1177,7 @@ function openDocumentUploadModal(emp) {
   modal.querySelector("#doc-upload-btn")?.addEventListener("click", async () => {
     const fileInput = modal.querySelector("#doc-file");
     if (!fileInput?.files || fileInput.files.length === 0) {
-      showToast("Please choose a document file to upload.");
+      showToast("Please choose a document file to upload.", "error");
       return;
     }
     const file = fileInput.files[0];
@@ -1199,7 +1199,7 @@ function openDocumentUploadModal(emp) {
     } catch (err) {
       submitBtn.disabled = false;
       submitBtn.textContent = "Upload Document";
-      showToast(err.message || "Failed to upload document.");
+      showToast(err.message || "Failed to upload document.", "error");
     }
   });
 }

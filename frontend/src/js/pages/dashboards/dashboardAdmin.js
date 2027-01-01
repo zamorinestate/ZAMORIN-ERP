@@ -380,16 +380,7 @@ export function renderAdminDashboard() {
             <button class="z-btn z-btn-ghost z-btn-xs" id="admin-dash-alerts-ack-all" type="button" style="font-size:11px; font-weight:600; color:var(--bronze-600);">Acknowledge All</button>
           </div>
           <div id="admin-attention-feed" style="flex:1; overflow-y:auto; max-height:260px; display:flex; flex-direction:column; gap:10px;">
-            <div style="padding:12px 14px; border-radius:10px; background:var(--surface-sunken); border:1px solid var(--line);">
-              <span class="z-badge z-badge-warning" style="font-size:10px; font-weight:700; margin-bottom:4px; display:inline-block;">LOW STOCK</span>
-              <div style="font-weight:700; font-size:13px; color:var(--ink);">2 Low Stock Items</div>
-              <div style="color:var(--muted); font-size:11.5px; margin-top:2px;">Wayanad Robusta &amp; Dairy Milk below par level.</div>
-            </div>
-            <div style="padding:12px 14px; border-radius:10px; background:var(--surface-sunken); border:1px solid var(--line);">
-              <span class="z-badge z-badge-accent" style="font-size:10px; font-weight:700; margin-bottom:4px; display:inline-block;">EXPENSES</span>
-              <div style="font-weight:700; font-size:13px; color:var(--ink);">1 Draft Expense Claim</div>
-              <div style="color:var(--muted); font-size:11.5px; margin-top:2px;">Local dairy replenishment ready for submission.</div>
-            </div>
+            <div style="color:var(--muted); font-size:12.5px;">Loading alerts…</div>
           </div>
         </div>
       </div>

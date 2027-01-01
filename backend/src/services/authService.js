@@ -556,15 +556,10 @@ async function authenticatePassword({
     );
   }
 
-  const searchEmails = [normalizedEmail];
-  if (normalizedEmail === 'master@zamorin.cafe' || normalizedEmail === 'admin@zamorin.com') {
-    searchEmails.push('pradeeshk331@gmail.com');
-  }
-
   const user = await User.findOne({
     organisationId: normalizedOrganisationId,
     $or: [
-      { email: { $in: searchEmails } },
+      { email: normalizedEmail },
       { userId: canonicalId },
       { employeeId: canonicalId },
       { employeeNumber: canonicalId },

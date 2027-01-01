@@ -6740,3 +6740,10 @@ select optgroup {
   font-weight: 600;
 }
 } /* end @layer base */
+
+/* Accessibility choices from Settings (classes set by utils/preferences.js) */
+html.a11y-reduced-motion *, html.a11y-reduced-motion *::before, html.a11y-reduced-motion *::after { animation-duration: 0.01ms !important; animation-iteration-count: 1 !important; transition-duration: 0.01ms !important; scroll-behavior: auto !important; }
+html.a11y-enhanced-focus :focus-visible { outline: 3px solid #c59b27 !important; outline-offset: 2px !important; }
+html.a11y-underline-links a { text-decoration: underline !important; }
+html.a11y-increased-spacing body { line-height: 1.75; letter-spacing: 0.02em; }
+html.a11y-high-contrast { --muted: var(--ink); --line: var(--ink); --text-muted: var(--ink); --border-color: var(--ink); }
