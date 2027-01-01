@@ -20,6 +20,7 @@ const hardwareBridgeService = require('../src/services/hardwareBridgeService');
 const { DiningTable } = require('../src/models/DiningTable');
 const { TableSession } = require('../src/models/TableSession');
 const { Bill } = require('../src/models/Bill');
+const { ChannelOrder } = require('../src/models/ChannelOrder');
 const { ApiError } = require('../src/utils/ApiError');
 
 describe('Phase P23: Kitchen Dispatch, Table Merging & Peripheral Styling Suite', () => {
@@ -33,7 +34,10 @@ describe('Phase P23: Kitchen Dispatch, Table Merging & Peripheral Styling Suite'
     primaryCafeId: cafeId,
   };
 
-  test('1. F027: Table Merging consolidates sessions, covers, and order rounds', async () => {
+  test('1. F027: Table Merging consolidates sessions, covers, and order rounds', async (t) => {
+    // The kitchen orders of the merged table follow it to the new one
+    const moveOrders = t.mock.method(ChannelOrder, 'updateMany', async () => ({ modifiedCount: 1 }));
+
     // Mock target table T01 and source table T02
     const targetTableId = 'TBL-01';
     const sourceTableId = 'TBL-02';
@@ -109,6 +113,7 @@ describe('Phase P23: Kitchen Dispatch, Table Merging & Peripheral Styling Suite'
       assert.equal(mockSourceSession.status, 'MERGED', 'Source session must be marked as MERGED');
       assert.equal(mockSourceTable.status, 'AVAILABLE', 'Source table must be marked as AVAILABLE');
       assert.equal(mockSourceTable.activeSessionId, null, 'Source table activeSessionId must be cleared');
+      assert.equal(moveOrders.mock.callCount(), 1, 'Kitchen orders move with the table');
       assert.ok(result.shiftKot, 'Must produce a merge/shift KOT notification');
       assert.equal(result.shiftKot.type, 'KOT_MERGE_NOTIFICATION');
     } finally {

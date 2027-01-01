@@ -70,11 +70,11 @@ test('RELEASE GATE: Phases 2 to 5 Concurrency, Atomicity & Idempotency Suite', a
     const billIndexes = await Bill.collection.getIndexes();
     
     // Check invoiceNumber unique index
-    const invoiceIndex = billIndexes['org_invoice_number_unique'];
+    const invoiceIndex = billIndexes['org_invoice_number_unique_v2'];
     assert.ok(invoiceIndex, 'Bill must have org_invoice_number_unique index');
 
     // Check saleAttemptId unique index
-    const saleAttemptIndex = billIndexes['org_cafe_sale_attempt_unique'];
+    const saleAttemptIndex = billIndexes['org_cafe_sale_attempt_unique_v2'];
     assert.ok(saleAttemptIndex, 'Bill must have org_cafe_sale_attempt_unique index');
 
     // Check correlationId index: verify if it has unique index
