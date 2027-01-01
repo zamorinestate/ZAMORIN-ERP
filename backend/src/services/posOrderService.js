@@ -43,6 +43,7 @@ const { PosReconciliationService } = require('./posReconciliationService');
 const mongoose = require('mongoose');
 const crypto = require('node:crypto');
 const { ApiError } = require('../utils/ApiError');
+const { cafePrintIdentity } = require('../utils/cafePrintIdentity');
 const { resolveCafeGstin, resolveCafeFssai } = require('../utils/cafeTaxIdentity');
 const auditService = require('./auditService');
 const { verifySupervisorPin } = require('./supervisorApprovalService');
@@ -248,7 +249,8 @@ class PosOrderService {
     let calculatedIgstPaisa = 0;
     let lineItemsDiscountSum = 0;
 
-    const processedLineItems = rawItems.map((item, index) => {
+    // First the line amounts, so an order discount can be shared over the lines before tax.
+    const pricedItems = rawItems.map((item) => {
       const rawQty = Number(item.quantity);
       const isDecimalAllowed = Boolean(
         item.allowDecimalQuantity ||
@@ -291,7 +293,23 @@ class PosOrderService {
       const itemDiscount = Math.max(0, Math.min(lineSubtotalPaisa, Math.round(Number(item.discountPaisa || 0))));
       lineItemsDiscountSum += itemDiscount;
 
-      const lineTaxablePaisa = Math.max(0, lineSubtotalPaisa - itemDiscount);
+      return { item, quantity, isOpenPrice, effectiveUnitPrice, lineSubtotalPaisa, itemDiscount };
+    });
+
+    const discountableTotalPaisa = calculatedSubtotalPaisa - lineItemsDiscountSum;
+    const orderLevelDiscount = Math.min(discountableTotalPaisa, Math.max(0, Math.round(Number(discountPaisa || 0))));
+    let discountLeftPaisa = orderLevelDiscount;
+
+    const processedLineItems = pricedItems.map((priced, index) => {
+      const { item, quantity, isOpenPrice, effectiveUnitPrice, lineSubtotalPaisa, itemDiscount } = priced;
+      const lineNetPaisa = lineSubtotalPaisa - itemDiscount;
+      const discountShare = index === pricedItems.length - 1
+        ? discountLeftPaisa
+        : Math.min(discountLeftPaisa, Math.round((orderLevelDiscount * lineNetPaisa) / (discountableTotalPaisa || 1)));
+      discountLeftPaisa -= discountShare;
+
+      // GST is due on the price after discount
+      const lineTaxablePaisa = Math.max(0, lineNetPaisa - discountShare);
       // A café without a GST number may not charge GST. Liquor VAT is a separate tax.
       const isStateVat = item.taxClassification === 'STATE_VAT';
       const taxRatePercent = !chargesGst && !isStateVat
@@ -314,7 +332,7 @@ class PosOrderService {
       calculatedSgstPaisa += sgstPaisa;
       calculatedIgstPaisa += igstPaisa;
 
-      const lineTotalPaisa = lineTaxablePaisa + cgstPaisa + sgstPaisa + igstPaisa;
+      const lineTotalPaisa = lineNetPaisa + cgstPaisa + sgstPaisa + igstPaisa;
 
       return {
         menuItemId: normalizeId(item.menuItemId || `ITEM-${index + 1}`),
@@ -344,7 +362,6 @@ class PosOrderService {
       };
     });
 
-    const orderLevelDiscount = Math.max(0, Math.round(Number(discountPaisa || 0)));
     const totalDiscountPaisa = Math.min(
       calculatedSubtotalPaisa,
       lineItemsDiscountSum + orderLevelDiscount
@@ -422,7 +439,9 @@ class PosOrderService {
           throw new ApiError(400, 'INVALID_ITEM', `Line item at index ${idx} is missing menuItemId or name.`);
         }
       }
-      if (it.quantity != null && (Number(it.quantity) < 1 || !Number.isInteger(Number(it.quantity)))) {
+      // Items sold by weight can have part quantities (0.450 kg)
+      const byWeight = it.allowDecimalQuantity === true && Number(it.quantity) >= 0.001;
+      if (it.quantity != null && !byWeight && (Number(it.quantity) < 1 || !Number.isInteger(Number(it.quantity)))) {
         throw new ApiError(400, 'INVALID_QUANTITY', `Line item ${it.menuItemId || idx} must have an integer quantity >= 1.`);
       }
     }
@@ -520,11 +539,7 @@ class PosOrderService {
 
     const cafeInfo = cafeContext || {
       brandName: previewCafe?.name || 'Zamorin Café',
-      legalName: 'Zamorin Hospitality Private Limited',
-      gstin: resolveCafeGstin(previewCafe),
-      fssai: resolveCafeFssai(previewCafe),
-      address: 'Koramangala, Bengaluru - 560095',
-      phone: '+91 80 2555 1234',
+      ...cafePrintIdentity(previewCafe),
     };
 
     const formattedItems = totals.lineItems.map((li) => ({
@@ -988,11 +1003,11 @@ class PosOrderService {
         if (comboIds.length > 0) {
           const foundCombos = await ComboDefinition.find({
             organisationId: orgId,
-            comboDefinitionId: { $in: comboIds },
+            comboId: { $in: comboIds },
           });
           const cbList = foundCombos && typeof foundCombos.lean === 'function' ? await foundCombos.lean() : foundCombos;
           if (Array.isArray(cbList)) {
-            for (const cb of cbList) comboDefMap[cb.comboDefinitionId] = cb;
+            for (const cb of cbList) comboDefMap[cb.comboId] = cb;
           }
         }
 
@@ -1080,6 +1095,10 @@ class PosOrderService {
           );
         }
 
+        if (li.quantity != null && !Number.isInteger(Number(li.quantity)) && !catalogItem.allowDecimalQuantity) {
+          throw new ApiError(400, 'INVALID_QUANTITY', `${catalogItem.name} is sold in whole numbers only.`);
+        }
+
         // Cross-café offering validation
         if (Array.isArray(catalogItem.availableCafeIds) && catalogItem.availableCafeIds.length > 0) {
           const allowedCafes = catalogItem.availableCafeIds.map(normalizeId);
@@ -1101,7 +1120,8 @@ class PosOrderService {
               `Menu item ${catalogItem.name} is currently disabled at this outlet.`
             );
           }
-          if (offering.isAvailable === false) {
+          const soldOutEnded = offering.soldOutUntil && new Date(offering.soldOutUntil) <= new Date();
+          if (offering.isAvailable === false && !soldOutEnded) {
             throw new ApiError(
               400,
               'ITEM_TEMPORARILY_SOLD_OUT',
@@ -1157,8 +1177,9 @@ class PosOrderService {
 
       // Variant validation & resolution
       let variantSnapshot = null;
-      if (li.variantId || li.variant) {
-        const vId = normalizeId(li.variantId || li.variant?.variantId);
+      const requestedVariantId = li.variantId || li.variant?.variantId || li.modifiers?.variantId;
+      if (requestedVariantId) {
+        const vId = normalizeId(requestedVariantId);
         const matchingVariant = (catalogItem?.variants || []).find((v) => normalizeId(v.variantId) === vId);
         if (matchingVariant) {
           if (matchingVariant.isAvailable === false) {
@@ -1179,16 +1200,21 @@ class PosOrderService {
       // Modifiers validation & resolution
       let modifierDeltaSum = 0;
       let modifierSnapshots = [];
-      if (Array.isArray(li.modifiers) && li.modifiers.length > 0) {
-        for (const mod of li.modifiers) {
+      // The till sends { options: [...] }; other channels send a plain list.
+      const chosenOptions = Array.isArray(li.modifiers) ? li.modifiers : (li.modifiers?.options || []);
+      if (chosenOptions.length > 0) {
+        for (const mod of chosenOptions) {
           const mgId = normalizeId(mod.modifierGroupId);
           const mgDoc = modifierGroupMap[mgId];
           const mOptId = normalizeId(mod.modifierId);
           let mOpt = null;
           if (mgDoc) {
-            mOpt = (mgDoc.options || []).find((o) => normalizeId(o.modifierId) === mOptId);
+            mOpt = (mgDoc.modifiers || mgDoc.options || []).find((o) => normalizeId(o.modifierId) === mOptId);
+            if (mOpt?.isAvailable === false) {
+              throw new ApiError(400, 'MODIFIER_UNAVAILABLE', `${mOpt.name} is not available right now.`);
+            }
           }
-          const priceDelta = mOpt ? mOpt.pricePaisaDelta : (Number(mod.pricePaisaDelta) || 0);
+          const priceDelta = mOpt ? mOpt.pricePaisaDelta : Math.max(0, Number(mod.pricePaisaDelta) || 0);
           modifierDeltaSum += priceDelta;
           modifierSnapshots.push({
             modifierGroupId: mgId,
@@ -1204,11 +1230,30 @@ class PosOrderService {
       let comboSnapshot = null;
       if (catalogItem?.comboDefinitionId && comboDefMap[catalogItem.comboDefinitionId]) {
         const comboDef = comboDefMap[catalogItem.comboDefinitionId];
+        const requested = li.comboSelections || li.modifiers?.comboSelections || [];
+        const selections = [];
+        for (const group of comboDef.groups || []) {
+          const picks = requested.filter((pick) => pick.groupName === group.groupName);
+          if (requested.length > 0 && picks.length !== group.requiredCount) {
+            throw new ApiError(400, 'COMBO_CHOICE_REQUIRED', `Choose ${group.requiredCount} for "${group.groupName}" in ${comboDef.name}.`);
+          }
+          for (const pick of picks) {
+            const choice = group.choices.find((c) => normalizeId(c.menuItemId) === normalizeId(pick.menuItemId));
+            if (!choice) throw new ApiError(400, 'INVALID_COMBO_CHOICE', `That choice is not part of ${comboDef.name}.`);
+            modifierDeltaSum += choice.surchargePaisa || 0;
+            selections.push({
+              groupName: group.groupName,
+              menuItemId: choice.menuItemId,
+              name: choice.choiceName,
+              surchargePaisa: choice.surchargePaisa || 0,
+            });
+          }
+        }
         comboSnapshot = {
-          comboDefinitionId: comboDef.comboDefinitionId,
+          comboDefinitionId: comboDef.comboId,
           name: comboDef.name,
           basePricePaisa: comboDef.basePricePaisa,
-          selections: li.comboSelections || [],
+          selections,
         };
       }
 
@@ -1224,8 +1269,14 @@ class PosOrderService {
 
       const authoritativeUnitPrice = isComplimentary ? 0 : (resolvedBasePrice + modifierDeltaSum);
 
+      // The chosen size and options are already in the unit price, so they must not be added again.
+      const pricedOptions = variantSnapshot || comboSnapshot || modifierSnapshots.length > 0;
+
       return {
         ...li,
+        ...(pricedOptions && li.modifiers && !Array.isArray(li.modifiers)
+          ? { modifiers: { ...li.modifiers, modifierPricePaisa: 0 } }
+          : {}),
         itemNameSnapshot: li.itemNameSnapshot || li.name || catalogItem?.name || `Item ${idx + 1}`,
         unitPricePaisa: authoritativeUnitPrice,
         isComplimentary,
@@ -1974,12 +2025,9 @@ class PosOrderService {
           const cafeObj = typeof foundCafe.toObject === 'function' ? foundCafe.toObject() : foundCafe;
           cafeInfo = {
             brandName: cafeObj.name || 'ZAMORIN CAFE',
-            legalName: cafeObj.legalName || 'Zamorin Hospitality Private Limited',
+            ...cafePrintIdentity(cafeObj),
             gstin: billData.gstRegistrationNumber || resolveCafeGstin(cafeObj),
-            fssai: resolveCafeFssai(cafeObj),
             upiId: cafeObj.finance?.banking?.upiId || cafeObj.upiId || '',
-            address: cafeObj.address?.line1 ? `${cafeObj.address.line1}, ${cafeObj.address.city || ''} - ${cafeObj.address.pincode || ''}` : 'Koramangala, Bengaluru',
-            phone: cafeObj.contactPhone || '+91 80 2555 1234',
           };
         }
       } catch {
@@ -1990,11 +2038,11 @@ class PosOrderService {
     if (!cafeInfo) {
       cafeInfo = {
         brandName: 'ZAMORIN CAFE',
-        legalName: 'Zamorin Hospitality Private Limited',
+        legalName: '',
         gstin: billData.gstRegistrationNumber || '',
         fssai: '',
-        address: 'Koramangala, Bengaluru - 560095',
-        phone: '+91 80 2555 1234',
+        address: '',
+        phone: '',
       };
     }
 

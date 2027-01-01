@@ -4,6 +4,7 @@
   "trailingSlash": false,
   "rewrites": [
     { "source": "/api/(.*)", "destination": "https://zamorin-cafe-erp-backend.onrender.com/api/$1" },
+    { "source": "/qr/v1/(.*)", "destination": "https://zamorin-cafe-erp-backend.onrender.com/qr/v1/$1" },
     { "source": "/windows-app-web-link", "destination": "/windows-app-web-link" },
     { "source": "/.well-known/(.*)", "destination": "/.well-known/$1" },
     { "source": "/privacy", "destination": "/privacy" },

@@ -86,7 +86,7 @@ class CompanyIdentityService {
     const fallbackIdentity = {
       _id: 'default-identity-01',
       organisationId,
-      legalName: 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.',
+      legalName: 'Zamorin Estate Pvt. Ltd.',
       brandName: 'Zamorin Café',
       tagline: 'Speciality Coffee & Estate Kitchens',
       logo: {
@@ -97,34 +97,14 @@ class CompanyIdentityService {
         ingestedAt: new Date(),
       },
       pan: '',
-      cin: 'U55101KA2024PTC189201',
-      udyamNumber: 'UDYAM-KR-03-0019284',
-      registeredAddress: {
-        line1: '12th Main Road, 5th Block',
-        line2: 'Koramangala',
-        city: 'Bengaluru',
-        state: 'Karnataka',
-        stateCode: '29',
-        pincode: '560095',
-        country: 'India',
-      },
+      cin: '',
+      udyamNumber: '',
+      registeredAddress: { line1: '', line2: '', city: '', state: '', stateCode: '', pincode: '', country: 'India' },
       // Statutory numbers stay empty until the company enters its own.
       gstin: [],
       licences: [],
-      contact: {
-        phone: '+91 80 4123 9876',
-        supportPhone: '+91 80 4123 9800',
-        email: 'corporate@zamorin.cafe',
-        supportEmail: 'support@zamorin.cafe',
-        website: 'https://zamorin.cafe',
-        whatsapp: '+91 98450 12345',
-      },
-      banking: {
-        accountName: 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.',
-        bankName: 'HDFC Bank Ltd.',
-        accountNumberMasked: 'XXXX-XXXX-8921',
-        ifsc: 'HDFC0001742',
-      },
+      contact: { phone: '', supportPhone: '', email: '', supportEmail: '', website: '', whatsapp: '' },
+      banking: { accountName: '', bankName: '', accountNumberMasked: '', ifsc: '' },
       authorisedSignatory: {
         name: 'Managing Director',
         designation: 'Authorised Signatory',
@@ -182,7 +162,10 @@ class CompanyIdentityService {
     const licenceList = Array.isArray(master.licences) ? master.licences : [];
     let resolvedFssai = licenceList.find((l) => l.type && l.type.includes('FSSAI'))?.number || '';
     const regAddr = master.registeredAddress || {};
-    let resolvedAddress = `${regAddr.line1 || '12th Main Road'}, ${regAddr.line2 || '5th Block, Koramangala'}, ${regAddr.city || 'Bengaluru'}, ${regAddr.state || 'Karnataka'} — ${regAddr.pincode || '560095'}`;
+    let resolvedAddress = [
+      [regAddr.line1, regAddr.line2, regAddr.city, regAddr.state].filter(Boolean).join(', '),
+      regAddr.pincode,
+    ].filter(Boolean).join(' - ');
     let outletName = master.brandName || 'Zamorin Café';
 
     if (outletInfo) {
@@ -216,7 +199,7 @@ class CompanyIdentityService {
 
     return {
       organisationId: master.organisationId || 'ORG-ZAMORIN-01',
-      legalName: String(master.legalName || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.'),
+      legalName: String(master.legalName || 'Zamorin Estate Pvt. Ltd.'),
       brandName: String(master.brandName || 'Zamorin Café'),
       outletName: String(outletName),
       tagline: String(master.tagline || 'Speciality Coffee & Estate Kitchens'),
@@ -226,11 +209,11 @@ class CompanyIdentityService {
       gstin: String(resolvedGstin),
       fssai: String(resolvedFssai),
       pan: String(master.pan || ''),
-      cin: String(master.cin || 'U55101KA2024PTC189201'),
+      cin: String(master.cin || ''),
       contact: {
-        phone: String(master.contact?.phone || '+91 80 4123 9876'),
-        email: String(master.contact?.email || 'corporate@zamorin.cafe'),
-        website: String(master.contact?.website || 'https://zamorin.cafe'),
+        phone: String(master.contact?.phone || ''),
+        email: String(master.contact?.email || ''),
+        website: String(master.contact?.website || ''),
       },
       banking: includeBanking ? master.banking : null,
       authorisedSignatory: master.authorisedSignatory || { name: 'Managing Director', designation: 'Authorised Signatory' },

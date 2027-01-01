@@ -27,15 +27,37 @@ function resolveCafeFssai(cafe) {
   );
 }
 
-/** Drops the sample numbers from a stored company identity. */
+// Other made-up company details that earlier versions stored by default.
+const SAMPLE_COMPANY_DETAILS = new Set([
+  'U55101KA2024PTC189201', 'UDYAM-KR-03-0019284',
+  '+91 80 4123 9876', '+91 80 4123 9800', '+91 98450 12345',
+  'CORPORATE@ZAMORIN.CAFE', 'SUPPORT@ZAMORIN.CAFE', 'HTTPS://ZAMORIN.CAFE',
+]);
+const COMPANY_LEGAL_NAME = 'Zamorin Estate Pvt. Ltd.';
+const isSampleLegalName = (value) => /^ZAMORIN SPECIALITY COFFEE & KITCHENS P/.test(clean(value));
+const own = (value) => (SAMPLE_COMPANY_DETAILS.has(clean(value)) ? '' : value);
+
+/** Drops the sample details from a stored company identity. */
 function withoutSampleTaxIds(identity) {
   if (!identity) return identity;
   return {
     ...identity,
+    legalName: isSampleLegalName(identity.legalName) ? COMPANY_LEGAL_NAME : identity.legalName,
+    cin: own(identity.cin),
+    udyamNumber: own(identity.udyamNumber),
+    registeredAddress: clean(identity.registeredAddress?.line1) === '12TH MAIN ROAD, 5TH BLOCK'
+      ? { line1: '', line2: '', city: '', state: '', stateCode: '', pincode: '', country: 'India' }
+      : identity.registeredAddress,
+    contact: identity.contact
+      ? Object.fromEntries(Object.entries(identity.contact).map(([key, value]) => [key, own(value)]))
+      : identity.contact,
+    banking: clean(identity.banking?.accountNumberMasked) === 'XXXX-XXXX-8921'
+      ? { accountName: '', bankName: '', accountNumberMasked: '', ifsc: '' }
+      : identity.banking,
     pan: SAMPLE_COMPANY_PANS.has(clean(identity.pan)) ? '' : identity.pan,
     gstin: (identity.gstin || []).filter((entry) => !SAMPLE_COMPANY_GSTINS.has(clean(entry?.number))),
     licences: (identity.licences || []).filter((entry) => !SAMPLE_FSSAI_NUMBERS.has(clean(entry?.number))),
   };
 }
 
-module.exports = { resolveCafeGstin, resolveCafeFssai, withoutSampleTaxIds };
+module.exports = { COMPANY_LEGAL_NAME, isSampleLegalName, resolveCafeGstin, resolveCafeFssai, withoutSampleTaxIds };

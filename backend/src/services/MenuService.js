@@ -20,6 +20,7 @@ const { MenuSection } = require('../models/MenuSection');
 const { OutletOffering } = require('../models/OutletOffering');
 const { ServiceModeBOM } = require('../models/ServiceModeBOM');
 const { GlobalInventoryItem } = require('../models/GlobalInventoryItem');
+const { convertQuantity } = require('../utils/uom');
 
 class MenuService {
   /**
@@ -147,18 +148,10 @@ class MenuService {
       } else if (ing.inventoryItemId) {
         const rawInv = await GlobalInventoryItem.findOne({ organisationId, itemId: ing.inventoryItemId });
         const inv = rawInv?.toObject ? rawInv.toObject() : rawInv;
-        unitCostPaisa = inv?.lastPurchasePricePaisa || inv?.standardCostPaisa || 0;
+        unitCostPaisa = inv?.unitCostPaisa || inv?.lastPurchasePricePaisa || inv?.standardCostPaisa || 0;
 
-        // UOM conversion: if recipe is in grams (g) and inventory is in KG, divide by 1000
-        let quantityInBaseUom = ing.quantity;
-        const rUom = String(ing.uom).toUpperCase();
-        const iUom = String(inv?.primaryUom || 'KG').toUpperCase();
-
-        if (rUom === 'G' && iUom === 'KG') {
-          quantityInBaseUom = ing.quantity / 1000;
-        } else if (rUom === 'ML' && iUom === 'LITER') {
-          quantityInBaseUom = ing.quantity / 1000;
-        }
+        // The cost is per stock unit, so a recipe in grams is converted to kilograms first
+        const quantityInBaseUom = convertQuantity(ing.quantity, ing.uom, inv?.baseUnit || inv?.primaryUom || 'KG');
 
         ingCostPaisa = Math.round(unitCostPaisa * quantityInBaseUom);
       }
@@ -270,7 +263,61 @@ class MenuService {
   }
 
   /**
-   * Executes 32-Point Menu Integrity Audit.
+   * What sold in the last 30 days, from paid bills, with the recipe cost of each item.
+   */
+  static async getSalesMix({ organisationId = 'ZAMORIN', cafeIds = null, days = 30 }) {
+    const { Bill } = require('../models/Bill');
+    const match = {
+      organisationId,
+      status: { $in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
+      createdAt: { $gte: new Date(Date.now() - days * 86400000) },
+    };
+    if (cafeIds) match.cafeId = { $in: cafeIds };
+    const sold = await Bill.aggregate([
+      { $match: match },
+      { $unwind: '$lineItems' },
+      {
+        $group: {
+          _id: '$lineItems.menuItemId',
+          name: { $last: '$lineItems.itemNameSnapshot' },
+          unitsSold: { $sum: '$lineItems.quantity' },
+          netSalesPaisa: { $sum: '$lineItems.lineSubtotalPaisa' },
+        },
+      },
+      { $sort: { netSalesPaisa: -1 } },
+      { $limit: 300 },
+    ]);
+    const items = await MenuItem.find({ organisationId, menuItemId: { $in: sold.map((row) => row._id) } })
+      .select('menuItemId category primaryRecipeId')
+      .lean();
+    const itemById = new Map(items.map((item) => [item.menuItemId, item]));
+    const costByRecipe = new Map();
+    for (const recipeId of new Set(items.map((item) => item.primaryRecipeId).filter(Boolean))) {
+      try {
+        const cost = await this.calculateRecipeStandardCost({ organisationId, recipeId });
+        costByRecipe.set(recipeId, cost.portionCostPaisa);
+      } catch { /* a recipe that refers to itself has no cost */ }
+    }
+    return sold.map((row) => {
+      const item = itemById.get(row._id);
+      const unitCost = costByRecipe.get(item?.primaryRecipeId) || null;
+      const standardCostPaisa = unitCost === null ? null : Math.round(unitCost * row.unitsSold);
+      return {
+        menuItemId: row._id,
+        name: row.name,
+        category: item?.category || null,
+        unitsSold: row.unitsSold,
+        netSalesPaisa: row.netSalesPaisa,
+        standardCostPaisa,
+        contributionMarginPercent: standardCostPaisa === null || !row.netSalesPaisa
+          ? null
+          : Number((((row.netSalesPaisa - standardCostPaisa) / row.netSalesPaisa) * 100).toFixed(1)),
+      };
+    });
+  }
+
+  /**
+   * Checks the menu for missing prices, categories, recipes and ingredient links.
    */
   static async runMenuIntegrityAudit(organisationId = 'ZAMORIN') {
     const rawItems = await MenuItem.find({ organisationId });
@@ -305,7 +352,7 @@ class MenuService {
 
     // Check 3: Active Item Missing Recipe
     items.forEach((item) => {
-      if (item.status === 'ACTIVE' && !item.primaryRecipeId && !item.inventoryItemId) {
+      if (item.status === 'ACTIVE' && !item.primaryRecipeId && !item.inventoryItemId && !item.comboDefinitionId) {
         issues.push({
           check: 'MISSING_RECIPE',
           severity: 'OPERATIONAL_WARNING',

@@ -17,16 +17,28 @@ const { FefoService } = require('./fefoService');
 const { StockMovement } = require('../models/StockMovement');
 const mongoose = require('mongoose');
 const { ApiError } = require('../utils/ApiError');
+const { GlobalInventoryItem } = require('../models/GlobalInventoryItem');
+const { convertQuantity } = require('../utils/uom');
 
 function normalizeId(value) {
   return typeof value === 'string' ? value.trim().toUpperCase() : '';
 }
 
+/** Stock unit of each item, keyed by item ID. Read once per sale. */
+async function loadStockUnits(organisationId, itemIds) {
+  if (mongoose.connection?.readyState !== 1 || itemIds.length === 0) return new Map();
+  const items = await GlobalInventoryItem.find({ organisationId, itemId: { $in: itemIds } })
+    .select('itemId baseUnit')
+    .lean();
+  return new Map(items.map((item) => [item.itemId, item.baseUnit]));
+}
+
 class BomDepletionService {
   /**
    * Recursively explodes a recipe into atomic inventory ingredients with yield loss adjustments.
+   * orderQuantity counts whole batches, or portions when `portions` is set.
    */
-  static async explodeRecipe(recipeId, organisationId, orderQuantity = 1, currentDepth = 0, visitedRecipeIds = new Set()) {
+  static async explodeRecipe(recipeId, organisationId, orderQuantity = 1, currentDepth = 0, visitedRecipeIds = new Set(), { portions = false } = {}) {
     if (currentDepth > 5) {
       throw new ApiError(400, 'MAX_RECIPE_DEPTH_EXCEEDED', `Recipe hierarchy exceeded maximum recursion depth of 5 at recipe ${recipeId}.`);
     }
@@ -48,9 +60,11 @@ class BomDepletionService {
     }
 
     const explodedIngredients = [];
+    // Ingredient amounts are for the whole batch, and one batch makes batchYield portions.
+    const batches = portions ? orderQuantity / (Number(recipe.batchYield) > 0 ? Number(recipe.batchYield) : 1) : orderQuantity;
 
     for (const ing of recipe.ingredients || []) {
-      const baseQty = (Number(ing.quantity) || 0) * orderQuantity;
+      const baseQty = (Number(ing.quantity) || 0) * batches;
       const lossFactor = Math.min(99, Math.max(0, Number(ing.lossFactorPercent) || 0));
       const adjustedQty = lossFactor > 0 ? baseQty / (1 - lossFactor / 100) : baseQty;
 
@@ -61,7 +75,8 @@ class BomDepletionService {
           organisationId,
           adjustedQty,
           currentDepth + 1,
-          new Set(visitedRecipeIds)
+          new Set(visitedRecipeIds),
+          { portions: true }
         );
         explodedIngredients.push(...subIngredients);
       } else if (ing.inventoryItemId) {
@@ -69,7 +84,7 @@ class BomDepletionService {
           inventoryItemId: normalizeId(ing.inventoryItemId),
           ingredientName: ing.ingredientName,
           uom: ing.uom || 'UNIT',
-          quantityRequired: Number(adjustedQty.toFixed(4)),
+          quantityRequired: Number(adjustedQty.toFixed(6)),
           lossFactorPercent: lossFactor,
         });
       }
@@ -132,12 +147,22 @@ class BomDepletionService {
     const normOrgId = normalizeId(organisationId);
     const normCafeId = normalizeId(cafeId);
 
-    // Aggregate required quantities by inventoryItemId
-    const aggregatedRequirements = new Map();
+    // Everything the sale uses up, before converting to stock units
+    const requirements = [];
+    const need = (itemId, ingredientName, uom, quantity) => {
+      if (itemId && quantity) requirements.push({ itemId, ingredientName, uom, quantity });
+    };
 
-    for (const item of lineItems) {
+    // A combo uses up the items chosen in it
+    const soldItems = lineItems.flatMap((item) => [
+      item,
+      ...(item.comboSnapshot?.selections || []).map((choice) => ({ menuItemId: choice.menuItemId, quantity: item.quantity })),
+    ]);
+
+    for (const item of soldItems) {
       const menuItemId = normalizeId(item.menuItemId);
-      const quantity = Math.max(1, Number(item.quantity) || 1);
+      const quantity = Number(item.quantity) > 0 ? Number(item.quantity) : 1;
+      const portionSize = Number(item.variantSnapshot?.recipeMultiplier) || 1;
 
       // Find menu item to inspect linked recipe
       let itemQuery = MenuItem.findOne({
@@ -148,34 +173,22 @@ class BomDepletionService {
       const menuItem = await itemQuery.lean();
 
       if (menuItem && menuItem.primaryRecipeId) {
-        const ingredients = await this.explodeRecipe(menuItem.primaryRecipeId, normOrgId, quantity);
+        const ingredients = await this.explodeRecipe(menuItem.primaryRecipeId, normOrgId, quantity * portionSize, 0, new Set(), { portions: true });
         for (const ing of ingredients) {
-          const current = aggregatedRequirements.get(ing.inventoryItemId) || {
-            itemId: ing.inventoryItemId,
-            ingredientName: ing.ingredientName,
-            uom: ing.uom,
-            totalQuantityRequired: 0,
-          };
-          current.totalQuantityRequired += ing.quantityRequired;
-          aggregatedRequirements.set(ing.inventoryItemId, current);
+          need(ing.inventoryItemId, ing.ingredientName, ing.uom, ing.quantityRequired);
         }
       } else if (
         menuItem &&
         (menuItem.autoDeductInventory || menuItem.linkedInventoryItemId || menuItem.inventoryItemId)
       ) {
-        // Direct non-recipe auto-deduct item (F042)
-        const directItemId = normalizeId(menuItem.inventoryItemId || menuItem.linkedInventoryItemId);
-        if (directItemId) {
-          const mult = Math.max(0.001, Number(menuItem.recipeDeductionBaseQuantity) || 1);
-          const current = aggregatedRequirements.get(directItemId) || {
-            itemId: directItemId,
-            ingredientName: menuItem.name,
-            uom: 'UNIT',
-            totalQuantityRequired: 0,
-          };
-          current.totalQuantityRequired += (quantity * mult);
-          aggregatedRequirements.set(directItemId, current);
-        }
+        // Direct non-recipe auto-deduct item (F042). Counted in the item's own stock unit.
+        const mult = Math.max(0.001, Number(menuItem.recipeDeductionBaseQuantity) || 1);
+        need(
+          normalizeId(menuItem.inventoryItemId || menuItem.linkedInventoryItemId),
+          menuItem.name,
+          null,
+          quantity * portionSize * mult
+        );
       }
 
       // Check ServiceModeBOM packaging items for applicable service mode
@@ -189,43 +202,41 @@ class BomDepletionService {
           });
           if (session) smQuery = smQuery.session(session);
           const smDoc = await smQuery.lean();
-          if (smDoc && Array.isArray(smDoc.packagingItems)) {
-            for (const pkg of smDoc.packagingItems) {
-              const pkgItemId = normalizeId(pkg.inventoryItemId);
-              const pkgQty = (Number(pkg.quantity) || 1) * quantity;
-              const current = aggregatedRequirements.get(pkgItemId) || {
-                itemId: pkgItemId,
-                ingredientName: pkg.itemName || 'Packaging',
-                uom: pkg.uom || 'UNIT',
-                totalQuantityRequired: 0,
-              };
-              current.totalQuantityRequired += pkgQty;
-              aggregatedRequirements.set(pkgItemId, current);
-            }
+          for (const pkg of smDoc?.packagingItems || []) {
+            need(normalizeId(pkg.inventoryItemId), pkg.itemName || 'Packaging', pkg.uom, (Number(pkg.quantity) || 1) * quantity);
           }
         } catch (_) {}
       }
 
-      // Check modifier recipe deltas
-      if (item.modifiers && typeof item.modifiers === 'object') {
-        const deltas = Array.isArray(item.modifiers.recipeDeltas)
-          ? item.modifiers.recipeDeltas
-          : (Array.isArray(item.modifiers.options) ? item.modifiers.options.flatMap((o) => o.recipeDeltas || []) : []);
-        for (const delta of deltas) {
-          if (delta.inventoryItemId && Number(delta.quantityDelta) > 0) {
-            const modItemId = normalizeId(delta.inventoryItemId);
-            const modQty = Number(delta.quantityDelta) * quantity;
-            const current = aggregatedRequirements.get(modItemId) || {
-              itemId: modItemId,
-              ingredientName: delta.ingredientName || 'Modifier Ingredient',
-              uom: delta.uom || 'UNIT',
-              totalQuantityRequired: 0,
-            };
-            current.totalQuantityRequired += modQty;
-            aggregatedRequirements.set(modItemId, current);
-          }
-        }
+      // Add-ons and swaps chosen on the line
+      const chosen = Array.isArray(item.modifierSnapshot) && item.modifierSnapshot.length
+        ? item.modifierSnapshot
+        : (Array.isArray(item.modifiers?.options) ? item.modifiers.options : []);
+      const deltas = chosen.length
+        ? chosen.flatMap((option) => option.recipeDeltas || [])
+        : (Array.isArray(item.modifiers?.recipeDeltas) ? item.modifiers.recipeDeltas : []);
+      for (const delta of deltas) {
+        need(normalizeId(delta.inventoryItemId), delta.ingredientName || 'Modifier Ingredient', delta.uom, (Number(delta.quantityDelta) || 0) * quantity);
       }
+    }
+
+    // Add up per item, in the unit the item is stocked in (a recipe in grams, stock in kilograms)
+    const stockUnits = await loadStockUnits(normOrgId, [...new Set(requirements.map((r) => r.itemId))]);
+    const aggregatedRequirements = new Map();
+    for (const req of requirements) {
+      const stockUnit = stockUnits.get(req.itemId) || req.uom || 'UNIT';
+      const current = aggregatedRequirements.get(req.itemId) || {
+        itemId: req.itemId,
+        ingredientName: req.ingredientName,
+        uom: stockUnit,
+        totalQuantityRequired: 0,
+      };
+      current.totalQuantityRequired += req.uom ? convertQuantity(req.quantity, req.uom, stockUnit) : req.quantity;
+      aggregatedRequirements.set(req.itemId, current);
+    }
+    for (const [itemId, req] of aggregatedRequirements) {
+      req.totalQuantityRequired = Number(req.totalQuantityRequired.toFixed(6));
+      if (req.totalQuantityRequired <= 0) aggregatedRequirements.delete(itemId);
     }
 
     // Execute atomic FEFO lot deductions for each aggregated requirement
@@ -245,6 +256,7 @@ class BomDepletionService {
           referenceType,
           userId,
           session,
+          allowShortage: true,
         });
 
         if (Array.isArray(fefoResult.allocatedLots)) {
@@ -255,6 +267,7 @@ class BomDepletionService {
           ingredientName: req.ingredientName,
           quantityRequired: req.totalQuantityRequired,
           deductions: fefoResult.deductions,
+          ...(fefoResult.shortage ? { shortage: fefoResult.shortage } : {}),
           status: 'SUCCESS',
         });
       } catch (fefoErr) {
@@ -360,6 +373,14 @@ class BomDepletionService {
         }
       }
 
+      await FefoService.changeOnHand({
+        organisationId: normOrgId,
+        cafeId: normCafeId || mov.cafeId,
+        itemId: mov.itemId,
+        delta: returnQty,
+        session,
+      });
+
       const returnMovement = new StockMovement({
         movementId: returnMovId,
         organisationId: normOrgId,
@@ -375,8 +396,7 @@ class BomDepletionService {
         referenceId: normBillId,
         referenceType: 'POS_SALE',
         reason: reason || 'POS_VOID_OR_REFUND',
-        actorUserId: userId,
-        businessDate: businessDate || mov.businessDate,
+        performedByUserId: userId || 'SYSTEM',
         createdAt: new Date(),
       });
 
@@ -570,7 +590,6 @@ class BomDepletionService {
 
     let totalCostPaisa = 0;
     const costedIngredients = [];
-    const { GlobalInventoryItem } = require('../models/GlobalInventoryItem');
 
     for (const ing of recipe.ingredients || []) {
       const baseQty = Number(ing.quantity) || 0;
@@ -607,7 +626,7 @@ class BomDepletionService {
           itemId: normalizeId(ing.inventoryItemId),
         }).lean();
         unitCostPaisa = item?.unitCostPaisa || item?.standardCostPaisa || item?.lastPurchasePricePaisa || 0;
-        ingCostPaisa = Math.round(unitCostPaisa * adjustedQty);
+        ingCostPaisa = Math.round(unitCostPaisa * convertQuantity(adjustedQty, ing.uom, item?.baseUnit || ing.uom));
         costedIngredients.push({
           inventoryItemId: normalizeId(ing.inventoryItemId),
           name: ing.ingredientName,

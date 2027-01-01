@@ -84,8 +84,7 @@ const billLineItemSchema = new mongoose.Schema(
     quantity: {
       type: Number,
       required: true,
-      min: 1,
-      validate: { validator: Number.isInteger, message: 'quantity must be an integer.' },
+      min: 0.001, // part quantities only for items sold by weight; checked when the sale is made
     },
 
     unitPricePaisa: {

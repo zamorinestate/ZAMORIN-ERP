@@ -56,6 +56,7 @@ const {
 const {
   ApiError,
 } = require('../utils/ApiError');
+const { cafePrintIdentity, withPrintIdentity, publicInvoiceUrl } = require('../utils/cafePrintIdentity');
 const { resolveCafeGstin } = require('../utils/cafeTaxIdentity');
 
 const {
@@ -451,6 +452,10 @@ const getBill = asyncHandler(async (request, response) => {
   assertResourceCafeOwnership(bill, request, 'Bill');
   assertCafeAccess(request, bill.cafeId);
 
+  const printCafe = await Cafe.findOne({ organisationId: bill.organisationId, cafeId: bill.cafeId })
+    .select('name displayName legalName identity branding address contacts registrations')
+    .lean();
+
   const isPrimary = request.auth.isPrimaryMaster === true;
   const isMaster = request.auth.role === 'MASTER';
   const isCompleted = bill.status === 'COMPLETED' || bill.status === 'PARTIALLY_REFUNDED';
@@ -467,7 +472,7 @@ const getBill = asyncHandler(async (request, response) => {
   return response.status(200).json({
     success: true,
     data: {
-      bill,
+      bill: withPrintIdentity(bill, printCafe),
       allowedActions,
     },
     correlationId: request.correlationId || null,
@@ -2057,9 +2062,9 @@ const getBillPdf = asyncHandler(async (request, response) => {
 
   const { generateTaxInvoicePdf } = require('../utils/exportGenerators');
   const result = generateTaxInvoicePdf(bill, {
-    legalName: cafe?.legalName || cafe?.name || 'Zamorin Café',
-    gstin: resolveCafeGstin(cafe) || bill.gstRegistrationNumber || '',
-    address: cafe?.address?.line1 ? `${cafe.address.line1}, ${cafe.address.city || ''} - ${cafe.address.pincode || ''}` : 'Koramangala, Bengaluru, Karnataka — 560095',
+    ...cafePrintIdentity(cafe),
+    gstin: bill.gstRegistrationNumber || '',
+    softCopyUrl: publicInvoiceUrl(bill),
   });
 
   response.setHeader('Content-Type', 'application/pdf');

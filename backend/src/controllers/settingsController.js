@@ -1126,7 +1126,7 @@ async function getPrivacyNotice(req, res) {
       version: '1.0',
       effectiveDate: '2024-01-01',
       language: req.user.locale || 'en-IN',
-      summary: 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd. processes your personal data for employment, operations, security and legal compliance purposes. Your data is not sold to third parties.',
+      summary: 'Zamorin Estate Pvt. Ltd. processes your personal data for employment, operations, security and legal compliance purposes. Your data is not sold to third parties.',
       fullNoticeUrl: '/privacy-notice',
       dataCategories: [
         { category: 'Account',    description: 'User ID, email, role, access scope' },

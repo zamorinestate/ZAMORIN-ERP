@@ -239,7 +239,7 @@ class UniversalQrService {
    */
   static renderPrintableQrCardPdf(qrRecord, branding = {}) {
     const { generatePdf } = require('../utils/exportGenerators');
-    const legalName = branding.legalName || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.';
+    const legalName = branding.legalName || 'Zamorin Estate Pvt. Ltd.';
     const brandName = branding.brandName || 'Zamorin Café';
 
     const kpiCards = [

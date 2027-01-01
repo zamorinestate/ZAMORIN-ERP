@@ -795,7 +795,7 @@ function renderAttestationTab() {
       <div class="z-card" style="padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); border:1px solid var(--border-subtle);" id="printable-attendance-statement">
         <div class="flex items-center justify-between" style="margin-bottom:20px; padding-bottom:14px; border-bottom:1px solid var(--border-subtle);">
           <div>
-            <div style="font-size:18px; font-weight:800; color:var(--text-primary);">Zamorin Artisan Roasters</div>
+            <div style="font-size:18px; font-weight:800; color:var(--text-primary);">Zamorin Estate Pvt. Ltd.</div>
             <div style="font-size:12px; color:var(--text-muted);">Official Monthly Attendance Statement</div>
           </div>
           <div style="text-align:right;">

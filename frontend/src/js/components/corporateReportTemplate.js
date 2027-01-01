@@ -30,10 +30,10 @@ export function renderCorporateReportHtml(reportData = {}, options = {}) {
   const classification = (reportData.classification || 'CONFIDENTIAL').toUpperCase();
   const runId = reportData.runId || `RPT-RUN-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
   
-  const legalName = options.legalName || reportData.legalName || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.';
+  const legalName = options.legalName || reportData.legalName || 'Zamorin Estate Pvt. Ltd.';
   const gstin = options.gstin || reportData.gstin || '';
-  const cin = options.cin || reportData.cin || 'U55101KA2024PTC189201';
-  const address = options.address || reportData.address || '123, Koramangala 5th Block, Bengaluru, KA — 560095';
+  const cin = options.cin || reportData.cin || '';
+  const address = options.address || reportData.address || '';
   
   const generatedDate = reportData.generatedDate || new Date().toLocaleString('en-IN', {
     timeZone: 'Asia/Kolkata',

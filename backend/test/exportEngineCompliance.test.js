@@ -34,7 +34,7 @@ describe('Universal Export Engine & Company Identity Master Compliance', () => {
 
     assert.ok(branding, 'Export branding object must resolve');
     assert.ok(branding.legalName, 'Legal name must be present');
-    assert.strictEqual(branding.legalName, 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.');
+    assert.strictEqual(branding.legalName, 'Zamorin Estate Pvt. Ltd.');
     assert.ok(branding.brandName, 'Brand name must be present');
     assert.strictEqual(branding.brandName, 'Zamorin Café');
 
@@ -42,10 +42,11 @@ describe('Universal Export Engine & Company Identity Master Compliance', () => {
     assert.strictEqual(branding.gstin, '');
     assert.strictEqual(branding.fssai, '');
 
-    assert.ok(branding.address, 'Registered address must be resolved');
+    // The same goes for the registered address, phone and email.
+    assert.strictEqual(branding.address, '');
     assert.ok(branding.contact, 'Contact details must be resolved');
-    assert.ok(branding.contact.email, 'Contact email must be present');
-    assert.ok(branding.contact.phone, 'Contact phone must be present');
+    assert.strictEqual(branding.contact.email, '');
+    assert.strictEqual(branding.contact.phone, '');
     assert.ok(branding.logoSvg, 'Vector logos must be resolved');
     assert.ok(branding.logoSvg.includes('<svg'), 'Primary logo SVG must be valid SVG');
   });
