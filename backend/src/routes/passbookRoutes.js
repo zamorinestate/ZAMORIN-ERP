@@ -21,6 +21,8 @@ const {
   reverseTransaction,
   createTransfer,
   commitStatementImport,
+  listStatementImports,
+  addStatementRowToBook,
   confirmBalance,
   createReservation,
   runIntegrityAudit,
@@ -75,7 +77,9 @@ router.post('/transactions/:transactionId/reverse', reverseTransaction);
 router.post('/transfers', createTransfer);
 
 // Reconciliations & Statements
+router.get('/statements/imports', listStatementImports);
 router.post('/statements/imports', commitStatementImport);
+router.post('/statements/imports/:importSessionId/rows/:rowId/add', addStatementRowToBook);
 router.post('/reconciliations/confirm', confirmBalance);
 router.post('/reconciliations/:reconciliationId/confirm', confirmBalance);
 

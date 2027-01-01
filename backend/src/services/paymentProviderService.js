@@ -34,7 +34,11 @@ class PaymentProviderService {
       throw new ApiError(401, 'INVALID_CALLBACK_SIGNATURE', 'Missing required webhook signature.');
     }
 
-    const gatewaySecret = secret || process.env[`PAYMENT_SECRET_${provider.toUpperCase()}`] || process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET || 'ZAMORIN_TEST_GATEWAY_SECRET';
+    const gatewaySecret = secret || process.env[`PAYMENT_SECRET_${provider.toUpperCase()}`] || process.env.PAYMENT_GATEWAY_WEBHOOK_SECRET
+      || (process.env.NODE_ENV === 'production' ? null : 'ZAMORIN_TEST_GATEWAY_SECRET');
+    if (!gatewaySecret) {
+      throw new ApiError(503, 'PAYMENT_GATEWAY_NOT_CONFIGURED', 'No payment gateway is connected, so this payment message cannot be trusted.');
+    }
     const payloadString = typeof payload === 'string' ? payload : JSON.stringify(payload);
 
     const expectedSignature = crypto

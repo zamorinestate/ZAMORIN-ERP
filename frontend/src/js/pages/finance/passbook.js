@@ -6,8 +6,10 @@
 import { exportDomTable } from "../../utils/exportFile.js";
 import { state } from "../../state.js";
 import { icon } from "../../icons.js";
-import { apiGet, apiPost } from "../../apiClient.js";
+import { apiGet, apiPost, downloadFile } from "../../apiClient.js";
 import { showToast, setButtonBusy, openModal } from "../../components.js";
+import { readBankStatement } from "../../utils/bankStatement.js";
+import { askText } from "../../utils/dialogs.js";
 
 // ─── Default Sample Data ─────────────────────────────────────────────────────
 const DEFAULT_PASSBOOK_DATA = {
@@ -24,6 +26,8 @@ const DEFAULT_PASSBOOK_DATA = {
   cafes: [],
   recentActivity: [],
 };
+
+const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
 let passbookData = null;
 let currentScope = "ALL";
@@ -616,6 +620,7 @@ function renderDirectAdjustments() {
 
 // ─── 5. RECONCILIATION CENTRE ────────────────────────────────────────────────
 function renderReconciliationCentre() {
+  const accounts = passbookData?.accounts || [];
   return `
     <div>
       <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 16px;">
@@ -623,49 +628,27 @@ function renderReconciliationCentre() {
           <a href="#passbook" class="z-btn z-btn-secondary z-btn-xs" style="text-decoration: none; margin-bottom: 6px;">← Back to Control Centre</a>
           <h2 style="font-size: 20px; font-weight: 700; color: var(--ink); margin-top: 4px;">Reconciliation Centre</h2>
         </div>
-        <a href="#passbook/statements" class="z-btn z-btn-primary" style="text-decoration: none; font-size: 13px;">Upload Statement File</a>
+        <a href="#passbook/statements" class="z-btn z-btn-primary" style="text-decoration: none; font-size: 13px;">Add a bank statement</a>
       </div>
-
-      <div class="z-card" style="padding: 20px; margin-bottom: 20px;">
-        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-bottom: 20px;">
-          <div style="padding: 14px; background: rgba(0,0,0,0.02); border-radius: 8px; border: 1px solid var(--border);">
-            <div style="font-size: 11px; color: var(--muted); font-weight: 700;">ERP BOOK BALANCE</div>
-            <div style="font-size: 22px; font-weight: 800; color: var(--ink); margin-top: 4px; font-family: var(--font-mono);">₹0.00</div>
-          </div>
-          <div style="padding: 14px; background: rgba(0,0,0,0.02); border-radius: 8px; border: 1px solid var(--border);">
-            <div style="font-size: 11px; color: var(--muted); font-weight: 700;">LAST VERIFIED STATEMENT</div>
-            <div style="font-size: 22px; font-weight: 800; color: #059669; margin-top: 4px; font-family: var(--font-mono);">₹0.00</div>
-          </div>
-          <div style="padding: 14px; background: #ecfdf5; border-radius: 8px; border: 1px solid #a7f3d0;">
-            <div style="font-size: 11px; color: #065f46; font-weight: 700;">RECONCILIATION VARIANCE</div>
-            <div style="font-size: 22px; font-weight: 800; color: #059669; margin-top: 4px; font-family: var(--font-mono);">₹0.00 (Balanced)</div>
-          </div>
-        </div>
-
-        <p style="font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 16px;">Automated reconciliation will compare general ledger entries against imported bank statements.</p>
-
-        <h4 style="font-size: 14px; font-weight: 700; color: var(--ink); margin: 0 0 10px;">Recent Automated Statement Matches</h4>
-        <div style="overflow-x: auto;">
-          <table class="z-data-table" style="width: 100%; font-size: 12.5px;">
-            <thead>
-              <tr style="border-bottom: 1px solid var(--border);">
-                <th style="text-align: left; padding: 8px;">DATE</th>
-                <th style="text-align: left; padding: 8px;">STATEMENT LINE</th>
-                <th style="text-align: left; padding: 8px;">ERP TXN MATCH</th>
-                <th style="text-align: right; padding: 8px;">AMOUNT</th>
-                <th style="text-align: center; padding: 8px;">CONFIDENCE</th>
-                <th style="text-align: right; padding: 8px;">STATUS</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td colspan="6" style="padding: 24px; text-align: center; color: var(--muted); font-size: 13px;">
-                  No statement matches recorded. Upload a statement to begin automated reconciliation.
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+      <div class="z-card" style="padding: 20px; overflow-x: auto;">
+        ${accounts.length ? `
+          <table class="z-data-table" style="width: 100%; font-size: 13px;">
+            <thead><tr>
+              <th style="text-align: left; padding: 8px;">Account</th>
+              <th style="text-align: right; padding: 8px;">Your book</th>
+              <th style="text-align: right; padding: 8px;">Last bank statement</th>
+              <th style="text-align: right; padding: 8px;">Difference</th>
+            </tr></thead>
+            <tbody>${accounts.map((account) => {
+              const difference = (account.verifiedStatementBalancePaisa || 0) - (account.bookBalancePaisa || 0);
+              return `<tr>
+                <td style="padding: 8px;">${escapeHtml(account.accountName)}</td>
+                <td style="padding: 8px; text-align: right;">${formatPaisa(account.bookBalancePaisa)}</td>
+                <td style="padding: 8px; text-align: right;">${account.lastStatementDate ? `${formatPaisa(account.verifiedStatementBalancePaisa)}<br><small>${escapeHtml(account.lastStatementDate)}</small>` : "No statement yet"}</td>
+                <td style="padding: 8px; text-align: right;">${account.lastStatementDate ? formatPaisa(difference) : "—"}</td>
+              </tr>`;
+            }).join("")}</tbody>
+          </table>` : '<p style="font-size: 13px; color: var(--muted); margin: 0;">Add a bank account to start.</p>'}
       </div>
     </div>
   `;
@@ -862,19 +845,118 @@ function renderMigration() {
 }
 
 function renderStatementImports() {
+  const accounts = accountOptions();
   return `
     <div class="z-card" style="padding: 24px;">
       <a href="#passbook" class="z-btn z-btn-secondary z-btn-xs" style="text-decoration: none; margin-bottom: 6px;">← Back to Control Centre</a>
-      <h3 style="font-size:18px; font-weight:700; margin:4px 0 0; color:var(--ink);">Statement Imports (XLSX / PDF)</h3>
-      <p style="color:var(--muted); font-size:12.5px; margin:2px 0 16px;">Bank statement parser with automated SHA-256 deduplication and line matching.</p>
-
-      <div style="border: 2px dashed var(--border); border-radius: 12px; padding: 36px 20px; text-align: center; background: var(--surface-sunken); cursor: pointer;" id="pbk-dropzone">
-        <div style="font-size: 32px; margin-bottom: 8px;">📄</div>
-        <div style="font-weight: 700; font-size: 15px; color: var(--ink);">Drag &amp; Drop Bank Statement Here</div>
-        <button class="z-btn z-btn-secondary z-btn-sm" id="pbk-browse-file-btn" style="margin-top: 14px;" type="button">Browse File</button>
-      </div>
+      <h3 style="font-size:18px; font-weight:700; margin:4px 0 0; color:var(--ink);">Bank statements</h3>
+      <p style="color:var(--muted); font-size:13px; margin:2px 0 16px;">Download the statement from your bank as CSV or Excel (.xlsx) and add it here. Each payment is compared with your book. Lines you added before are skipped.</p>
+      ${accounts ? `
+        <div style="display:flex; flex-wrap:wrap; gap:12px; align-items:end;">
+          <div style="flex:1; min-width:220px;">
+            <label for="pbk-statement-account" style="font-weight:600; font-size:13px; display:block; margin-bottom:4px;">Bank account</label>
+            <select id="pbk-statement-account" class="z-input" style="width:100%; padding:8px;">${accounts}</select>
+          </div>
+          <input type="file" id="pbk-statement-file" accept=".csv,.txt,.xlsx" hidden />
+          <button class="z-btn z-btn-primary" id="pbk-browse-file-btn" type="button">Add a statement</button>
+        </div>
+        <div id="pbk-statement-list" style="margin-top:20px;">Loading…</div>
+      ` : `
+        <p style="font-size:13px;">Add your bank account first.</p>
+        <a href="#passbook/accounts" class="z-btn z-btn-primary" style="text-decoration:none;">Add a bank account</a>
+      `}
     </div>
   `;
+}
+
+function statementMarkup(statement) {
+  const open = statement.rows.filter((row) => row.matchStatus === "NO_MATCH");
+  return `
+    <section style="border-top:1px solid var(--border); padding:16px 0;">
+      <strong>${escapeHtml(statement.statementPeriodStart)} to ${escapeHtml(statement.statementPeriodEnd)}</strong>
+      <div style="font-size:13px; color:var(--muted);">${escapeHtml(statement.fileName)} · ${statement.rowCount} payments · ${statement.rowCount - open.length} in your book · closing balance ${formatPaisa(statement.closingBalancePaisa)}</div>
+      ${open.length ? `
+        <p style="font-size:13px; margin:12px 0 6px;">These payments are at the bank but not in your book:</p>
+        <div style="overflow-x:auto;">
+          <table class="z-data-table" style="width:100%; font-size:13px;">
+            <thead><tr><th style="text-align:left; padding:8px;">Date</th><th style="text-align:left; padding:8px;">Details</th><th style="text-align:right; padding:8px;">Amount</th><th></th></tr></thead>
+            <tbody>${open.map((row) => `
+              <tr>
+                <td style="padding:8px; white-space:nowrap;">${escapeHtml(row.date)}</td>
+                <td style="padding:8px;">${escapeHtml(row.narration)}</td>
+                <td style="padding:8px; text-align:right; white-space:nowrap;">${row.creditPaisa ? "+" : "−"}${formatPaisa(row.creditPaisa || row.debitPaisa)}</td>
+                <td style="padding:8px; text-align:right;"><button type="button" class="z-btn z-btn-secondary z-btn-xs" data-add-row="${escapeHtml(row.rowId)}" data-statement="${escapeHtml(statement.importSessionId)}">Add to book</button></td>
+              </tr>`).join("")}</tbody>
+          </table>
+        </div>` : ""}
+    </section>
+  `;
+}
+
+function wireStatementImports() {
+  const account = document.getElementById("pbk-statement-account");
+  const list = document.getElementById("pbk-statement-list");
+  const file = document.getElementById("pbk-statement-file");
+  const button = document.getElementById("pbk-browse-file-btn");
+  if (!account) return;
+
+  const load = async () => {
+    try {
+      const { data } = await apiGet(`/passbook/statements/imports?accountId=${encodeURIComponent(account.value)}`);
+      list.innerHTML = data.length ? data.map(statementMarkup).join("") : '<p style="font-size:13px; color:var(--muted);">No statements added for this account yet.</p>';
+    } catch (err) {
+      list.textContent = err.message || "The statements could not be loaded.";
+    }
+  };
+
+  account.addEventListener("change", load);
+  button.addEventListener("click", () => file.click());
+  file.addEventListener("change", async () => {
+    const chosen = file.files?.[0];
+    file.value = "";
+    if (!chosen) return;
+    setButtonBusy(button, true, "Reading…");
+    try {
+      const statement = await readBankStatement(chosen);
+      let { openingBalance, closingBalance } = statement;
+      if (closingBalance === null) {
+        const typed = await askText({ title: "Closing balance", label: "This file has no balance column. Enter the closing balance from your bank (₹)." });
+        if (typed === null) return;
+        closingBalance = Number(String(typed).replace(/[₹,\s]/g, ""));
+        if (!Number.isFinite(closingBalance) || String(typed).trim() === "") throw new Error("Enter the closing balance as a number.");
+        openingBalance = statement.rows.reduce((total, row) => total - row.credit + row.debit, closingBalance);
+      }
+      const { data } = await apiPost("/passbook/statements/imports", {
+        accountId: account.value,
+        fileName: chosen.name,
+        fileSize: chosen.size,
+        fileType: statement.fileType,
+        rows: statement.rows,
+        openingBalance,
+        closingBalance,
+      });
+      const skipped = data.skippedRowCount ? ` ${data.skippedRowCount} were added before and skipped.` : "";
+      showToast(`${data.rowCount} payments added, ${data.matchedRowCount} found in your book.${skipped}`, "success");
+      await load();
+    } catch (err) {
+      showToast(err.message || "The statement could not be added.", "error");
+    } finally {
+      setButtonBusy(button, false);
+    }
+  });
+  list.addEventListener("click", async (event) => {
+    const add = event.target.closest("[data-add-row]");
+    if (!add) return;
+    add.disabled = true;
+    try {
+      await apiPost(`/passbook/statements/imports/${encodeURIComponent(add.dataset.statement)}/rows/${encodeURIComponent(add.dataset.addRow)}/add`, {});
+      await load();
+    } catch (err) {
+      add.disabled = false;
+      showToast(err.message || "The payment was not added.", "error");
+    }
+  });
+  load();
 }
 
 function renderUnallocatedWorkspace() {
@@ -1143,6 +1225,30 @@ function renderAuditTrail() {
   `;
 }
 
+const accountOptions = () => (passbookData?.accounts || [])
+  .filter((account) => account.status !== "CLOSED")
+  .map((account) => `<option value="${escapeHtml(account.accountId)}">${escapeHtml(account.accountName)} (${escapeHtml(account.maskedAccountNumber || "")})</option>`)
+  .join("");
+
+async function exportStatementPdf(accountId = "") {
+  try {
+    await downloadFile({
+      url: `/passbook/export/pdf?format=PDF${accountId ? `&accountId=${encodeURIComponent(accountId)}` : ""}`,
+      filename: "passbook_statement.pdf",
+      expectedMimeTypes: ["application/pdf"],
+    });
+  } catch (err) {
+    showToast(err.message || "The statement could not be downloaded.", "error");
+  }
+}
+
+async function refreshPage() {
+  const page = document.getElementById("page-content") || document.getElementById("main-content");
+  if (!page) return;
+  page.innerHTML = renderPassbook();
+  await wirePassbook();
+}
+
 // ─── Modal Dialogs ───────────────────────────────────────────────────────────
 
 function openCreateAccountModal() {
@@ -1160,9 +1266,9 @@ function openCreateAccountModal() {
               <label style="font-weight:600; display:block; margin-bottom:4px;">Account Type *</label>
               <select id="new-acc-type" class="z-input" style="width:100%; padding:8px;">
                 <option value="BANK_OPERATING">Bank Operating Account</option>
-                <option value="BANK_SETTLEMENT">Bank POS / Aggregator Settlement</option>
-                <option value="CASH_IN_HAND">Store Petty Cash Float</option>
-                <option value="VAULT_CASH">Central Vault Cash</option>
+                <option value="SETTLEMENT_CLEARING">Bank POS / Aggregator Settlement</option>
+                <option value="PETTY_CASH">Store Petty Cash Float</option>
+                <option value="CASH_IN_HAND">Central Vault Cash</option>
               </select>
             </div>
             <div>
@@ -1194,8 +1300,20 @@ function openCreateAccountModal() {
         return false;
       }
 
-      showToast("Not saved: the server does not provide this action yet, so nothing was recorded.", "warning");
-      return false;
+      if (!/\d{4}\s*$/.test(num)) {
+        showToast("Enter at least the last 4 digits of the account number.", "warning");
+        return false;
+      }
+      await apiPost("/passbook/accounts", {
+        accountName: name.trim(),
+        accountType: type,
+        institutionName: (inst || "").trim(),
+        // Only the last digits are kept, so only those leave this computer.
+        accountNumber: num.replace(/\s/g, "").slice(-4),
+        openingBalance: bal || 0,
+      });
+      showToast(`${name} was added.`, "success");
+      await refreshPage();
     },
   });
 }
@@ -1206,6 +1324,10 @@ function openPostManualEntryModal() {
     content: `
       <div style="font-size:13px;">
         <form id="pbk-post-entry-form" style="display:grid; gap:12px;">
+          <div>
+            <label for="manual-txn-account" style="font-weight:600; display:block; margin-bottom:4px;">Account *</label>
+            <select id="manual-txn-account" class="z-input" style="width:100%; padding:8px;">${accountOptions()}</select>
+          </div>
           <div>
             <label style="font-weight:600; display:block; margin-bottom:4px;">Particulars / Description *</label>
             <input type="text" id="manual-txn-desc" class="z-input" placeholder="e.g. Direct bank charges or cash vault transfer" required style="width:100%; padding:8px;" />
@@ -1242,8 +1364,20 @@ function openPostManualEntryModal() {
         return false;
       }
 
-      showToast("Not saved: the server does not provide this action yet, so nothing was recorded.", "warning");
-      return false;
+      const accountId = document.querySelector("#manual-txn-account")?.value;
+      if (!accountId) {
+        showToast("Add a bank or cash account first.", "warning");
+        return false;
+      }
+      await apiPost("/passbook/transactions", {
+        accountId,
+        direction: dir,
+        amount: amt,
+        narration: desc.trim(),
+        externalReference: (ref || "").trim(),
+      });
+      showToast("The entry was added to the book.", "success");
+      await refreshPage();
     },
   });
 }
@@ -1315,13 +1449,12 @@ export async function wirePassbook() {
 
   // Export Buttons
   document.getElementById("pbk-btn-export-zurf")?.addEventListener("click", () => {
-    showToast("Exporting certified ZURF Treasury statement...", "info");
-    setTimeout(() => showToast("ZURF Treasury statement downloaded.", "success"), 500);
+    const accountId = window.location.hash.replace(/^#\/?/, "").split("/")[2] || "";
+    exportStatementPdf(accountId);
   });
 
   document.getElementById("pbk-btn-download-pdf")?.addEventListener("click", () => {
-    showToast("Generating certified Treasury PDF...", "info");
-    setTimeout(() => showToast("PDF Statement downloaded.", "success"), 500);
+    exportStatementPdf();
   });
 
   document.getElementById("pbk-btn-download-csv")?.addEventListener("click", () => {
@@ -1335,24 +1468,29 @@ export async function wirePassbook() {
   });
 
   document.getElementById("pbk-btn-save-cash-count")?.addEventListener("click", () => {
-    showToast("Physical cash count signed off and saved to audit ledger.", "success");
+    showToast("Not saved: the server does not provide this action yet, so nothing was recorded.", "warning");
   });
 
   document.getElementById("pbk-btn-lock-period")?.addEventListener("click", () => {
-    showToast("Period successfully locked. All treasury balances carried forward.", "success");
+    showToast("Not saved: the server does not provide this action yet, so nothing was recorded.", "warning");
   });
 
-  document.getElementById("pbk-btn-run-integrity")?.addEventListener("click", () => {
-    showToast("Executing live 12-point invariant audit...", "info");
-    setTimeout(() => showToast("Invariant Audit complete: 12/12 checks passed with 100% parity.", "success"), 500);
+  document.getElementById("pbk-btn-run-integrity")?.addEventListener("click", async () => {
+    try {
+      const { data } = await apiGet("/passbook/integrity");
+      const problems = (data.errors || []).length;
+      showToast(problems ? `${problems} balance problem(s) found in the book.` : "All balances in the book add up.", problems ? "error" : "success");
+    } catch (err) {
+      showToast(err.message || "The check could not be run.", "error");
+    }
   });
 
   document.getElementById("pbk-btn-add-mapping")?.addEventListener("click", () => {
-    showToast("Tender mapping registry opened. Assigning payment channel to treasury account.", "info");
+    showToast("Not saved: the server does not provide this action yet, so nothing was recorded.", "warning");
   });
 
   document.getElementById("pbk-btn-close-day")?.addEventListener("click", () => {
-    showToast("Daily register closed and physical cash drop recorded.", "success");
+    showToast("Not saved: the server does not provide this action yet, so nothing was recorded.", "warning");
   });
 
   document.getElementById("pbk-btn-new-transfer")?.addEventListener("click", () => {
@@ -1367,24 +1505,7 @@ export async function wirePassbook() {
     showToast("Not saved: the server does not provide this action yet, so nothing was recorded.", "warning");
   });
 
-  const handleBankUpload = () => {
-    const input = document.createElement("input");
-    input.type = "file";
-    input.accept = ".xlsx,.pdf";
-    input.onchange = (e) => {
-      const file = e.target.files?.[0];
-      if (file) {
-        showToast(`"${file.name}" was not imported: statement import is not connected to the server yet.`, "warning");
-      }
-    };
-    input.click();
-  };
-
-  document.getElementById("pbk-dropzone")?.addEventListener("click", handleBankUpload);
-  document.getElementById("pbk-browse-file-btn")?.addEventListener("click", (e) => {
-    e.stopPropagation();
-    handleBankUpload();
-  });
+  wireStatementImports();
 
   // Direct Adjustment Form
   const adjForm = document.getElementById("pbk-direct-adjustment-form");
@@ -1399,7 +1520,8 @@ export async function wirePassbook() {
       setButtonBusy(submitBtn, true, "Applying Adjustment...");
       try {
         await apiPost(`/passbook/accounts/${accId}/adjust-balance`, {
-          body: { newBalance: newBal, reason },
+          newBalance: newBal,
+          reason,
         });
         showToast("Direct balance adjustment applied successfully.", "success");
         window.location.hash = "#passbook/accounts";

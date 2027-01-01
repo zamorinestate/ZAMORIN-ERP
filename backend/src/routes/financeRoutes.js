@@ -55,6 +55,7 @@ const {
   getDailyPayoutSummary,
   getAdvanceDepositBySlip,
   getEInvoicePayloadHandler,
+  saveEInvoiceRegistration,
   getEWayBillPayloadHandler,
 } = require('../controllers/financeController');
 
@@ -363,6 +364,12 @@ router.get(
   '/invoices/:id/einvoice-json',
   authorize('FINANCE:READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),
   getEInvoicePayloadHandler
+);
+
+router.post(
+  '/invoices/:id/einvoice-registration',
+  authorize('FINANCE:WRITE', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),
+  saveEInvoiceRegistration
 );
 
 router.post(

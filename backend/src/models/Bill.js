@@ -679,6 +679,19 @@ const billSchema = new mongoose.Schema(
       default: '',
     },
 
+    b2bCustomerAddress: { type: String, trim: true, maxlength: 100, default: '' },
+    b2bCustomerCity: { type: String, trim: true, maxlength: 50, default: '' },
+    b2bCustomerPin: { type: String, trim: true, default: '' },
+
+    // What the government portal gave back when this bill was registered as an e-invoice
+    eInvoice: {
+      irn: { type: String, trim: true, default: null },
+      ackNumber: { type: String, trim: true, default: null },
+      ackDate: { type: String, trim: true, default: null },
+      recordedBy: { type: String, default: null },
+      recordedAt: { type: Date, default: null },
+    },
+
     gstRegistrationNumber: {
       type: String,
       trim: true,

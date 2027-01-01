@@ -1927,16 +1927,22 @@ async function openCafeEditModal(root, cafeId) {
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:14px;">
             <div class="z-form-group">
               <label class="z-form-label" style="font-size:12px;font-weight:700;">Manager Name</label>
-              <input type="text" id="edit-cafe-manager" class="z-input" value="${escHtml(cafe.managerName || '')}" />
+              <input type="text" id="edit-cafe-manager" class="z-input" value="${escHtml(cafe.contactProfile?.primaryContact?.name || '')}" />
             </div>
             <div class="z-form-group">
               <label class="z-form-label" style="font-size:12px;font-weight:700;">Phone</label>
-              <input type="text" id="edit-cafe-phone" class="z-input" value="${escHtml(cafe.phone || '')}" />
+              <input type="text" id="edit-cafe-phone" class="z-input" value="${escHtml(cafe.contactProfile?.primaryContact?.mobile || '')}" />
             </div>
           </div>
-          <div class="z-form-group" style="margin-bottom:18px;">
-            <label class="z-form-label" style="font-size:12px;font-weight:700;">Address</label>
-            <input type="text" id="edit-cafe-address" class="z-input" value="${escHtml(cafe.address || '')}" />
+          <div style="display:grid;grid-template-columns:3fr 1fr;gap:14px;margin-bottom:18px;">
+            <div class="z-form-group">
+              <label class="z-form-label" for="edit-cafe-address" style="font-size:12px;font-weight:700;">Address</label>
+              <input type="text" id="edit-cafe-address" class="z-input" maxlength="200" value="${escHtml(cafe.address?.street || '')}" />
+            </div>
+            <div class="z-form-group">
+              <label class="z-form-label" for="edit-cafe-pin" style="font-size:12px;font-weight:700;">PIN code</label>
+              <input type="text" id="edit-cafe-pin" class="z-input" maxlength="6" inputmode="numeric" pattern="[1-9][0-9]{5}" value="${escHtml(cafe.address?.pinCode || '')}" />
+            </div>
           </div>
 
           <!-- Geofence & Location for Attendance -->
@@ -1979,7 +1985,8 @@ async function openCafeEditModal(root, cafeId) {
     const city = mount.querySelector("#edit-cafe-city")?.value?.trim();
     const managerName = mount.querySelector("#edit-cafe-manager")?.value?.trim();
     const phone = mount.querySelector("#edit-cafe-phone")?.value?.trim();
-    const address = mount.querySelector("#edit-cafe-address")?.value?.trim();
+    const street = mount.querySelector("#edit-cafe-address")?.value?.trim();
+    const pinCode = mount.querySelector("#edit-cafe-pin")?.value?.trim();
     const latitude = mount.querySelector("#edit-cafe-lat")?.value?.trim();
     const longitude = mount.querySelector("#edit-cafe-lon")?.value?.trim();
     const geofenceRadius = mount.querySelector("#edit-cafe-geofence")?.value?.trim();
@@ -1990,13 +1997,14 @@ async function openCafeEditModal(root, cafeId) {
           name,
           displayName,
           status,
-          city,
-          managerName,
-          phone,
-          address,
+          "contactProfile.primaryContact.name": managerName,
+          "contactProfile.primaryContact.mobile": phone,
           reason: "Updated via Administration",
           address: {
             ...(cafe.address || {}),
+            street,
+            city,
+            pinCode,
             ...(latitude !== "" ? { latitude: parseFloat(latitude) } : {}),
             ...(longitude !== "" ? { longitude: parseFloat(longitude) } : {}),
             ...(geofenceRadius !== "" ? { geofenceRadiusMetres: parseFloat(geofenceRadius) } : {}),

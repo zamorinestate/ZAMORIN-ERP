@@ -1504,6 +1504,10 @@ function generateEInvoicePayload({ taxInvoice }) {
   const recipient = taxInvoice.recipientDetails || {};
   const taxSummary = taxInvoice.taxSummary || {};
 
+  // The portal accepts rounding of under ₹1 only. Delivery fees and tips are 'other charges'.
+  const difference = taxSummary.roundOffPaisa || 0;
+  const isRounding = Math.abs(difference) < 100;
+
   const itemList = (taxInvoice.lineItems || []).map((item, index) => {
     const isService = item.hsnCode && String(item.hsnCode).startsWith('99');
     return {
@@ -1533,7 +1537,6 @@ function generateEInvoicePayload({ taxInvoice }) {
       TaxSch: 'GST',
       SupTyp: recipient.isB2B ? 'B2B' : 'B2C',
       RegRev: taxInvoice.reverseCharge ? 'Y' : 'N',
-      EcmGstin: null,
       IgstOnIntra: 'N',
     },
     DocDtls: {
@@ -1546,7 +1549,7 @@ function generateEInvoicePayload({ taxInvoice }) {
       LglNm: supplier.legalName || 'Zamorin Cafe',
       TrdNm: supplier.tradeName || supplier.legalName || 'Zamorin Cafe',
       Addr1: supplier.address || '',
-      Loc: supplier.stateName || 'Kerala',
+      Loc: supplier.city || supplier.stateName || 'Kerala',
       Pin: Number(supplier.pin || 0),
       Stcd: String(supplier.stateCode || '32'),
     },
@@ -1555,7 +1558,7 @@ function generateEInvoicePayload({ taxInvoice }) {
       LglNm: recipient.legalName || 'Counter Customer',
       Pos: taxInvoice.placeOfSupply ? String(taxInvoice.placeOfSupply).split('-')[0] : '32',
       Addr1: recipient.address || '',
-      Loc: recipient.stateName || 'Kerala',
+      Loc: recipient.city || recipient.stateName || 'Kerala',
       Pin: Number(recipient.pin || 0),
       Stcd: String(recipient.stateCode || '32'),
     },
@@ -1566,7 +1569,9 @@ function generateEInvoicePayload({ taxInvoice }) {
       SgstVal: Number(fromPaisa(taxSummary.totalSgstPaisa || 0)),
       IgstVal: Number(fromPaisa(taxSummary.totalIgstPaisa || 0)),
       CesVal: 0,
-      RndOffAmt: Number(fromPaisa(taxSummary.roundOffPaisa || 0)),
+      Discount: !isRounding && difference < 0 ? Number(fromPaisa(-difference)) : 0,
+      OthChrg: !isRounding && difference > 0 ? Number(fromPaisa(difference)) : 0,
+      RndOffAmt: isRounding ? Number(fromPaisa(difference)) : 0,
       TotInvVal: Number(fromPaisa(taxSummary.grandTotalPaisa || 0)),
     },
   };

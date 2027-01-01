@@ -13,7 +13,7 @@ const { Bill } = require('../models/Bill');
 const { Expense } = require('../models/Expense');
 const { DepartmentOrder } = require('../models/DepartmentOrder');
 const { Cafe } = require('../models/Cafe');
-const { buildTaxInvoiceFromBill } = require('../utils/billTaxInvoice');
+const { buildTaxInvoiceFromBill, missingForEInvoice } = require('../utils/billTaxInvoice');
 const { RegisterSession } = require('../models/RegisterSession');
 const { Payslip } = require('../models/Payslip');
 const { PersonalLedger } = require('../models/PersonalLedger');
@@ -1684,12 +1684,51 @@ const getEInvoicePayloadHandler = asyncHandler(async (request, response) => {
 
   ensureCafeAccess(request, invoice.cafeId);
 
+  if (!invoice.recipientDetails?.gstin) {
+    throw new ApiError(400, 'NOT_A_BUSINESS_BILL', 'E-invoices are only for customers with a GST number. This bill has none.');
+  }
+  const missing = missingForEInvoice(invoice);
+  if (missing.length) {
+    throw new ApiError(400, 'EINVOICE_DETAILS_MISSING', `The government portal also needs ${missing.join(', ')}.`);
+  }
+
   const payload = gstTaxService.generateEInvoicePayload({ taxInvoice: invoice });
   return response.status(200).json({
     success: true,
     data: payload,
     correlationId: request.correlationId || null,
   });
+});
+
+/**
+ * POST /api/v1/finance/invoices/:id/einvoice-registration
+ * Keeps the invoice reference number that the government portal gave for a bill.
+ */
+const saveEInvoiceRegistration = asyncHandler(async (request, response) => {
+  const { organisationId, userId } = request.auth;
+  const irn = String(request.body?.irn || '').trim().toLowerCase();
+  const ackNumber = String(request.body?.ackNumber || '').trim();
+  const ackDate = String(request.body?.ackDate || '').trim();
+  if (!/^[0-9a-f]{64}$/.test(irn)) {
+    throw new ApiError(400, 'IRN_INVALID', 'The IRN has 64 letters and digits. Copy it from the portal again.');
+  }
+  if (!/^\d{10,20}$/.test(ackNumber)) {
+    throw new ApiError(400, 'ACK_NUMBER_INVALID', 'The acknowledgement number has only digits. Copy it from the portal again.');
+  }
+
+  const bill = await Bill.findOne({ organisationId, billId: request.params.id });
+  if (!bill) throw new ApiError(404, 'BILL_NOT_FOUND', 'Bill not found.');
+  ensureCafeAccess(request, bill.cafeId);
+  if (!bill.b2bCustomerGstin) {
+    throw new ApiError(400, 'NOT_A_BUSINESS_BILL', 'E-invoices are only for customers with a GST number. This bill has none.');
+  }
+  if (bill.eInvoice?.irn && bill.eInvoice.irn !== irn) {
+    throw new ApiError(409, 'IRN_ALREADY_SAVED', 'Another IRN is already saved for this bill.');
+  }
+
+  bill.eInvoice = { irn, ackNumber, ackDate, recordedBy: userId, recordedAt: new Date() };
+  await bill.save();
+  response.status(200).json({ success: true, data: bill.eInvoice });
 });
 
 /**
@@ -2272,6 +2311,7 @@ module.exports = {
   generateGstTaxInvoice,
   downloadGstInvoicePdf,
   getEInvoicePayloadHandler,
+  saveEInvoiceRegistration,
   getEWayBillPayloadHandler,
   getGstr1Report,
   commitZReport,

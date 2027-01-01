@@ -56,7 +56,8 @@ function buildTaxInvoiceFromBill(bill, cafe) {
     invoiceNumber: bill.invoiceNumber || bill.billId,
     invoiceDate: bill.businessDate ? new Date(bill.businessDate) : bill.createdAt,
     cafeId: bill.cafeId,
-    placeOfSupply: buyerStateCode,
+    // Food is supplied where the café is, whatever state the customer is registered in.
+    placeOfSupply: stateCode,
     supplierDetails: {
       legalName: gstDetails.legalName || cafe?.legalName || COMPANY_LEGAL_NAME,
       tradeName: gstDetails.tradeName || cafe?.name || '',
@@ -72,6 +73,9 @@ function buildTaxInvoiceFromBill(bill, cafe) {
       gstin: buyerGstin,
       isB2B: Boolean(buyerGstin),
       stateCode: buyerStateCode,
+      address: bill.b2bCustomerAddress || '',
+      city: bill.b2bCustomerCity || '',
+      pin: bill.b2bCustomerPin || '',
     },
     taxSummary: {
       totalTaxablePaisa: sum(lineItems, 'taxableAmountPaisa'),
@@ -85,4 +89,19 @@ function buildTaxInvoiceFromBill(bill, cafe) {
   };
 }
 
-module.exports = { buildTaxInvoiceFromBill };
+/** Says in plain words what the government portal would refuse, or returns an empty list. */
+function missingForEInvoice(invoice) {
+  const { supplierDetails: seller, recipientDetails: buyer } = invoice;
+  const missing = [];
+  const need = (ok, label) => { if (!ok) missing.push(label); };
+  const validPin = (pin) => /^[1-9]\d{5}$/.test(String(pin || ''));
+  need(seller.address, "the café's street address");
+  need(seller.city, "the café's city");
+  need(validPin(seller.pin), "the café's PIN code");
+  need(buyer.address, "the customer's address");
+  need((buyer.city || '').length >= 3, "the customer's city");
+  need(validPin(buyer.pin), "the customer's PIN code");
+  return missing;
+}
+
+module.exports = { buildTaxInvoiceFromBill, missingForEInvoice };

@@ -63,7 +63,7 @@ export function generateInvoicePdf(bill, cafeBranding = {}) {
   const phone = cafeBranding.phone || bill.cafePhone || '';
   const email = cafeBranding.email || bill.cafeEmail || '';
   const addressLines = splitAddress(address);
-  const customerName = bill.customerName || (bill.tableNumber ? `Guest (${bill.tableNumber})` : 'Guest');
+  const customerName = bill.b2bCustomerLegalName || bill.customerName || (bill.tableNumber ? `Guest (${bill.tableNumber})` : 'Guest');
   const paymentMethod = bill.paymentMethod || 'UPI';
 
   const subtotal = bill.subtotalPaisa ? bill.subtotalPaisa / 100 : (bill.totalPaisa ? bill.totalPaisa / 100 : 0);

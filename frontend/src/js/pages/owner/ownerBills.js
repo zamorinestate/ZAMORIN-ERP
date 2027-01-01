@@ -185,9 +185,6 @@ export function renderOwnerBills(subroute) {
           </div>
         </div>
 
-        <div style="font-size:12px; color:var(--muted); font-weight:600;">
-          Trend: <span style="color:var(--color-success);">+6.8% vs comparison</span> · <span style="color:var(--ink);">+0.4 pp ABV efficiency</span>
-        </div>
       </div>
 
       <!-- Subpanel Root -->
@@ -498,9 +495,9 @@ function renderOverviewSubpanel() {
     { id: "bills", icon: "🧾", title: "Bills & Receipts", subtitle: "Finalised customer invoices, line items & taxes", badge: `${billsCount} Bills`, badgeType: "accent" },
     { id: "upload", icon: "📤", title: "Upload Invoices & Receipts", subtitle: "Upload vendor invoices, utility receipts & digital proof", badge: `${cachedUploadedInvoices.length} Files`, badgeType: "accent" },
     { id: "adjustments", icon: "🔄", title: "Adjustments & Voids", subtitle: "Refunds, voids, cancellations & audit reasons", badge: `${voidsCount} Voids`, badgeType: voidsCount > 0 ? "warning" : "" },
-    { id: "payments", icon: "💳", title: "Payments & Tenders", subtitle: "UPI, Card, Cash split & drawer variance", badge: "UPI 62%", badgeType: "success" },
+    { id: "payments", icon: "💳", title: "Payments & Tenders", subtitle: "UPI, Card, Cash split & drawer variance", badge: "", badgeType: "" },
     { id: "tax", icon: "📜", title: "Tax & GST Register", subtitle: "5% Composite GST breakdowns (CGST + SGST)", badge: "5% GST", badgeType: "success" },
-    { id: "reconciliation", icon: "⚖️", title: "Reconciliation & EOD", subtitle: "Terminal settlements & daily drawer sign-off", badge: "Matched", badgeType: "success" },
+    { id: "reconciliation", icon: "⚖️", title: "Reconciliation & EOD", subtitle: "Terminal settlements & daily drawer sign-off", badge: "", badgeType: "" },
     { id: "reports", icon: "📑", title: "Reports & ZURF Export", subtitle: "Financial summaries, Excel spreadsheets & PDF logs", badge: "ZURF v1", badgeType: "" },
   ];
 
@@ -527,8 +524,8 @@ function renderOverviewSubpanel() {
 
       <!-- Top 8-KPI Summary Strip -->
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(145px, 1fr)); gap:12px;">
-        ${kpiCard("Gross Sales Today", `₹${gross.toLocaleString("en-IN")}`, "+6.8% vs comparison", "var(--ink)", "Sum of all settled and billed invoices before refunds")}
-        ${kpiCard("Net Sales", `₹${net.toLocaleString("en-IN")}`, "+7.1% vs comparison", "var(--color-success, #2E7D32)", "Gross Sales minus returned refunds and discounts")}
+        ${kpiCard("Gross Sales Today", `₹${gross.toLocaleString("en-IN")}`, "Before refunds", "var(--ink)", "Sum of all settled and billed invoices before refunds")}
+        ${kpiCard("Net Sales", `₹${net.toLocaleString("en-IN")}`, "After refunds and discounts", "var(--color-success, #2E7D32)", "Gross Sales minus returned refunds and discounts")}
         ${kpiCard("Completed Bills", `${billsCount} Bills`, "100% Finalised", "var(--ink)", "Total number of settled check tickets")}
         ${kpiCard("Gross ABV", `₹${abv}`, "Gross Sales ÷ Bills", "var(--color-accent-amber, #C89D5C)", "Gross Average Bill Value = Gross Sales ÷ Completed Bills")}
         ${kpiCard("Voided Bills", `${voidsCount} Bills · ₹${voidedValue}`, `${voidRate}% of Gross`, voidsCount > 0 ? "var(--color-danger, #D32F2F)" : "var(--muted)", "Post-sale cancelled orders preserved in audit trail")}
@@ -684,16 +681,6 @@ function renderReceiptsSubpanel() {
           <div class="kpi-label" style="font-size:11px; color:var(--muted); font-weight:600; text-transform:uppercase;">Total Retained Value</div>
           <div class="kpi-value" style="font-size:20px; font-weight:800; color:var(--color-accent-mint-bright, #15803d); margin:4px 0;">₹${totalReceiptsValue.toLocaleString("en-IN", { minimumFractionDigits: 2 })}</div>
           <div style="font-size:11.5px; color:var(--muted);">All payment tenders</div>
-        </div>
-        <div class="z-kpi-card z-card" style="padding:14px;">
-          <div class="kpi-label" style="font-size:11px; color:var(--muted); font-weight:600; text-transform:uppercase;">Digital Proofs</div>
-          <div class="kpi-value" style="font-size:20px; font-weight:800; color:var(--ink); margin:4px 0;">100%</div>
-          <div style="font-size:11.5px; color:var(--muted);">SHA-256 Vault Verified</div>
-        </div>
-        <div class="z-kpi-card z-card" style="padding:14px;">
-          <div class="kpi-label" style="font-size:11px; color:var(--muted); font-weight:600; text-transform:uppercase;">Reconciliation</div>
-          <div class="kpi-value" style="font-size:20px; font-weight:800; color:var(--color-accent-mint-bright, #15803d); margin:4px 0;">Matched</div>
-          <div style="font-size:11.5px; color:var(--muted);">0 Unlinked Tenders</div>
         </div>
       </div>
 
@@ -1947,6 +1934,7 @@ async function openReceiptModal(billId) {
           <button class="z-btn z-btn-sm z-btn-secondary" id="btn-modal-export-einvoice" type="button" style="font-size:11px; flex:1;" title="Export Statutory NIC E-Invoice JSON Payload">
             📄 E-Invoice JSON (INV-01)
           </button>
+          ${bill.b2bCustomerGstin && !bill.eInvoice?.irn ? `<button class="z-btn z-btn-sm z-btn-secondary" id="btn-modal-save-irn" type="button" style="font-size:11px; flex:1;">Save the IRN</button>` : ""}
           <button class="z-btn z-btn-sm z-btn-secondary" id="btn-modal-export-ewaybill" type="button" style="font-size:11px; flex:1;" title="Generate Statutory NIC E-Way Bill JSON Payload">
             🚛 E-Way Bill (EWB-01)
           </button>
@@ -2010,17 +1998,41 @@ async function openReceiptModal(billId) {
     try {
       const res = await apiGet(`/finance/invoices/${encodeURIComponent(bill.billId)}/einvoice-json`);
       const payload = res.data || res;
-      const blob = new Blob([JSON.stringify(payload, null, 2)], { type: "application/json" });
+      const blob = new Blob([JSON.stringify([payload], null, 2)], { type: "application/json" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
       a.download = `${bill.invoiceNumber || bill.billId}_einvoice_INV01.json`;
       a.click();
       URL.revokeObjectURL(url);
-      showToast("Downloaded official NIC E-Invoice (INV-01) payload.", "success");
+      showToast("File saved. Upload it at einvoice1.gst.gov.in under Bulk Upload, then save the IRN here.", "success");
     } catch (err) {
       showToast(err.message || "Failed to generate E-Invoice payload", "coral");
     }
+  });
+
+  document.getElementById("btn-modal-save-irn")?.addEventListener("click", (event) => {
+    const dialog = openModal({
+      title: "Save the IRN from the government portal",
+      maxWidth: "480px",
+      body: `
+        <div style="display:grid;gap:12px;font-size:13px;">
+          <div><label for="einv-irn" style="font-weight:700;">IRN (64 letters and digits)</label><input id="einv-irn" class="z-input" maxlength="64" style="width:100%;" /></div>
+          <div><label for="einv-ack" style="font-weight:700;">Acknowledgement number</label><input id="einv-ack" class="z-input" inputmode="numeric" maxlength="20" style="width:100%;" /></div>
+          <div><label for="einv-date" style="font-weight:700;">Acknowledgement date</label><input id="einv-date" class="z-input" type="date" style="width:100%;" /></div>
+        </div>`,
+      saveLabel: "Save",
+      onSave: async () => {
+        const res = await apiPost(`/finance/invoices/${encodeURIComponent(bill.billId)}/einvoice-registration`, {
+          irn: dialog.querySelector("#einv-irn").value,
+          ackNumber: dialog.querySelector("#einv-ack").value,
+          ackDate: dialog.querySelector("#einv-date").value,
+        });
+        bill.eInvoice = res.data;
+        event.target.remove();
+        showToast("IRN saved. It now prints on the A4 invoice.", "success");
+      },
+    });
   });
 
   document.getElementById("btn-modal-export-ewaybill")?.addEventListener("click", async () => {

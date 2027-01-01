@@ -15,6 +15,7 @@ import { generateInvoicePdf } from "../../utils/invoicePdfGenerator.js";
 import { renderCorporateInvoiceHtml } from "../../components/corporateInvoiceTemplate.js";
 import { renderPosThermalReceiptHtml } from "../../components/posThermalReceiptTemplate.js";
 import { generateQrSvg } from "../../utils/qrCodeGen.js";
+import { openOnlinePaymentModal } from "../../utils/onlinePayment.js";
 import { offlineManager, QUEUE_STATUSES } from "../../utils/offlineManager.js";
 
 
@@ -242,6 +243,7 @@ if (typeof window !== "undefined") {
   });
 }
 let activeCustomer = null;
+let gstBuyer = null; // the business a GST bill is made out to
 let customerAuthToken = "";
 let isWalletOtpVerified = false;
 let activeSirenAudioInterval = null;
@@ -699,6 +701,12 @@ function renderTerminalView() {
                 </button>
               `}
             </div>
+
+            ${chargesGst() ? `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:5px 8px;margin-bottom:8px;background:var(--surface-sunken);border-radius:6px;border:1px solid var(--line);font-size:11px;">
+              <span style="color:${gstBuyer ? "var(--ink)" : "var(--muted)"};">${gstBuyer ? `GST bill for <strong>${escapeHtml(gstBuyer.b2bCustomerLegalName)}</strong> · ${escapeHtml(gstBuyer.b2bCustomerGstin)}` : "Business customer?"}</span>
+              <button class="z-btn z-btn-sm z-btn-ghost" id="pos-gst-buyer-btn" type="button" style="font-size:10.5px;padding:2px 6px;font-weight:700;color:var(--bronze-600);">${gstBuyer ? "Change" : "+ GST number"}</button>
+            </div>` : ""}
 
             <!-- Cashier Milestone & Occasion Banner (F230, A078) -->
             ${(() => {
@@ -1910,6 +1918,8 @@ function wirePOSEventListeners(root) {
     });
   }
 
+  root.querySelector("#pos-gst-buyer-btn")?.addEventListener("click", () => openGstBuyerModal(root));
+
   const unmaskCustBtn = root.querySelector("#pos-unmask-customer-btn");
   if (unmaskCustBtn) {
     unmaskCustBtn.addEventListener("click", () => {
@@ -2189,9 +2199,9 @@ function wirePOSEventListeners(root) {
       const { subtotal, discount, gst, grandTotal } = cartTotals();
 
       if (activeTender === "UPI") {
-        openUpiQrAssistantModal(grandTotal, root, "SAVE");
+        takeOnlinePayment("UPI", grandTotal, root, "SAVE");
       } else if (activeTender === "CARD") {
-        openCardReaderModal(grandTotal, root, "SAVE");
+        takeOnlinePayment("CARD", grandTotal, root, "SAVE");
       } else if (activeTender === "SPLIT") {
         openSplitPaymentModal(root, "SAVE");
       } else {
@@ -2216,9 +2226,9 @@ function wirePOSEventListeners(root) {
       const { subtotal, discount, gst, grandTotal } = cartTotals();
 
       if (activeTender === "UPI") {
-        openUpiQrAssistantModal(grandTotal, root, "SAVE_AND_PRINT");
+        takeOnlinePayment("UPI", grandTotal, root, "SAVE_AND_PRINT");
       } else if (activeTender === "CARD") {
-        openCardReaderModal(grandTotal, root, "SAVE_AND_PRINT");
+        takeOnlinePayment("CARD", grandTotal, root, "SAVE_AND_PRINT");
       } else if (activeTender === "SPLIT") {
         openSplitPaymentModal(root, "SAVE_AND_PRINT");
       } else {
@@ -2622,6 +2632,79 @@ function openModifierModal(product, existingLine = null, root) {
   });
 }
 
+function openGstBuyerModal(root) {
+  const field = (name, label, attributes = "") => `
+    <div>
+      <label for="gst-${name}" style="font-weight:700;display:block;margin-bottom:4px;">${label}</label>
+      <input id="gst-${name}" class="z-input" style="width:100%;" value="${escapeHtml(gstBuyer?.[name] || "")}" ${attributes} />
+    </div>`;
+  const dialog = openModal({
+    title: "GST bill for a business",
+    maxWidth: "440px",
+    body: `
+      <div style="display:grid;gap:12px;font-size:13px;">
+        ${field("b2bCustomerGstin", "GST number", 'maxlength="15" autocapitalize="characters"')}
+        ${field("b2bCustomerLegalName", "Registered business name", 'maxlength="100"')}
+        ${field("b2bCustomerAddress", "Address", 'maxlength="100"')}
+        ${field("b2bCustomerCity", "City", 'maxlength="50"')}
+        ${field("b2bCustomerPin", "PIN code", 'maxlength="6" inputmode="numeric"')}
+        ${gstBuyer ? '<button type="button" class="z-btn z-btn-ghost z-btn-sm" data-remove-buyer>Remove the GST number</button>' : ""}
+      </div>`,
+    saveLabel: "Use on this bill",
+    onSave: () => {
+      const value = (name) => dialog.querySelector(`#gst-${name}`).value.trim();
+      const gstin = value("b2bCustomerGstin").toUpperCase();
+      if (!/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)) {
+        showToast("Check the GST number. It has 15 letters and digits, like 32ABCDE1234F1Z5.", "warning");
+        return false;
+      }
+      if (!value("b2bCustomerLegalName")) {
+        showToast("Enter the registered business name.", "warning");
+        return false;
+      }
+      if (value("b2bCustomerPin") && !/^[1-9]\d{5}$/.test(value("b2bCustomerPin"))) {
+        showToast("The PIN code has 6 digits.", "warning");
+        return false;
+      }
+      gstBuyer = {
+        b2bCustomerGstin: gstin,
+        b2bCustomerLegalName: value("b2bCustomerLegalName"),
+        b2bCustomerAddress: value("b2bCustomerAddress"),
+        b2bCustomerCity: value("b2bCustomerCity"),
+        b2bCustomerPin: value("b2bCustomerPin"),
+      };
+      refreshPOSView(root);
+      return true;
+    },
+  });
+  dialog.querySelector("[data-remove-buyer]")?.addEventListener("click", () => {
+    gstBuyer = null;
+    closeModal(dialog);
+    refreshPOSView(root);
+  });
+}
+
+// With Razorpay connected, UPI confirms itself. Without it, or if the cashier prefers,
+// the counter QR or the card machine is used and the cashier confirms by hand.
+async function takeOnlinePayment(method, grandTotal, root, posAction) {
+  const byHand = () => (method === "UPI" ? openUpiQrAssistantModal : openCardReaderModal)(grandTotal, root, posAction);
+  const cafeId = resolvePosCafeId();
+  const shown = cafeId && await openOnlinePaymentModal({
+    cafeId,
+    amountPaisa: Math.round(grandTotal * 100),
+    method,
+    onByHand: byHand,
+    onPaid: (payment) => executeFinalSale(grandTotal, payment.paymentMethod, root, payment.paymentId, [{
+      paymentMethod: payment.paymentMethod,
+      amountPaisa: payment.amountPaisa,
+      provider: "RAZORPAY_ONLINE",
+      paymentReference: payment.paymentId,
+      paymentRequestId: payment.id,
+    }], posAction),
+  });
+  if (!shown) byHand();
+}
+
 function openUpiQrAssistantModal(grandTotal, root, posAction = "SAVE_AND_PRINT") {
   const txnRef = `UPI-${Date.now()}`;
   const cafeId = resolvePosCafeId();
@@ -2800,6 +2883,7 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
       customerId: activeCustomer?.customerId || undefined,
       customerName: activeCustomer?.name || undefined,
       customerPhone: activeCustomer?.phone || undefined,
+      ...(gstBuyer || {}),
       otpAuthorizationToken: customerAuthToken || undefined,
       discountPaisa: effectiveDiscountPaisa,
       discountReason: discountReason || undefined,
@@ -2988,6 +3072,7 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
     discountReason = "";
     cashReceivedAmount = 0;
     activeCustomer = null;
+    gstBuyer = null;
     customerAuthToken = "";
     isWalletOtpVerified = false;
     isPaymentInProgress = false;

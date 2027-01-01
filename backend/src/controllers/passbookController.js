@@ -207,6 +207,18 @@ const commitStatementImport = asyncHandler(async (req, res) => {
   res.status(201).json({ success: true, data: statement, message: 'Statement imported successfully.' });
 });
 
+const listStatementImports = asyncHandler(async (req, res) => {
+  const statements = await PassbookService.listStatementImports(req.auth.organisationId, req.query);
+  res.status(200).json({ success: true, data: statements });
+});
+
+const addStatementRowToBook = asyncHandler(async (req, res) => {
+  const transaction = await PassbookService.addStatementRowToBook(
+    req.params.importSessionId, req.params.rowId, req.body || {}, req.auth
+  );
+  res.status(201).json({ success: true, data: transaction });
+});
+
 const confirmBalance = asyncHandler(async (req, res) => {
   const recon = await PassbookService.confirmBalance(req.params.reconciliationId || 'NEW', req.body, req.auth);
   res.status(200).json({ success: true, data: recon, message: 'Balance confirmed and signed off.' });
@@ -328,6 +340,8 @@ module.exports = {
   reverseTransaction,
   createTransfer,
   commitStatementImport,
+  listStatementImports,
+  addStatementRowToBook,
   confirmBalance,
   createReservation,
   runIntegrityAudit,

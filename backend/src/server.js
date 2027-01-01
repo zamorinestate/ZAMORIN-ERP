@@ -690,6 +690,13 @@ async function startServer() {
     `Zamorin Cafe ERP API running on ${environment.host}:${environment.port} in ${environment.nodeEnvironment} mode.`
   );
 
+  const { notificationService } = require('./services/NotificationService');
+  setInterval(() => {
+    notificationService.retryDueEmails().catch((err) => {
+      console.warn('[NotificationService] Email retry failed:', err.message);
+    });
+  }, 60 * 1000).unref();
+
   return {
     app,
     server,

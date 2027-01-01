@@ -207,12 +207,12 @@ test('MailOps-R1 Live Certification, Primary Master Noise Control & 23-Language 
     assert.ok(rendered.html.includes('&lt;script&gt;alert(&quot;XSS&quot;)&lt;/script&gt;'));
   });
 
-  await t.test('Gmail API Provider — RFC 822 base64url message composition without token leakage', () => {
+  await t.test('Gmail API Provider — RFC 822 base64url message composition without token leakage', async () => {
     const provider = new GmailEmailProvider({
       operationsEmail: 'zamorinestatepvtltd.erp@gmail.com',
     });
 
-    const raw = provider._buildRawRfc822({
+    const raw = await provider._buildRawMessage({
       to: 'recipient@example.com',
       subject: 'Test Notification',
       text: 'Plain text body',
