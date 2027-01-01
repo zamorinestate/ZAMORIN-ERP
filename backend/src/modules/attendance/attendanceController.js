@@ -67,6 +67,7 @@ const {
 
 const {
   recordRequestAudit,
+  recordAuditEvent,
 } = require('../../services/auditService');
 
 const crypto = require('node:crypto');
