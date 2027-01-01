@@ -3,12 +3,12 @@
   "cleanUrls": true,
   "trailingSlash": false,
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "https://zamorin-cafe-erp-staging.onrender.com/api/$1" },
+    { "source": "/api/(.*)", "destination": "https://zamorin-cafe-erp-backend.onrender.com/api/$1" },
     { "source": "/windows-app-web-link", "destination": "/windows-app-web-link" },
     { "source": "/.well-known/(.*)", "destination": "/.well-known/$1" },
-    { "source": "/privacy", "destination": "/privacy.html" },
-    { "source": "/cafe-operations", "destination": "/cafe-operations/cafe-operations.html" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/privacy", "destination": "/privacy" },
+    { "source": "/cafe-operations", "destination": "/cafe-operations/cafe-operations" },
+    { "source": "/(.*)", "destination": "/" }
   ],
   "headers": [
     {

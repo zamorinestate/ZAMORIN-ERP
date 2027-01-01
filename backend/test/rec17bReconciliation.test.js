@@ -89,6 +89,9 @@ describe('REC-17B — Backend Regression & Authority Reconciliation Suite', () =
       CashTransaction.createCollection(),
       AuditEvent.createCollection(),
     ]);
+    // Index builds start in the background on connect. Wait for them, because a
+    // transaction that writes during one fails with "catalog changes".
+    await Promise.all(Object.values(mongoose.models).map((model) => model.init()));
   });
 
   after(async () => {
