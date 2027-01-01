@@ -2819,59 +2819,6 @@ const convertRequisitionToPo = asyncHandler(async (request, response) => {
 });
 
 /**
- * GET /procurement/rfqs
- * List RFQs and supplier quotes.
- */
-const listRfqs = asyncHandler(async (request, response) => {
-  return response.status(200).json({
-    success: true,
-    data: {
-      rfqs: [],
-    },
-    correlationId: request.correlationId || null,
-  });
-});
-
-/**
- * POST /procurement/rfqs
- * Create a new RFQ.
- */
-const createRfq = asyncHandler(async (request, response) => {
-  const { title, deadline, invitedVendorIds = [], notes = '' } = request.body || {};
-  if (!title) {
-    throw new ApiError(400, 'VALIDATION_ERROR', 'RFQ title is required.');
-  }
-
-  const rfqId = `RFQ-2026-${String(Math.floor(Math.random() * 9000) + 1000)}`;
-
-  await recordRequestAudit({
-    request,
-    module: 'PROCUREMENT',
-    action: 'CREATE_RFQ',
-    entityType: 'RFQ',
-    entityId: rfqId,
-    reason: notes || 'Supplier competitive sourcing RFQ',
-    result: 'SUCCESS',
-    riskClassification: 'LOW',
-  });
-
-  return response.status(201).json({
-    success: true,
-    data: {
-      rfq: {
-        rfqId,
-        title,
-        deadline: deadline || '2026-08-30',
-        invitedVendorIds,
-        status: 'OPEN',
-        createdAt: new Date().toISOString(),
-      },
-    },
-    correlationId: request.correlationId || null,
-  });
-});
-
-/**
  * GET /procurement/asns
  * List Advance Shipping Notices.
  */
@@ -6042,8 +5989,6 @@ module.exports = {
   listPurchaseRequisitions,
   createPurchaseRequisition,
   convertRequisitionToPo,
-  listRfqs,
-  createRfq,
   listGoodsReceipts,
   createGoodsReceipt,
   getMatchingSummary,

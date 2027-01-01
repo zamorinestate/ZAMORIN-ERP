@@ -15,7 +15,7 @@ const { TemperatureLog } = require('../models/TemperatureLog');
 const { CleaningTask } = require('../models/CleaningTask');
 const { PestControlRecord } = require('../models/PestControlRecord');
 const { CalibrationRecord } = require('../models/CalibrationRecord');
-const { AuditEvent } = require('../models/AuditEvent');
+const { recordAuditEvent } = require('./auditService');
 const { EmployeeTraining, FOSTAC_VERIFICATION_STATUSES } = require('../models/EmployeeTraining');
 const { ApiError } = require('../utils/ApiError');
 const { TemperatureRuleService } = require('./temperatureRuleService');
@@ -118,7 +118,7 @@ class FoodSafetyService {
 
     // Record audit event for food safety excursion
     if (isExcursion) {
-      await AuditEvent.create({
+      await recordAuditEvent({
         auditEventId: `AUDIT-TEMP-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
         organisationId,
         cafeId,
@@ -175,7 +175,7 @@ class FoodSafetyService {
 
     await log.save();
 
-    await AuditEvent.create({
+    await recordAuditEvent({
       auditEventId: `AUDIT-CORR-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       organisationId,
       cafeId,
@@ -268,7 +268,7 @@ class FoodSafetyService {
 
     await task.save();
 
-    await AuditEvent.create({
+    await recordAuditEvent({
       auditEventId: `AUDIT-CLN-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
       organisationId,
       cafeId,

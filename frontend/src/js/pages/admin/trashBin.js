@@ -219,7 +219,7 @@ export async function wireTrashBin(root) {
       filter.innerHTML = `
         <option value="ALL">All Cafés</option>
         <option value="GLOBAL">Global Catalogue</option>
-        ${cafes.map((c) => `<option value="${c.code || c.id || c._id}">${c.name} (${c.code || c.id || c._id})</option>`).join('')}
+        ${cafes.map((c) => `<option value="${c.cafeId || c.code || c.id || c._id}">${c.name} (${c.cafeId || c.code || c.id || c._id})</option>`).join('')}
       `;
       filter.value = _selectedCafe || 'ALL';
     }

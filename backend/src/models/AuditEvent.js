@@ -59,7 +59,7 @@ const auditEventSchema = new mongoose.Schema(
       type: String,
       required: true,
       immutable: true,
-      enum: ['MASTER', 'OWNER', 'CAFE_ADMIN', 'STAFF', 'SYSTEM'],
+      enum: ['MASTER', 'OWNER', 'CAFE_ADMIN', 'STAFF', 'VENDOR', 'SYSTEM'],
       index: true,
     },
 

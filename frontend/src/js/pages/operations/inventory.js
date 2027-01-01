@@ -4,6 +4,7 @@
 // Replenishment • Transfers • Lots • Expiry • FEFO • Reservations • Wastage • Counts
 // Recall • Recipe Consumption • Valuation • Item 360 • Integrity • Audit
 // =============================================================================
+import { picker } from "../../utils/pickers.js";
 import { exportTable } from "../../utils/exportFile.js";
 import { apiGet, apiPost, apiPatch } from "../../apiClient.js";
 import { state } from "../../state.js";
@@ -1101,8 +1102,8 @@ async function renderReceiptsTab(wrap) {
                 </select>
               </div>
               <div>
-                <label class="z-form-label" style="font-size:12px; font-weight:700; color:var(--ink);">Item SKU / Code</label>
-                <input type="text" id="inp-receipt-item" name="itemId" class="z-input" placeholder="e.g. ITEM-1001" required style="width:100%; font-family:var(--font-mono); font-weight:600;">
+                <label class="z-form-label" style="font-size:12px; font-weight:700; color:var(--ink);">Item</label>
+                ${picker("item", { id: "inp-receipt-item", name: "itemId", required: true })}
               </div>
             </div>
 
@@ -2104,8 +2105,8 @@ async function renderWastageTab(wrap) {
                 </select>
               </div>
               <div>
-                <label class="z-form-label" style="font-size:12px; font-weight:700; color:var(--ink);">Item SKU / Code</label>
-                <input type="text" name="itemId" class="z-input" placeholder="e.g. ITEM-1001" required style="width:100%; font-family:var(--font-mono); font-weight:600;">
+                <label class="z-form-label" style="font-size:12px; font-weight:700; color:var(--ink);">Item</label>
+                ${picker("item", { name: "itemId", required: true })}
               </div>
             </div>
 
@@ -2818,8 +2819,8 @@ function openRecordMovementModal(wrap, defaultCafeId) {
             </select>
           </div>
           <div>
-            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item SKU / Code</label>
-            <input type="text" name="itemId" class="z-input" placeholder="e.g. ITEM-1001" required>
+            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item</label>
+            ${picker("item", { name: "itemId", required: true })}
           </div>
         </div>
 
@@ -2892,8 +2893,8 @@ function openInternalLocationMoveModal(wrap, defaultCafeId) {
             </select>
           </div>
           <div>
-            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item SKU / Code</label>
-            <input type="text" name="itemId" class="z-input" placeholder="e.g. ITEM-1001" required>
+            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item</label>
+            ${picker("item", { name: "itemId", required: true })}
           </div>
         </div>
 
@@ -2979,8 +2980,8 @@ function openCreateReservationModal(wrap) {
             </select>
           </div>
           <div>
-            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item SKU / Code</label>
-            <input type="text" name="itemId" class="z-input" placeholder="e.g. ITEM-1001" required>
+            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item</label>
+            ${picker("item", { name: "itemId", required: true })}
           </div>
         </div>
 
@@ -3061,8 +3062,8 @@ function openNewTransferModal(wrap) {
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
           <div>
-            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item SKU / Code</label>
-            <input type="text" name="itemId" class="z-input" placeholder="e.g. ITEM-1001" required>
+            <label class="z-form-label" style="font-size:12px; font-weight:600;">Item</label>
+            ${picker("item", { name: "itemId", required: true })}
           </div>
           <div>
             <label class="z-form-label" style="font-size:12px; font-weight:600;">Transfer Quantity</label>
@@ -3215,8 +3216,8 @@ function openCreateRecallModal(wrap) {
       <h3 style="font-size:18px; font-weight:800; margin:0 0 16px; color:var(--danger);">Initiate Food Safety Recall &amp; Quarantine</h3>
       <form id="form-create-recall">
         <div style="margin-bottom:12px;">
-          <label class="z-form-label" style="font-size:12px; font-weight:600;">Item Code / SKU</label>
-          <input type="text" name="itemId" class="z-input" placeholder="e.g. ITEM-1001" required value="ITEM-1001">
+          <label class="z-form-label" style="font-size:12px; font-weight:600;">Item</label>
+          ${picker("item", { name: "itemId", required: true })}
         </div>
 
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">

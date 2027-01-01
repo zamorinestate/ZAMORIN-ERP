@@ -179,10 +179,10 @@ const listEmployees = asyncHandler(async (req, res) => {
   } = req.query;
 
   let authorizedCafes = null;
-  if (role === 'OWNER') {
+  if (role === 'OWNER' || role === 'CAFE_ADMIN') {
     authorizedCafes = (assignedCafeIds || []).map((c) => String(c).trim().toUpperCase()).filter(Boolean);
     if (!authorizedCafes.length) {
-      throw new ApiError(403, 'CROSS_CAFE_RESOURCE_DENIED', 'Owner has no assigned cafés.');
+      throw new ApiError(403, 'CROSS_CAFE_RESOURCE_DENIED', 'No café is assigned to you.');
     }
   }
 
@@ -216,7 +216,7 @@ const listEmployees = asyncHandler(async (req, res) => {
   }
 
   if (query) {
-    const qRegex = new RegExp(query.trim(), 'i');
+    const qRegex = new RegExp(String(query).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     andClauses.push({
       $or: [
         { name: qRegex },

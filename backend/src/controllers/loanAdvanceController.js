@@ -19,6 +19,7 @@ const { LoanPolicy } = require('../models/LoanPolicy');
 const { LoanAdvanceService } = require('../services/loanAdvanceService');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { ApiError } = require('../utils/ApiError');
+const { notifyStaff } = require('../services/staffNotificationService');
 
 function assertNotNormalMaster(request) {
   const { role, isPrimaryMaster } = request.auth;
@@ -33,6 +34,36 @@ function requirePrimaryMaster(request) {
     throw new ApiError(403, 'PRIMARY_MASTER_REQUIRED', 'This administrative action requires Primary MASTER governance.');
   }
 }
+
+const OPEN_LOAN_STATUSES = ['SUBMITTED', 'UNDER_REVIEW', 'MORE_INFO_REQUIRED'];
+
+function assertLoanStatus(loan, allowed) {
+  if (!allowed.includes(loan.status)) {
+    throw new ApiError(409, 'INVALID_LOAN_STATUS', `This request is already ${String(loan.status).toLowerCase().replace(/_/g, ' ')}.`);
+  }
+}
+
+function assertNotOwnLoan(loan, userId) {
+  if (loan.employeeUserId === userId) {
+    throw new ApiError(403, 'SELF_APPROVAL_FORBIDDEN', 'You cannot decide your own request.');
+  }
+}
+
+const notifyLoanStaff = ({ loan, title, message, actorUserId }) =>
+  notifyStaff({
+    organisationId: loan.organisationId,
+    cafeId: loan.cafeId,
+    userIds: [loan.employeeUserId],
+    eventType: 'LOAN_STATUS_UPDATE',
+    category: 'FINANCE',
+    title,
+    message,
+    deepLink: '#staff-loans-advances',
+    sourceModule: 'LOANS_ADVANCES',
+    sourceEntityType: 'StaffLoanAdvance',
+    sourceEntityId: loan.loanAdvanceId,
+    actorUserId,
+  });
 
 // ── 1. Self-Service Endpoints ────────────────────────────────────────────────
 
@@ -156,7 +187,7 @@ const requestLoan = asyncHandler(async (request, response) => {
   }
 
   const count = await StaffLoanAdvance.countDocuments({ organisationId });
-  const loanAdvanceId = `LN-2026-${String(count + 1).padStart(4, '0')}`;
+  const loanAdvanceId = `LN-${new Date().getFullYear()}-${String(count + 1).padStart(4, '0')}`;
   const cafeId = assignedCafeIds?.[0] || request.auth.primaryCafeId;
   if (!cafeId) {
     throw new ApiError(400, 'CAFE_ID_REQUIRED', 'A café assignment is required for a loan or advance request.');
@@ -203,7 +234,7 @@ const requestSalaryAdvance = asyncHandler(async (request, response) => {
   }
 
   const count = await StaffLoanAdvance.countDocuments({ organisationId });
-  const loanAdvanceId = `ADV-2026-${String(count + 1).padStart(4, '0')}`;
+  const loanAdvanceId = `ADV-${new Date().getFullYear()}-${String(count + 1).padStart(4, '0')}`;
   const cafeId = assignedCafeIds?.[0] || request.auth.primaryCafeId;
   if (!cafeId) {
     throw new ApiError(400, 'CAFE_ID_REQUIRED', 'A café assignment is required for a loan or advance request.');
@@ -426,8 +457,15 @@ const approveLoan = asyncHandler(async (request, response) => {
   const loan = await StaffLoanAdvance.findOne({ organisationId, loanAdvanceId });
   if (!loan) throw new ApiError(404, 'LOAN_NOT_FOUND', `Loan ${loanAdvanceId} not found.`);
 
+  assertLoanStatus(loan, OPEN_LOAN_STATUSES);
+  assertNotOwnLoan(loan, userId);
+
   const approvedPaise = approvedAmountPaise !== undefined ? parseInt(approvedAmountPaise, 10) : loan.requestedAmountPaise;
   const tenure = tenureMonths !== undefined ? parseInt(tenureMonths, 10) : loan.tenureMonths;
+
+  if (!(approvedPaise > 0) || !(tenure > 0 && tenure <= 120)) {
+    throw new ApiError(400, 'VALIDATION_FAILED', 'Enter an amount above zero and a repayment time of 1 to 120 months.');
+  }
 
   loan.approvedAmountPaise = approvedPaise;
   loan.principalPaise = approvedPaise;
@@ -439,7 +477,34 @@ const approveLoan = asyncHandler(async (request, response) => {
   loan.approvedByUserId = userId;
   await loan.save();
 
+  await notifyLoanStaff({ loan, title: 'Loan Request Approved', message: `Your request ${loanAdvanceId} was approved.`, actorUserId: userId });
   return response.status(200).json({ success: true, message: 'Loan approved for disbursement.', data: { loan } });
+});
+
+const rejectLoan = asyncHandler(async (request, response) => {
+  requirePrimaryMaster(request);
+  const { organisationId, userId } = request.auth;
+  const { loanAdvanceId } = request.params;
+  const reason = String(request.body?.reason || '').trim();
+  if (!reason) throw new ApiError(400, 'REASON_REQUIRED', 'Give a reason so the employee knows why.');
+
+  const loan = await StaffLoanAdvance.findOne({ organisationId, loanAdvanceId });
+  if (!loan) throw new ApiError(404, 'LOAN_NOT_FOUND', `Loan ${loanAdvanceId} not found.`);
+  assertLoanStatus(loan, [...OPEN_LOAN_STATUSES, 'APPROVED', 'DISBURSEMENT_PENDING']);
+  assertNotOwnLoan(loan, userId);
+
+  loan.status = 'REJECTED';
+  loan.rejectionReason = reason;
+  loan.updatedByUserId = userId;
+  await loan.save();
+
+  await notifyLoanStaff({
+    loan,
+    title: 'Loan Request Rejected',
+    message: `Your request ${loanAdvanceId} was rejected. Reason: ${reason}`,
+    actorUserId: userId,
+  });
+  return response.status(200).json({ success: true, message: 'Request rejected.', data: { loan } });
 });
 
 const disburseLoan = asyncHandler(async (request, response) => {
@@ -451,11 +516,13 @@ const disburseLoan = asyncHandler(async (request, response) => {
   const loan = await StaffLoanAdvance.findOne({ organisationId, loanAdvanceId });
   if (!loan) throw new ApiError(404, 'LOAN_NOT_FOUND', `Loan ${loanAdvanceId} not found.`);
 
+  assertLoanStatus(loan, ['APPROVED', 'DISBURSEMENT_PENDING']);
+
   loan.disbursedAmountPaise = loan.approvedAmountPaise || loan.principalPaise;
   loan.status = 'ACTIVE';
   loan.disbursedAt = new Date();
   loan.disbursedByUserId = userId;
-  loan.disbursementDetails = { paymentMethod, bankTransactionRef, disbursementAccountRef: 'HDFC-SALARY-DISBURSE' };
+  loan.disbursementDetails = { paymentMethod, bankTransactionRef };
   await loan.save();
 
   // Create initial ledger posting
@@ -490,6 +557,7 @@ const disburseLoan = asyncHandler(async (request, response) => {
     await LoanRepaymentSchedule.create({ ...s, organisationId, loanAdvanceId });
   }
 
+  await notifyLoanStaff({ loan, title: 'Loan Paid Out', message: `The money for ${loanAdvanceId} has been paid out.`, actorUserId: userId });
   return response.status(200).json({ success: true, message: 'Loan disbursed and active.', data: { loan } });
 });
 
@@ -502,6 +570,10 @@ const verifyManualRepayment = asyncHandler(async (request, response) => {
   const txn = await LoanTransaction.findOne({ organisationId, transactionId });
   if (!txn) throw new ApiError(404, 'TRANSACTION_NOT_FOUND', `Transaction ${transactionId} not found.`);
 
+  if (txn.status !== 'AWAITING_VERIFICATION') {
+    throw new ApiError(409, 'ALREADY_DECIDED', 'This repayment was already checked.');
+  }
+
   if (isApproved) {
     txn.status = 'POSTED';
     txn.verifiedByUserId = userId;
@@ -509,7 +581,9 @@ const verifyManualRepayment = asyncHandler(async (request, response) => {
 
     const loan = await StaffLoanAdvance.findOne({ organisationId, loanAdvanceId: txn.loanAdvanceId });
     if (loan) {
+      const overPrincipal = Math.max(0, txn.amountPaise - loan.outstandingPrincipalPaise);
       loan.outstandingPrincipalPaise = Math.max(0, loan.outstandingPrincipalPaise - txn.amountPaise);
+      loan.arrearsPaise = Math.max(0, (loan.arrearsPaise || 0) - overPrincipal);
       loan.totalRepaidPaise = (loan.totalRepaidPaise || 0) + txn.amountPaise;
       if (loan.outstandingPrincipalPaise === 0 && (loan.arrearsPaise || 0) === 0) {
         loan.status = 'REPAID';
@@ -533,6 +607,10 @@ const postLoanSettlement = asyncHandler(async (request, response) => {
 
   const loan = await StaffLoanAdvance.findOne({ organisationId, loanAdvanceId });
   if (!loan) throw new ApiError(404, 'LOAN_NOT_FOUND', `Loan ${loanAdvanceId} not found.`);
+
+  if (['CLOSED', 'REPAID', 'REJECTED', 'WITHDRAWN', 'CANCELLED'].includes(loan.status)) {
+    throw new ApiError(409, 'ALREADY_DECIDED', `This loan is already ${loan.status.toLowerCase()}.`);
+  }
 
   const remaining = (loan.outstandingPrincipalPaise || 0) + (loan.arrearsPaise || 0);
 
@@ -702,6 +780,7 @@ module.exports = {
   requestEarlySettlement,
   listOrgLoans,
   approveLoan,
+  rejectLoan,
   disburseLoan,
   verifyManualRepayment,
   postLoanSettlement,

@@ -13,6 +13,8 @@ const {
   decideApproval,
 } = require('../controllers/approvalController');
 
+const { listStaffRequests, decideLeaveRequest } = require('../controllers/staffRequestController');
+
 const router = express.Router();
 
 router.use(authenticate);
@@ -21,6 +23,18 @@ router.get(
   '/',
   authorize('APPROVALS_READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),
   listApprovals
+);
+
+router.get(
+  '/staff-requests',
+  authorize('APPROVALS_READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),
+  listStaffRequests
+);
+
+router.post(
+  '/staff-requests/leave/:leaveId/decide',
+  authorize('APPROVALS_DECIDE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }),
+  decideLeaveRequest
 );
 
 router.post(

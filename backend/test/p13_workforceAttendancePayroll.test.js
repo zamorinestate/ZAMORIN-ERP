@@ -1326,6 +1326,12 @@ test('P13: Workforce Attendance, Employee Lifecycle & Payroll Suite', async (sui
     const cafeId = 'ZC-0001';
     const weekStartDate = '2026-10-12'; // Monday
 
+    await User.collection.insertMany(['ST-0001', 'ST-0002'].map((userId) => ({
+      organisationId: orgId, userId, employeeId: `EMP-R-${userId}`, name: userId, role: 'STAFF',
+      email: `roster-${userId.toLowerCase()}@example.com`, accountStatus: 'ACTIVE',
+      primaryCafeId: cafeId, assignedCafeIds: [cafeId],
+    })));
+
     // 24a. Create draft roster with duplicate assignment
     const { req: reqDraft, res: resDraft } = buildMockReqRes('CAFE_ADMIN', {
       organisationId: orgId,

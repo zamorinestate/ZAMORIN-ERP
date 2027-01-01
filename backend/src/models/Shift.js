@@ -21,9 +21,10 @@ const shiftSchema = new mongoose.Schema(
       index: true,
     },
 
+    // null = the shift can be used at every café
     cafeId: {
       type: String,
-      required: true,
+      default: null,
       uppercase: true,
       trim: true,
       index: true,

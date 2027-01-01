@@ -1052,7 +1052,12 @@ const listLots = asyncHandler(async (request, response) => {
   const { cafeId, itemId } = request.query;
 
   const filter = { organisationId, status: { $ne: 'DEPLETED' } };
-  if (cafeId) filter.cafeId = cafeId.trim().toUpperCase();
+  if (cafeId && cafeId !== 'ALL') {
+    assertCafeAccess(request, cafeId);
+    filter.cafeId = cafeId.trim().toUpperCase();
+  } else if (request.auth.role !== 'MASTER') {
+    filter.cafeId = { $in: (request.auth.assignedCafeIds || []).map((id) => String(id).trim().toUpperCase()) };
+  }
   if (itemId) filter.itemId = itemId.trim().toUpperCase();
 
   const lots = await InventoryLot.find(filter).sort({ expiryDate: 1 }).lean();

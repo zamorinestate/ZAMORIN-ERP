@@ -519,6 +519,11 @@ attendanceSchema.methods.calculateWorkedMinutes =
     this.isEarlyExit = metrics.isEarlyExit;
     this.earlyDepartureMinutes = metrics.earlyDepartureMinutes;
     this.payableMinutes = metrics.payableMinutes;
+
+    // Extra time waits for a manager until someone approves or rejects it.
+    if (this.checkOutAt && metrics.detectedOvertimeMinutes > 0 && this.overtimeStatus === 'NOT_APPLICABLE') {
+      this.overtimeStatus = 'PENDING_REVIEW';
+    }
   };
 
 attendanceSchema.pre(

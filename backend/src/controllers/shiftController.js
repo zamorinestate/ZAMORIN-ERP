@@ -140,7 +140,7 @@ const createShift = asyncHandler(async (request, response) => {
     const mongoose = require('mongoose');
     if (mongoose.connection?.readyState === 1 || Shift.updateMany !== mongoose.Model.updateMany) {
       const unsetFilter = { organisationId: request.auth.organisationId, isDefault: true };
-      if (cafeId) unsetFilter.cafeId = cafeId;
+      unsetFilter.cafeId = cafeId;
       await Shift.updateMany(unsetFilter, { $set: { isDefault: false } });
     }
   }
@@ -229,7 +229,7 @@ const updateShift = asyncHandler(async (request, response) => {
       const mongoose = require('mongoose');
       if (mongoose.connection?.readyState === 1 || Shift.updateMany !== mongoose.Model.updateMany) {
         const unsetFilter = { organisationId: request.auth.organisationId, isDefault: true };
-        if (shift.cafeId) unsetFilter.cafeId = shift.cafeId;
+        unsetFilter.cafeId = shift.cafeId;
         await Shift.updateMany(unsetFilter, { $set: { isDefault: false } });
       }
     }

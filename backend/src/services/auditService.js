@@ -213,7 +213,46 @@ function validateAuditEnumeration(
 
 let auditCollectionReady = null;
 
-async function recordAuditEvent({
+/**
+ * Several features describe the same event with other field names (userId,
+ * eventType, resourceType, details...). Translate them here so that an audit
+ * entry is written instead of the whole action failing.
+ */
+async function normaliseAuditFields(event = {}) {
+  const fields = { ...event };
+  const fill = (key, ...values) => {
+    if (fields[key] === undefined || fields[key] === null || fields[key] === '') {
+      const found = values.find((value) => value !== undefined && value !== null && value !== '');
+      if (found !== undefined) fields[key] = typeof found === 'object' ? found : String(found);
+    }
+  };
+  fill('actorUserId', event.userId, event.actorId, event.performedByUserId);
+  fill('action', event.eventType);
+  fill('module', event.eventCategory, event.action && String(event.action).split(/[_.:]/)[0], 'SYSTEM');
+  fill('entityType', event.targetResource, event.resourceType, event.targetType, event.module, event.eventCategory, 'Record');
+  fill('entityId', event.resourceId, event.targetId, event.targetUserId, event.organisationId);
+  if (!Object.keys(fields.metadata || {}).length && event.details) {
+    fields.metadata = typeof event.details === 'object' ? event.details : { details: event.details };
+  }
+  if (!fields.actorRole && fields.actorUserId) {
+    let user = null;
+    if (mongoose.connection.readyState === 1) {
+      const { User } = require('../models/User');
+      user = await User.findOne({
+        organisationId: normalizeIdentifier(fields.organisationId),
+        userId: normalizeIdentifier(fields.actorUserId),
+      }).select('role').session(fields.session || null).lean();
+    }
+    fields.actorRole = user?.role || 'SYSTEM';
+  }
+  return fields;
+}
+
+async function recordAuditEvent(event) {
+  return writeAuditEvent(await normaliseAuditFields(event));
+}
+
+async function writeAuditEvent({
   organisationId,
   cafeId = null,
   actorUserId,
@@ -397,6 +436,9 @@ async function recordRequestAudit(payload = {}, options = {}) {
     result = 'SUCCESS',
     riskClassification = 'LOW',
     metadata = {},
+    targetType,
+    targetId,
+    details,
   } = payload;
   const session = payload.session || options?.session || null;
 
@@ -449,6 +491,9 @@ async function recordRequestAudit(payload = {}, options = {}) {
       request.get?.('user-agent') ||
       null,
     metadata,
+    targetType,
+    targetId,
+    details,
     session,
   });
 }
@@ -483,6 +528,9 @@ module.exports = {
   sanitizeAuditValue,
   maskIpAddress,
   recordAuditEvent,
+  recordEvent: recordAuditEvent,
+  logEvent: recordAuditEvent,
+  log: recordAuditEvent,
   recordRequestAudit,
   recordDeniedRequest,
 };

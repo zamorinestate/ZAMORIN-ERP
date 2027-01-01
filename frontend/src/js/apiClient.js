@@ -210,6 +210,7 @@ let singleFlightRefreshPromise = null;
 const MAX_CACHE_ENTRIES = 150;
 const inFlightGetRequests = new Map();
 const apiReadCache = new Map();
+let cacheGeneration = 0;
 
 export const RequestScope = Object.freeze({
   ROUTE_OWNED: "ROUTE_OWNED",
@@ -338,34 +339,19 @@ export function clearApiCacheAndInFlight() {
   cancelPendingRouteReads();
 }
 
-export function invalidateRelatedCaches(mutationPath) {
-  const norm = normalizeApiPath(mutationPath);
-  if (norm.startsWith("/inventory")) {
-    clearApiCache("/inventory");
-    clearApiCache("/dashboard");
-  } else if (norm.startsWith("/vendors") || norm.startsWith("/procurement")) {
-    clearApiCache("/vendors");
-    clearApiCache("/procurement");
-    clearApiCache("/dashboard");
-  } else if (norm.startsWith("/customers")) {
-    clearApiCache("/customers");
-    clearApiCache("/dashboard");
-  } else if (norm.startsWith("/employees") || norm.startsWith("/payroll") || norm.startsWith("/attendance")) {
-    clearApiCache("/employees");
-    clearApiCache("/payroll");
-    clearApiCache("/attendance");
-    clearApiCache("/dashboard");
-  } else if (norm.startsWith("/expenses") || norm.startsWith("/bills") || norm.startsWith("/finance")) {
-    clearApiCache("/expenses");
-    clearApiCache("/bills");
-    clearApiCache("/finance");
-    clearApiCache("/dashboard");
-  } else if (norm.startsWith("/settings")) {
-    clearApiCache("/settings");
-  } else {
-    // Evict direct path prefix
-    clearApiCache(norm);
+/**
+ * After a save, forget every remembered list. One save often changes several
+ * screens (a delivery changes stock, a sale changes cash, an approval changes
+ * attendance), so clearing only the saved address left old figures on screen.
+ */
+export function invalidateRelatedCaches(mutationPath = "") {
+  const changesSettings = /^\/(settings|cafes|auth)/.test(normalizeApiPath(mutationPath || "/"));
+  for (const key of [...apiReadCache.keys()]) {
+    if (changesSettings || !key.includes("::GET:/settings")) apiReadCache.delete(key);
   }
+  // A read that started before the save must not be shared with, or stored for, later ones.
+  inFlightGetRequests.clear();
+  cacheGeneration += 1;
 }
 
 // Active Route Abort Controller for Stale Navigation Cancellation
@@ -945,11 +931,12 @@ export async function requestJson(
     if (cached && now - cached.timestamp < cached.ttl) {
       // SWR background refresh
       if (policy === CachePolicy.SWR || now - cached.timestamp > cached.ttl / 2) {
+        const startedIn = cacheGeneration;
         queueMicrotask(() => {
           performRequest(path, { method: "GET", headers, timeoutMs }).then(async (res) => {
             if (res.ok) {
               const freshPayload = await readResponsePayload(res);
-              setCacheEntry(cacheKey, freshPayload, getPolicyTTL(policy));
+              if (startedIn === cacheGeneration) setCacheEntry(cacheKey, freshPayload, getPolicyTTL(policy));
             }
           }).catch(() => {});
         });
@@ -986,6 +973,7 @@ export async function requestJson(
     }
   }
 
+  const startedIn = cacheGeneration;
   const executionPromise = (async () => {
     let response = await performRequest(path, {
       method,
@@ -1009,6 +997,8 @@ export async function requestJson(
           method,
           signal: isGet ? undefined : signal,
           body,
+          headers,
+          timeoutMs,
         });
       } catch (refreshErr) {
         throw new ApiClientError({
@@ -1035,9 +1025,13 @@ export async function requestJson(
       return requestJson(method, path, {
         signal,
         body,
+        headers,
         scope,
         allowStepUpRetry: false,
         allowRefreshRetry,
+        bypassCache,
+        cachePolicy,
+        timeoutMs,
       });
     }
 
@@ -1057,7 +1051,7 @@ export async function requestJson(
     }
 
     // Cache successful GET responses according to policy
-    if (isGet && policy !== CachePolicy.SENSITIVE_NO_CACHE) {
+    if (isGet && policy !== CachePolicy.SENSITIVE_NO_CACHE && startedIn === cacheGeneration) {
       setCacheEntry(cacheKey, payload, getPolicyTTL(policy));
     }
 
@@ -1073,8 +1067,8 @@ export async function requestJson(
     // handles the request error. Clean up without leaking the rejection.
     executionPromise
       .then(
-        () => inFlightGetRequests.delete(cacheKey),
-        () => inFlightGetRequests.delete(cacheKey)
+        () => inFlightGetRequests.get(cacheKey) === executionPromise && inFlightGetRequests.delete(cacheKey),
+        () => inFlightGetRequests.get(cacheKey) === executionPromise && inFlightGetRequests.delete(cacheKey)
       );
   }
 

@@ -139,6 +139,11 @@ const capaRecordSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    effectivenessStatus: {
+      type: String,
+      enum: ['PENDING_VERIFICATION', 'EFFECTIVE', 'NOT_EFFECTIVE'],
+      default: 'PENDING_VERIFICATION',
+    },
     verificationNotes: {
       type: String,
       trim: true,
