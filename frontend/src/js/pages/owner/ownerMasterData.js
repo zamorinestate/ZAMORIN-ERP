@@ -265,11 +265,11 @@ function openNewDuplicateModal() {
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
         <div>
           <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Record A ID *</label>
-          <input type="text" id="dup-recA" placeholder="e.g. VEN-0001" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
+          <input type="text" id="dup-recA" data-pick-type="dup-domain" autocomplete="off" placeholder="Start typing or pick from the list" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
         </div>
         <div>
           <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Record B ID *</label>
-          <input type="text" id="dup-recB" placeholder="e.g. VEN-0002" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
+          <input type="text" id="dup-recB" data-pick-type="dup-domain" autocomplete="off" placeholder="Start typing or pick from the list" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
         </div>
       </div>
       <div>
@@ -322,7 +322,7 @@ function openNewChangeRequestModal() {
       </div>
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Record ID *</label>
-        <input type="text" id="cr-id" placeholder="e.g. VEN-0001" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
+        <input type="text" id="cr-id" data-pick-type="cr-domain" autocomplete="off" placeholder="Start typing or pick from the list" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
       </div>
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Field Name *</label>

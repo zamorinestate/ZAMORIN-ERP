@@ -116,17 +116,26 @@ const getCustomersOverview = asyncHandler(async (request, response) => {
   const orgId = request.auth.organisationId;
   const effectiveCafe = resolveEffectiveCafeScope(request);
 
-  const [customers, cafes, feedbacks] = await Promise.all([
+  const now = new Date();
+  const [customers, cafes, feedbacks, rewardsAvailable, redeemedCount] = await Promise.all([
     Customer.find({ organisationId: orgId }).lean(),
     Cafe.find({ organisationId: orgId }).lean(),
     CustomerFeedback.find({ organisationId: orgId, status: { $in: ['NEW', 'ACKNOWLEDGED', 'UNDER_REVIEW'] } }).lean(),
+    RewardDefinition.countDocuments({ organisationId: orgId, status: 'ACTIVE' }),
+    LoyaltyLedger.countDocuments({ organisationId: orgId, transactionType: 'REWARD_REDEEMED' }),
   ]);
+  const istDay = (date) => new Date(date).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const lapsedBefore = new Date(now.getTime() - 60 * 86400000);
 
   let totalPoints = 0;
   let activeMembersCount = 0;
   let repeatCustomersCount = 0;
   let totalMemberSpendPaisa = 0;
   let totalVisitsCount = 0;
+  let relevantCount = 0;
+  let lapsedCount = 0;
+  let newTodayCount = 0;
+  const phones = new Map();
 
   const cafeMap = {};
   const visibleCafes = effectiveCafe
@@ -139,6 +148,8 @@ const getCustomersOverview = asyncHandler(async (request, response) => {
       cafeId: c.cafeId,
       cafeName: c.name,
       customerCount: 0,
+      totalCustomers: 0,
+      activeMembers: 0,
       memberSales: 0,
       rewardsRedeemed: 0,
       feedbackOpen: 0,
@@ -148,6 +159,11 @@ const getCustomersOverview = asyncHandler(async (request, response) => {
   for (const cust of customers) {
     const isRelevant = !effectiveCafe || cust.preferredCafeId === effectiveCafe;
     if (isRelevant) {
+      relevantCount++;
+      const lastSeen = cust.lastVisitAt;
+      if (cust.totalVisits > 0 && lastSeen && new Date(lastSeen) < lapsedBefore) lapsedCount++;
+      if (cust.createdAt && istDay(cust.createdAt) === istDay(now)) newTodayCount++;
+      if (cust.phone) phones.set(cust.phone, (phones.get(cust.phone) || 0) + 1);
       totalPoints += (cust.pointsBalance || 0);
       totalMemberSpendPaisa += (cust.totalSpendPaisa || 0);
       totalVisitsCount += (cust.totalVisits || 0);
@@ -160,9 +176,11 @@ const getCustomersOverview = asyncHandler(async (request, response) => {
       }
     }
 
-    const cId = cust.preferredCafeId || 'ZC-0001';
+    const cId = cust.preferredCafeId;
     if (cafeMap[cId]) {
       cafeMap[cId].customerCount++;
+      cafeMap[cId].totalCustomers++;
+      if (cust.status === 'ACTIVE' && cust.pointsBalance > 0) cafeMap[cId].activeMembers++;
       cafeMap[cId].memberSales += ((cust.totalSpendPaisa || 0) / 100);
     }
   }
@@ -179,23 +197,23 @@ const getCustomersOverview = asyncHandler(async (request, response) => {
     success: true,
     data: {
       kpis: {
-        totalCustomers: customers.length,
+        totalCustomers: relevantCount,
         activeMembers: activeMembersCount,
-        repeatCustomers: repeatCustomersCount,
+        repeatCustomers: relevantCount > 0 ? Math.round((repeatCustomersCount / relevantCount) * 100) : 0,
+        repeatCustomersCount,
         outstandingPoints: totalPoints,
-        rewardsRedeemed: 148,
-        rewardsAvailable: 184,
-        lapsedMembers: Math.max(0, customers.length - activeMembersCount),
+        rewardsRedeemed: redeemedCount,
+        rewardsAvailable,
+        lapsedMembers: lapsedCount,
         memberSales: totalMemberSpendPaisa / 100,
         averageMemberBill: Number(averageMemberBill.toFixed(2)),
         feedbackOpen: feedbacks.length,
       },
       cafeSummary: Object.values(cafeMap),
       controlStrip: {
-        newMembersToday: 12,
-        rewardsAvailable: 184,
-        pointsExpiringSoon: 72,
-        duplicateCandidates: 4,
+        newMembersToday: newTodayCount,
+        rewardsAvailable,
+        duplicateCandidates: [...phones.values()].filter((count) => count > 1).length,
         reconciliationIssues: 0,
         feedbackOpen: feedbacks.length,
       },

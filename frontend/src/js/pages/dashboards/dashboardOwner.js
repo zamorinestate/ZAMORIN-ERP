@@ -647,11 +647,7 @@ export const DEFAULT_OWNER_DASHBOARD_DATA = {
     topMenuItems: [],
     categoryMix: []
   },
-  systemRisk: {
-    incidentsP0: 0,
-    posUptimePct: 100.0,
-    deviceTrust: "ALL_SECURE"
-  }
+  systemRisk: {}
 };
 
 function hydrateCafeFilterOptions(cafes) {
@@ -760,7 +756,7 @@ function updateHealthStrip(data) {
   const elStock = document.getElementById("occ-hs-stock");
   const elPos = document.getElementById("occ-hs-pos");
 
-  if (elCafes) elCafes.textContent = `${meta.activeCafes || (state.assignedCafes || []).length || 1} Operating`;
+  if (elCafes) elCafes.textContent = `${meta.activeCafes || (state.assignedCafes || []).length} Operating`;
   if (elStaff) elStaff.textContent = `${kpis.staffPresent?.value || 0} / ${kpis.staffPresent?.scheduled || 0} Present`;
   if (elExceptions) {
     elExceptions.textContent = `${attention.length} Item(s)`;
@@ -773,7 +769,7 @@ function updateHealthStrip(data) {
     const dot = document.getElementById("occ-hs-dot-stock");
     if (dot) dot.className = `occ-hs-dot ${crit > 0 ? 'critical' : 'online'}`;
   }
-  if (elPos) elPos.textContent = "100% Online";
+  if (elPos) elPos.textContent = navigator.onLine ? "Online" : "Offline";
 }
 
 // ─── Body Rendering ───────────────────────────────────────────────────────────
@@ -1314,16 +1310,15 @@ export function renderDashboardBodyHtml(data) {
             ${icon("settings", 18)}
             <span>System Posture & Operational Risk</span>
           </div>
-          <span class="occ-tag text-emerald-400">SECURE</span>
         </div>
         <div class="occ-risk-grid">
           <div class="occ-risk-item">
             <span class="occ-risk-label">P0 / P1 Critical Incidents</span>
-            <span class="occ-risk-val text-emerald-400">${systemRisk.p0Incidents || 0}</span>
+            <span class="occ-risk-val text-emerald-400">${systemRisk.p0Incidents ?? 'Not tracked'}</span>
           </div>
           <div class="occ-risk-item">
             <span class="occ-risk-label">POS Terminal Uptime</span>
-            <span class="occ-risk-val text-emerald-400">${systemRisk.posAvailabilityPct || 100}%</span>
+            <span class="occ-risk-val text-emerald-400">${systemRisk.posAvailabilityPct == null ? 'Not tracked' : `${systemRisk.posAvailabilityPct}%`}</span>
           </div>
           <div class="occ-risk-item">
             <span class="occ-risk-label">Pending Dept Orders</span>

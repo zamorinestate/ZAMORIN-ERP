@@ -1073,7 +1073,7 @@ function renderDelegation() {
       <div class="settings-form-grid">
         <div class="settings-field-group">
           <label class="settings-field-label" for="settings-delegate-id">Delegate Peer / User ID</label>
-          <input id="settings-delegate-id" class="settings-field-input" type="text" placeholder="e.g. USR-0002" />
+          <input id="settings-delegate-id" data-pick="user" autocomplete="off" class="settings-field-input" type="text" placeholder="Start typing or pick from the list" />
         </div>
 
         <div class="settings-field-group">

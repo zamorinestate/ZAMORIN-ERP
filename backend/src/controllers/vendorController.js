@@ -63,6 +63,7 @@ const {
   SupplierActionPlan,
 } = require('../models/SupplierActionPlan');
 
+const { getSupplierPerformanceMap, summariseOrders } = require('../services/supplierPerformanceService');
 const vendorLedgerService = require('../services/vendorLedgerService');
 
 const {
@@ -205,9 +206,14 @@ const listVendors = asyncHandler(async (request, response) => {
     Vendor.countDocuments(filter),
   ]);
 
+  const performance = await getSupplierPerformanceMap({
+    organisationId: request.auth.organisationId,
+    vendorIds: (vendors || []).map((v) => v.vendorId),
+  });
+
   // Mask bank account numbers for non-sensitive responses
   const maskedVendors = (vendors || []).map((v) => {
-    const copy = { ...v };
+    const copy = { ...v, performanceMetrics: performance.get(v.vendorId) };
     if (copy.bankDetails && copy.bankDetails.accountNumber) {
       copy.bankDetails = {
         ...copy.bankDetails,
@@ -325,7 +331,7 @@ const getVendor360 = asyncHandler(async (request, response) => {
       sites: vendor.sites || [],
       contacts: vendor.contactPersons || [],
       holds: vendor.holds || [],
-      performance: vendor.performanceMetrics || {},
+      performance: summariseOrders(accessibleOrders),
     },
     correlationId: request.correlationId || null,
   });
@@ -1572,16 +1578,16 @@ const getSupplierPerformance = asyncHandler(async (request, response) => {
   const filter = { organisationId: request.auth.organisationId, status: 'ACTIVE' };
   const vendors = await Vendor.find(filter).select('vendorId name category performanceMetrics reliabilityRating').lean();
 
+  const performance = await getSupplierPerformanceMap({
+    organisationId: request.auth.organisationId,
+    vendorIds: (vendors || []).map((v) => v.vendorId),
+  });
   const metrics = (vendors || []).map((v) => ({
     vendorId: v.vendorId,
     name: v.name,
     category: v.category,
-    otifPercent: v.performanceMetrics?.otifPercent || 95,
-    onTimeDeliveryPercent: v.performanceMetrics?.onTimeDeliveryPercent || 96,
-    fullDeliveryPercent: v.performanceMetrics?.fullDeliveryPercent || 98,
-    rejectionRatePercent: v.performanceMetrics?.rejectionRatePercent || 1.2,
-    averageLeadTimeDays: v.performanceMetrics?.averageLeadTimeDays || 2.1,
-    reliabilityRating: v.reliabilityRating || 4.5,
+    ...performance.get(v.vendorId),
+    reliabilityRating: v.reliabilityRating ?? null,
   }));
 
   return response.status(200).json({
@@ -1648,6 +1654,14 @@ const getVendorZurfPdf = asyncHandler(async (request, response) => {
     organisationId: request.auth.organisationId,
   }).select('vendorId name category status paymentTerms performanceMetrics').lean();
 
+  const performance = await getSupplierPerformanceMap({
+    organisationId: request.auth.organisationId,
+    vendorIds: (vendors || []).map((v) => v.vendorId),
+  });
+  for (const v of vendors || []) v.performanceMetrics = performance.get(v.vendorId);
+  const scores = [...performance.values()].map((p) => p.otifPercent).filter((value) => value !== null);
+  const averageOtif = scores.length ? Math.round((scores.reduce((a, b) => a + b, 0) / scores.length) * 10) / 10 : null;
+
   return response.status(200).json({
     success: true,
     data: {
@@ -1664,7 +1678,7 @@ const getVendorZurfPdf = asyncHandler(async (request, response) => {
       summary: {
         totalSuppliers: (vendors || []).length,
         activeSuppliers: (vendors || []).filter((v) => v.status === 'ACTIVE').length,
-        averageOtif: 96.2,
+        averageOtif,
       },
       records: vendors || [],
     },

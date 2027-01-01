@@ -8,6 +8,13 @@ import { showToast, skeleton, openModal, closeModal, confirmAction } from '../..
 import { state } from '../../state.js';
 import { icon } from '../../icons.js';
 
+// April to March year, in the form FY2026-27.
+function currentFiscalYear() {
+  const [y, m] = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).split('-').map(Number);
+  const start = m >= 4 ? y : y - 1;
+  return `FY${start}-${String(start + 1).slice(2)}`;
+}
+
 let activeSection = 'overview';
 let cachedData = {
   overview: null,
@@ -199,7 +206,7 @@ function renderOverviewTab(container) {
           <div style="font-size:24px;font-weight:800;color:#fff;margin-top:4px;">
             ${d.hasApprovedBudget ? `₹${((d.totalPlannedBudgetPaisa || 0) / 10000000).toFixed(2)} Cr` : 'Not Approved'}
           </div>
-          <div style="font-size:10px;color:var(--text-muted,#94a3b8);margin-top:2px;">FY 2026-27 Target</div>
+          <div style="font-size:10px;color:var(--text-muted,#94a3b8);margin-top:2px;">${(cachedData.overview?.fiscalYear || '').replace('FY', 'FY ')} Target</div>
         </div>
 
         <div style="background:var(--surface-card,#1e293b);padding:16px;border-radius:10px;border:1px solid var(--border-color,#334155);">
@@ -249,7 +256,7 @@ function renderBudgetsTab(container) {
     <div style="display:flex;flex-direction:column;gap:20px;">
       <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;">
         <div>
-          <h2 style="font-size:16px;font-weight:700;color:#fff;margin:0;">Budget vs Actual Ledger Variance (FY 2026-27)</h2>
+          <h2 style="font-size:16px;font-weight:700;color:#fff;margin:0;">Budget vs Actual Ledger Variance (${(cachedData.variance?.fiscalYear || '').replace('FY', 'FY ')})</h2>
           <div style="font-size:12px;color:var(--text-muted,#94a3b8);margin-top:2px;">Zero Denominator Protected · Real-Time Posted Actuals</div>
         </div>
         <button id="op-btn-add-budget-inner" class="z-btn z-btn-primary z-btn-sm" style="background:var(--gold-500,#96733a);color:#fff;border:none;border-radius:6px;font-weight:700;">
@@ -278,9 +285,9 @@ function renderBudgetsTab(container) {
                 <tr style="border-bottom:1px solid rgba(255,255,255,0.05);">
                   <td style="padding:12px 16px;font-weight:700;color:#fff;">${c.category}</td>
                   <td style="padding:12px 16px;color:var(--text-muted,#94a3b8);">₹${(c.budgetPaisa / 100).toLocaleString('en-IN')}</td>
-                  <td style="padding:12px 16px;font-weight:700;color:#fff;">₹${(c.actualPaisa / 100).toLocaleString('en-IN')}</td>
+                  <td style="padding:12px 16px;font-weight:700;color:#fff;">${c.actualPaisa === null ? 'Not tracked' : `₹${(c.actualPaisa / 100).toLocaleString('en-IN')}`}</td>
                   <td style="padding:12px 16px;font-weight:600;color:${isFav ? '#10b981' : '#f87171'};">
-                    ${c.variancePaisa >= 0 ? '+' : ''}₹${(c.variancePaisa / 100).toLocaleString('en-IN')}
+                    ${c.variancePaisa === null ? '—' : `${c.variancePaisa >= 0 ? '+' : ''}₹${(c.variancePaisa / 100).toLocaleString('en-IN')}`}
                   </td>
                   <td style="padding:12px 16px;font-weight:700;color:${isFav ? '#10b981' : '#f87171'};">
                     ${c.variancePercentage !== null ? `${c.variancePercentage >= 0 ? '+' : ''}${c.variancePercentage}%` : '—'}
@@ -594,7 +601,7 @@ function openCreateBudgetModal() {
     <div style="display:flex;flex-direction:column;gap:14px;">
       <div>
         <label class="z-form-label" style="font-size:12px;font-weight:700;color:var(--text-muted,#94a3b8);">Fiscal Year *</label>
-        <input id="m-bdg-fy" type="text" class="z-input" value="FY2026-27" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
+        <input id="m-bdg-fy" type="text" class="z-input" value="${currentFiscalYear()}" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
       </div>
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
@@ -658,7 +665,7 @@ function openGenerateForecastModal() {
     <div style="display:flex;flex-direction:column;gap:14px;">
       <div>
         <label class="z-form-label" style="font-size:12px;font-weight:700;color:var(--text-muted,#94a3b8);">Fiscal Year</label>
-        <input id="m-fcst-fy" type="text" class="z-input" value="FY2026-27" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
+        <input id="m-fcst-fy" type="text" class="z-input" value="${currentFiscalYear()}" style="width:100%;padding:8px;border-radius:6px;background:#1e293b;color:#fff;border:1px solid #334155;" />
       </div>
 
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">

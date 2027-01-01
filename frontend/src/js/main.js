@@ -20,6 +20,7 @@ import { state, setState } from "./state.js";
 import { applyAppearance, startAutoPagination } from "./utils/zui.js";
 import { startEmojiIcons } from "./utils/emojiIcons.js";
 import { startNotConnected } from "./utils/notConnected.js";
+import { startRecordPickers } from "./utils/recordPicker.js";
 import { startPosPhase3 } from "./utils/posPhase3.js";
 import { installAlertShim } from "./utils/dialogs.js";
 import { NAVIGATION, ROLES, isRouteAllowed } from "./navigation.js";
@@ -1019,7 +1020,8 @@ async function boot() {
   applyAppearance({ fontSize: state.settings.fontSize });
   startAutoPagination();
   startEmojiIcons();
-  startNotConnected(); startPosPhase3(); installAlertShim();
+  startRecordPickers();
+startNotConnected(); startPosPhase3(); installAlertShim();
 
   // Permanently ensure no dev preview banner exists
   document.getElementById("zamorin-dev-preview-banner")?.remove();

@@ -1412,7 +1412,7 @@ function openCreateWorkOrderModal(root, defaultAssetId = "") {
 
       <div class="z-form-group">
         <label class="z-form-label">Target Asset ID*</label>
-        <input type="text" id="wo-asset-id" class="z-input" value="${defaultAssetId}" placeholder="e.g. AST-001" required>
+        <input type="text" id="wo-asset-id" data-pick="asset" autocomplete="off" class="z-input" value="${defaultAssetId}" placeholder="Start typing or pick from the list" required>
       </div>
 
       <div class="z-form-group">

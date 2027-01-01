@@ -263,7 +263,7 @@ function renderOverviewSubpanel() {
           <h3 style="font-size:15px; font-weight:700; margin:0 0 2px; color:var(--ink);">Multi-Café Guest Footfall &amp; Rewards</h3>
           <p style="font-size:12px; color:var(--muted); margin:0;">Real-time loyalty distribution across registered outlets</p>
         </div>
-        ${isCafeOps ? `<span class="z-badge info" style="font-size:11px;">Scaped to ${userCafe}</span>` : ""}
+        ${isCafeOps ? `<span class="z-badge info" style="font-size:11px;">Limited to ${userCafe}</span>` : ""}
       </div>
 
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:16px;">

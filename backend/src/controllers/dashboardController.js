@@ -1006,11 +1006,12 @@ const getDashboardData = asyncHandler(async (request, response) => {
   );
 
   const systemRisk = {
-    p0Incidents: 0,
-    p1Incidents: 0,
-    posAvailabilityPct: 100,
-    deviceHealth: 'All authorized devices operational',
-    status: 'SECURE',
+    // Uptime and incidents are not measured, so they are not claimed.
+    p0Incidents: null,
+    p1Incidents: null,
+    posAvailabilityPct: null,
+    deviceHealth: null,
+    status: 'NOT_MONITORED',
   };
 
   // ── Compile final response ──────────────────────────────────────────────────

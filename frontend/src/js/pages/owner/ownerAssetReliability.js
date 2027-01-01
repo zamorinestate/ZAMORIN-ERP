@@ -320,7 +320,7 @@ function openNewBreakdownModal() {
     <form id="form-new-breakdown" style="display:flex;flex-direction:column;gap:14px;">
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Asset ID *</label>
-        <input type="text" id="bd-assetId" placeholder="e.g. AST-001" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
+        <input type="text" id="bd-assetId" data-pick="asset" autocomplete="off" placeholder="Start typing or pick from the list" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
       </div>
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Issue Title *</label>
@@ -366,7 +366,7 @@ function openNewWorkOrderModal() {
     <form id="form-new-wo" style="display:flex;flex-direction:column;gap:14px;">
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Asset ID *</label>
-        <input type="text" id="wo-assetId" placeholder="e.g. AST-001" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
+        <input type="text" id="wo-assetId" data-pick="asset" autocomplete="off" placeholder="Start typing or pick from the list" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
       </div>
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Work Order Title *</label>

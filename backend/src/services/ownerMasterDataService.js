@@ -119,9 +119,7 @@ class OwnerMasterDataService {
     if (targetStatus === 'IMPACT_ANALYSIS') {
       // Analyze downstream dependencies (e.g. historical POs, invoices)
       candidate.impactAnalysis = {
-        affectedTransactionsCount: 14,
-        affectedPurchaseOrdersCount: 5,
-        affectedContractsCount: 1,
+        ...(await this._countRecordsUsing(candidate)),
         financialImmutabilityPreserved: true,
         aliasRedirectConfigured: true,
       };
@@ -296,5 +294,22 @@ class OwnerMasterDataService {
     };
   }
 }
+
+/** How many orders and contracts already use either of the two records. */
+OwnerMasterDataService.prototype._countRecordsUsing = async function countRecordsUsing(candidate) {
+  const { PurchaseOrder } = require('../models/PurchaseOrder');
+  const { BusinessContract } = require('../models/BusinessContract');
+  const ids = [candidate.recordAId, candidate.recordBId];
+  const { organisationId } = candidate;
+  const [affectedPurchaseOrdersCount, affectedContractsCount] = await Promise.all([
+    PurchaseOrder.countDocuments({ organisationId, $or: [{ vendorId: { $in: ids } }, { 'lineItems.itemId': { $in: ids } }] }),
+    BusinessContract.countDocuments({ organisationId, counterpartyId: { $in: ids } }),
+  ]);
+  return {
+    affectedTransactionsCount: affectedPurchaseOrdersCount + affectedContractsCount,
+    affectedPurchaseOrdersCount,
+    affectedContractsCount,
+  };
+};
 
 module.exports = new OwnerMasterDataService();

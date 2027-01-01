@@ -6,6 +6,15 @@
 import { apiGet, apiPost } from '../../apiClient.js';
 import { showToast, skeleton, openModal, closeModal } from '../../components.js';
 import { icon } from '../../icons.js';
+import { state } from '../../state.js';
+
+// What the delegate may do, decided by the area that is handed over.
+const MODULE_PERMISSIONS = {
+  FINANCE_EXPENSE: 'EXPENSE_APPROVE',
+  PROCUREMENT: 'PROCUREMENT_APPROVE',
+  REFUND: 'REFUND_APPROVE',
+  COMPLIANCE: 'COMPLIANCE_APPROVE',
+};
 
 let activeSection = 'overview';
 let cachedDashboard = null;
@@ -187,7 +196,7 @@ function openDelegationModal() {
     <form id="form-new-del" style="display:flex;flex-direction:column;gap:14px;">
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Delegate User ID *</label>
-        <input type="text" id="del-usr" placeholder="e.g. USR-MANAGER-01" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
+        <input type="text" id="del-usr" data-pick="user" autocomplete="off" placeholder="Start typing or pick from the list" required style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
       </div>
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Module *</label>
@@ -197,6 +206,14 @@ function openDelegationModal() {
           <option value="REFUND">Service Recovery Refunds</option>
           <option value="COMPLIANCE">Compliance Approvals</option>
         </select>
+      </div>
+      <div>
+        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Cafés *</label>
+        ${(state.cafes || []).map((c) => `<label style="display:flex;gap:8px;align-items:center;font-size:13px;margin-bottom:4px;"><input type="checkbox" name="del-cafe" value="${c.cafeId}" ${state.cafes.length === 1 ? 'checked' : ''} /> ${c.name || c.cafeId}</label>`).join('') || '<div style="font-size:12px;">Add a café first.</div>'}
+      </div>
+      <div>
+        <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Ends on *</label>
+        <input type="date" id="del-end" required value="${new Date(Date.now() + 7 * 24 * 3600000).toLocaleDateString('en-CA')}" min="${new Date().toLocaleDateString('en-CA')}" style="width:100%;padding:8px;border-radius:6px;border:1px solid var(--border-color,#334155);background:var(--surface-color,#1e293b);color:#fff;" />
       </div>
       <div>
         <label style="display:block;font-size:12px;font-weight:700;margin-bottom:4px;">Max Monetary Limit (₹)</label>
@@ -216,14 +233,19 @@ function openDelegationModal() {
   document.getElementById('del-cancel')?.addEventListener('click', closeModal);
   document.getElementById('form-new-del')?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    const cafeScope = [...document.querySelectorAll('input[name="del-cafe"]:checked')].map((box) => box.value);
+    if (!cafeScope.length) {
+      showToast('Choose at least one café.', 'error');
+      return;
+    }
     const payload = {
       delegateUserId: document.getElementById('del-usr').value.trim(),
       module: document.getElementById('del-mod').value,
-      actionPermissions: ['EXPENSE_APPROVE'],
-      cafeScope: ['CAFE-001'],
+      actionPermissions: [MODULE_PERMISSIONS[document.getElementById('del-mod').value]],
+      cafeScope,
       maxMonetaryAmount: Number(document.getElementById('del-amt').value) || null,
       startAt: new Date().toISOString(),
-      expiresAt: new Date(Date.now() + 7 * 24 * 3600000).toISOString(),
+      expiresAt: new Date(`${document.getElementById('del-end').value}T23:59:59`).toISOString(),
       reason: document.getElementById('del-rsn').value.trim(),
       sourceAuthorityType: 'INTERNAL_POLICY'
     };

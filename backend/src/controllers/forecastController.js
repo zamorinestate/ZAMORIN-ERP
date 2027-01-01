@@ -274,7 +274,7 @@ class ForecastController {
   static async getStockoutRisk(request, response, next) {
     try {
       const user = request.auth || request.user;
-      const requestedCafeId = request.query.cafeId || 'KOZHIKODE_BEACH';
+      const requestedCafeId = request.query.cafeId || (user?.assignedCafeIds || [])[0];
       const cafeId = resolveCafeScope(request, requestedCafeId);
       if (cafeId === false || !cafeId) {
         return response.status(403).json({

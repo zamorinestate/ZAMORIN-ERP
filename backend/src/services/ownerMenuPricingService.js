@@ -588,24 +588,13 @@ class OwnerMenuPricingService {
    */
   async analyzePromotions(organisationId, options = {}) {
     if (!organisationId) throw new Error('ORGANISATION_ID_REQUIRED');
-    const { cafeId } = options;
+    void options;
 
+    // Campaigns are not recorded anywhere yet, so there is nothing to measure.
     return {
-      analysisStatus: 'EVALUATED_AGAINST_BASELINE',
+      analysisStatus: 'NO_CAMPAIGNS_RECORDED',
       baselineMethodology: 'Pre-campaign 14-day rolling average same-day comparison',
-      campaigns: [
-        {
-          campaignName: 'Artisanal Brew Festival',
-          baselineRevenue: 125000,
-          promoRevenue: 158000,
-          grossUplift: 33000,
-          discountAmount: 12000,
-          netUplift: 21000,
-          unitsSoldBaseline: 620,
-          unitsSoldPromo: 840,
-          cannibalisationStatus: 'UNAVAILABLE / INSUFFICIENT_SUBSTITUTION_DATA'
-        }
-      ]
+      campaigns: []
     };
   }
 }

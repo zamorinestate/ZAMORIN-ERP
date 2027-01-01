@@ -1820,15 +1820,13 @@ const getEWayBillPayloadHandler = asyncHandler(async (request, response) => {
 
   ensureCafeAccess(request, invoice.cafeId);
 
+  if (!transporterDetails?.vehicleNumber && !transporterDetails?.transporterId) {
+    throw new ApiError(400, 'TRANSPORTER_REQUIRED', 'Enter the vehicle number or the transporter before making an e-way bill.');
+  }
+
   const payload = gstTaxService.generateEWayBillPayload({
     taxInvoice: invoice,
-    transporterDetails: transporterDetails || {
-      transporterId: '32AAACT0123M1ZX',
-      transporterName: 'Kerala Express Logistics',
-      transportDocNo: `LR-${Date.now().toString().slice(-6)}`,
-      approximateDistanceKm: 15,
-      vehicleNumber: 'KL-11-CG-4491',
-    },
+    transporterDetails,
   });
 
   return response.status(200).json({

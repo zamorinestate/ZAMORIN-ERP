@@ -791,7 +791,7 @@ const getWorkforceAnalytics = asyncHandler(async (request, response) => {
   let workforceMetrics = result.workforceMetrics;
   let exceptions = result.exceptions;
 
-  if (workforceMetrics.activeHeadcount === 0 && mongoose.connection?.readyState !== 1) {
+  if (workforceMetrics.activeHeadcount === 0 && mongoose.connection?.readyState !== 1 && process.env.NODE_ENV !== 'production') {
     workforceMetrics = {
       scheduledHours: 1240,
       actualHoursWorked: 1218,
@@ -847,7 +847,7 @@ const getCustomerAnalytics = asyncHandler(async (request, response) => {
   let rfmSegments = result.rfmSegments || result.segmentation?.rfmSegments || [];
 
   // For unseeded/offline test environments without active data, provide baseline fixture values for SCR-022
-  if (customerSummary.totalIdentifiableCustomers === 0 && mongoose.connection?.readyState !== 1 && result.dataQuality?.status !== 'UNAVAILABLE') {
+  if (customerSummary.totalIdentifiableCustomers === 0 && mongoose.connection?.readyState !== 1 && process.env.NODE_ENV !== 'production' && result.dataQuality?.status !== 'UNAVAILABLE') {
     customerSummary = {
       ...customerSummary,
       totalIdentifiableCustomers: 2840,
@@ -988,7 +988,7 @@ const getMenuAnalytics = asyncHandler(async (request, response) => {
 
   let menuPerformance = result.menuPerformance;
 
-  if (menuPerformance.length === 0 && mongoose.connection?.readyState !== 1) {
+  if (menuPerformance.length === 0 && mongoose.connection?.readyState !== 1 && process.env.NODE_ENV !== 'production') {
     menuPerformance = [
       { item: 'Zamorin House Pour (Cold Brew)', category: 'Cold Coffee', quantity: 620, revenue: 148800, cogs: 37200, theoreticalCost: 37200, marginPct: 75.0, estimatedContributionPercent: 75.0, quadrant: 'STAR', class: 'Star (High Vol / High Est. Contribution)' },
       { item: 'Madras Filter Cappuccino', category: 'Hot Coffee', quantity: 510, revenue: 107100, cogs: 29988, theoreticalCost: 29988, marginPct: 72.0, estimatedContributionPercent: 72.0, quadrant: 'STAR', class: 'Star (High Vol / High Est. Contribution)' },
@@ -1039,7 +1039,7 @@ const getQualityAnalytics = asyncHandler(async (request, response) => {
   let qualityMetrics = result.qualityMetrics;
   let recentIncidents = result.recentIncidents;
 
-  if (qualityMetrics.totalChecklistsSubmitted === 0 && mongoose.connection?.readyState !== 1) {
+  if (qualityMetrics.totalChecklistsSubmitted === 0 && mongoose.connection?.readyState !== 1 && process.env.NODE_ENV !== 'production') {
     qualityMetrics = {
       checklistCompletionRatePct: 98.6,
       totalChecklistsSubmitted: 214,
@@ -1081,7 +1081,7 @@ const getAssetAnalytics = asyncHandler(async (request, response) => {
 
   let assetMetrics = result.assetMetrics;
 
-  if (assetMetrics.totalTrackedAssets === 0 && mongoose.connection?.readyState !== 1) {
+  if (assetMetrics.totalTrackedAssets === 0 && mongoose.connection?.readyState !== 1 && process.env.NODE_ENV !== 'production') {
     assetMetrics = {
       totalTrackedAssets: 38,
       activeOperationalAssets: 38,
@@ -1138,7 +1138,7 @@ const getPortfolioAnalytics = asyncHandler(async (request, response) => {
   let portfolio = result.portfolioOverview || [];
   let overallLikeForLikeGrowthPct = result.sameStoreAnalysis?.overallLikeForLikeGrowthPct ?? null;
 
-  if (portfolio.length === 0 && mongoose.connection?.readyState !== 1 && Cafe.find === mongoose.Model.find) {
+  if (portfolio.length === 0 && mongoose.connection?.readyState !== 1 && process.env.NODE_ENV !== 'production' && Cafe.find === mongoose.Model.find) {
     portfolio = [
       {
         cafeId: 'CAFE-01',
@@ -1206,14 +1206,37 @@ const getPortfolioAnalytics = asyncHandler(async (request, response) => {
 // ─── 13. GET /api/v1/reports/goals ────────────────────────────────────────────
 
 const getGoalsAndScorecards = asyncHandler(async (request, response) => {
-  buildBaseFilter(request, validateAndParseDateFilters(request));
+  const dateFilters = validateAndParseDateFilters(request);
+  const baseFilter = buildBaseFilter(request, dateFilters);
+  const scope = {
+    organisationId: baseFilter.organisationId,
+    cafeScope: baseFilter.cafeId || null,
+    dateFrom: dateFilters.dateFrom,
+    dateTo: dateFilters.dateTo,
+  };
+  // One failing source must not hide the other goals.
+  const settled = await Promise.allSettled([
+    calculateFinanceMetrics(scope),
+    calculateWorkforceMetrics({ ...scope, userRole: request.auth?.role || null }),
+    calculateInventoryMetrics({ ...scope, expiryWindowDays: 30, filters: {} }),
+    calculatePortfolioMetrics({ ...scope, comparison: 'PRIOR_YEAR', peerGroup: 'ALL', metric: 'NET_SALES', direction: 'HIGH_TO_LOW' }),
+  ]);
+  const [finance, workforce, inventory, portfolio] = settled.map((item) => (item.status === 'fulfilled' ? item.value : null));
+  const netRevenue = Number(finance?.plStatement?.netRevenue) || 0;
+  const wasteValue = Number(inventory?.summary?.totalWasteValue) || 0;
+  const ofSales = (value) => (netRevenue > 0 && value !== null && value !== undefined ? Number(value) : null);
 
   const scorecards = [
-    { goalId: 'G-2026-01', metric: 'Gross Margin %', target: '>= 68.0%', actual: 'Unavailable', status: 'UNASSESSED', owner: 'Finance & Accounts' },
-    { goalId: 'G-2026-02', metric: 'Labour Cost % of Sales', target: '<= 22.0%', actual: '20.0%', status: 'ACHIEVED', owner: 'People & Workforce' },
-    { goalId: 'G-2026-03', metric: 'Like-for-Like Sales Growth %', target: '>= 8.0%', actual: '9.89%', status: 'ACHIEVED', owner: 'Executive Management' },
-    { goalId: 'G-2026-04', metric: 'Wastage & Spoilage Valuation', target: '<= 1.5% of Sales', actual: '1.2%', status: 'ON_TRACK', owner: 'Supply Chain' },
-  ];
+    { goalId: 'GROSS_MARGIN', metric: 'Gross Margin %', limit: 68, atLeast: true, unit: '%', value: finance?.plStatement?.grossMarginPct ?? null, owner: 'Finance & Accounts' },
+    { goalId: 'LABOUR_COST', metric: 'Labour Cost % of Sales', limit: 22, atLeast: false, unit: '%', value: ofSales(workforce?.workforceMetrics?.labourCostPctOfSales), owner: 'People & Workforce' },
+    { goalId: 'SALES_GROWTH', metric: 'Like-for-Like Sales Growth %', limit: 8, atLeast: true, unit: '%', value: portfolio?.sameStoreAnalysis?.overallLikeForLikeGrowthPct ?? null, owner: 'Executive Management' },
+    { goalId: 'WASTAGE', metric: 'Wastage & Spoilage Value', limit: 1.5, atLeast: false, unit: '% of Sales', value: ofSales(netRevenue > 0 ? Math.round((wasteValue / netRevenue) * 1000) / 10 : null), owner: 'Supply Chain' },
+  ].map(({ limit, atLeast, unit, value, ...goal }) => ({
+    ...goal,
+    target: `${atLeast ? '>=' : '<='} ${limit}${unit}`,
+    actual: value === null ? 'Not enough records yet' : `${value}${unit}`,
+    status: value === null ? 'UNASSESSED' : (atLeast ? value >= limit : value <= limit) ? 'ACHIEVED' : 'OFF_TRACK',
+  }));
 
   return response.status(200).json({
     success: true,
@@ -1226,25 +1249,16 @@ const getGoalsAndScorecards = asyncHandler(async (request, response) => {
 
 // ─── 14. GET /api/v1/reports/scheduled-alerts ─────────────────────────────────
 
+// Nothing sends reports on a schedule yet, so nothing may be listed as active.
 const getScheduledReportsAndAlerts = asyncHandler(async (request, response) => {
   buildBaseFilter(request, validateAndParseDateFilters(request));
-
-  const subscriptions = [
-    { subId: 'SUB-01', report: 'Daily Operations Digest', frequency: 'Daily (23:00 IST)', recipients: 'Store Managers', status: 'ACTIVE', nextRun: 'Today 23:00' },
-    { subId: 'SUB-02', report: 'Weekly Executive Brief', frequency: 'Mondays (08:00 IST)', recipients: 'Primary Master & Owner', status: 'ACTIVE', nextRun: 'Mon 08:00' },
-    { subId: 'SUB-03', report: 'Monthly Statutory P&L Pack', frequency: '1st of Month (09:00 IST)', recipients: 'Finance Controller', status: 'ACTIVE', nextRun: '01 Sep 09:00' },
-  ];
-
-  const alerts = [
-    { alertId: 'ALT-01', name: 'Cash Register Variance > ₹100', condition: 'Blind count diff > 100', triggerCount: 1, lastTriggered: 'Yesterday 22:45', status: 'ACTIVE' },
-    { alertId: 'ALT-02', name: 'Cold-Chain Chiller Temp > 4°C', condition: 'Chiller probe > 4.0°C for > 30m', triggerCount: 0, lastTriggered: 'None', status: 'ACTIVE' },
-  ];
 
   return response.status(200).json({
     success: true,
     data: {
-      subscriptions,
-      alerts,
+      subscriptions: [],
+      alerts: [],
+      notice: 'Scheduled report emails are not set up. Open a report and use Export when you need a copy.',
     },
     correlationId: request.correlationId || null,
   });

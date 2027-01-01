@@ -21,6 +21,30 @@ const { ForecastModel } = require('../models/ForecastModel');
 const { ScenarioSandbox } = require('../models/ScenarioSandbox');
 const { CapexRequest } = require('../models/CapexRequest');
 const { NewOutletFeasibility } = require('../models/NewOutletFeasibility');
+const { Bill } = require('../models/Bill');
+const { PurchaseOrder } = require('../models/PurchaseOrder');
+const { calculateFinanceMetrics } = require('../reporting/calculations');
+
+const DAY_MS = 86400000;
+const istDate = (date = new Date()) => date.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+
+/** April to March year in the form FY2026-27. */
+function currentFiscalYear(date = istDate()) {
+  const [year, month] = date.split('-').map(Number);
+  const start = month >= 4 ? year : year - 1;
+  return `FY${start}-${String(start + 1).slice(2)}`;
+}
+
+function fiscalYearRange(fiscalYear) {
+  const start = Number(/(20\d{2})/.exec(String(fiscalYear || ''))?.[1]);
+  if (!start) {
+    const err = new Error('Write the financial year as FY2026-27.');
+    err.statusCode = 400;
+    err.code = 'INVALID_FISCAL_YEAR';
+    throw err;
+  }
+  return { dateFrom: `${start}-04-01`, dateTo: `${start + 1}-03-31` };
+}
 
 const VALID_CAPEX_TRANSITIONS = {
   REQUESTED: ['BUSINESS_CASE_SUBMITTED', 'REJECTED'],
@@ -120,9 +144,9 @@ class OwnerPlanningService {
           obj.actualComparisons.day30ActualRevenuePaisa !== null
             ? {
                 actualAverageBillsPerDay:
-                  obj.actualComparisons.day30AverageBillsPerDay || 365,
+                  obj.actualComparisons.day30AverageBillsPerDay ?? null,
                 actualNetProfitPaisa:
-                  obj.actualComparisons.day30ActualNetProfitPaisa || 104500000,
+                  obj.actualComparisons.day30ActualNetProfitPaisa ?? null,
                 actualRevenuePaisa: obj.actualComparisons.day30ActualRevenuePaisa,
               }
             : null,
@@ -416,6 +440,67 @@ class OwnerPlanningService {
     return list.map((b) => this._formatBudget(b));
   }
 
+  /** What the books say was sold and spent in a period, in paisa. */
+  static async _getActuals({ organisationId, cafeId, dateFrom, dateTo }) {
+    const orderFilter = {
+      organisationId,
+      status: { $nin: ['DRAFT', 'SUBMITTED', 'ESCALATED_PENDING_MASTER', 'CANCELLED', 'REJECTED'] },
+      orderDate: { $gte: dateFrom, $lte: dateTo },
+    };
+    const capexFilter = {
+      organisationId,
+      status: { $in: ['APPROVED', 'PO_ISSUED', 'CAPITALIZED_ASSET', 'POST_REVIEW_COMPLETED'] },
+      updatedAt: { $gte: new Date(`${dateFrom}T00:00:00+05:30`), $lte: new Date(`${dateTo}T23:59:59+05:30`) },
+    };
+    if (cafeId) {
+      orderFilter.cafeId = cafeId;
+      capexFilter.cafeId = cafeId;
+    }
+    const [metrics, [orders], [capex]] = await Promise.all([
+      calculateFinanceMetrics({ organisationId, cafeScope: cafeId || null, dateFrom, dateTo }),
+      PurchaseOrder.aggregate([{ $match: orderFilter }, { $group: { _id: null, total: { $sum: '$totalPaisa' } } }]),
+      CapexRequest.aggregate([{ $match: capexFilter }, { $group: { _id: null, total: { $sum: '$estimatedCostPaisa' } } }]),
+    ]);
+    const paisa = (rupees) => Math.round((Number(rupees) || 0) * 100);
+    const costs = metrics.plStatement.operatingExpenses;
+    return {
+      SALES: paisa(metrics.plStatement.netRevenue),
+      PAYROLL: paisa(costs.labour),
+      UTILITIES: paisa(costs.utilities),
+      MAINTENANCE: paisa(costs.maintenance),
+      OPERATING_EXPENSES: paisa(costs.rent) + paisa(costs.packagingAndConsumables) + paisa(costs.other),
+      PROCUREMENT: orders?.total || 0,
+      CAPEX: capex?.total || 0,
+    };
+  }
+
+  /** The last 90 days (or since the first sale, if later) scaled to a full year. */
+  static async _getYearlyRunRate({ organisationId, cafeId }) {
+    const dateTo = istDate();
+    const windowStart = istDate(new Date(Date.now() - 89 * DAY_MS));
+    const firstSale = await Bill.findOne({
+      organisationId,
+      ...(cafeId ? { cafeId } : {}),
+      status: { $in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
+      businessDate: { $gte: windowStart },
+    }).sort({ businessDate: 1 }).select('businessDate').lean();
+    if (!firstSale) {
+      const err = new Error('There are no sales in the last 90 days to base this on. Record some sales first.');
+      err.statusCode = 400;
+      err.code = 'NO_SALES_HISTORY';
+      throw err;
+    }
+    const days = Math.round((Date.parse(dateTo) - Date.parse(firstSale.businessDate)) / DAY_MS) + 1;
+    const actuals = await this._getActuals({ organisationId, cafeId, dateFrom: firstSale.businessDate, dateTo });
+    // Wages and bills come once a month, so a short history counts as one full month.
+    const monthly = ['PAYROLL', 'UTILITIES', 'MAINTENANCE', 'OPERATING_EXPENSES'];
+    const months = Math.max(1, days / (365 / 12));
+    const yearly = Object.fromEntries(Object.entries(actuals).map(([key, value]) => [
+      key, Math.round(monthly.includes(key) ? (value / months) * 12 : (value / days) * 365),
+    ]));
+    return { yearly, days, dateFrom: firstSale.businessDate };
+  }
+
   static async compareBudgetVsActual({ organisationId, cafeId, fiscalYear }) {
     const budget = await BudgetPlan.findOne({
       organisationId,
@@ -424,16 +509,7 @@ class OwnerPlanningService {
       status: 'APPROVED',
     }).lean();
 
-    const actualData = {
-      SALES: 520000000,
-      PAYROLL: 118000000,
-      OPERATING_EXPENSES: 85000000,
-      UTILITIES: 29000000,
-      MAINTENANCE: 15000000,
-      PROCUREMENT: 180000000,
-      CAPEX: 40000000,
-      CASH_REQUIREMENTS: 10000000,
-    };
+    const actualData = await this._getActuals({ organisationId, cafeId, ...fiscalYearRange(fiscalYear) });
 
     const categories = [
       'SALES',
@@ -449,7 +525,13 @@ class OwnerPlanningService {
     const comparison = categories.map((cat) => {
       const budgetLine = budget?.lines?.find((l) => l.category === cat);
       const budgetAmount = budgetLine ? budgetLine.plannedAmountPaisa : 0;
-      const actualAmount = actualData[cat] || 0;
+      const actualAmount = actualData[cat] ?? null;
+      if (actualAmount === null) {
+        return {
+          category: cat, budgetPaisa: budgetAmount, actualPaisa: null, variancePaisa: null,
+          variancePct: null, variancePercentage: null, status: 'NOT_TRACKED',
+        };
+      }
       const varianceAmount = actualAmount - budgetAmount;
 
       let variancePercentage = null;
@@ -507,9 +589,11 @@ class OwnerPlanningService {
     const latest = await ForecastModel.findOne(filter).sort({ version: -1 });
     const version = latest ? latest.version + 1 : 1;
 
-    const baselineSales = 500000000; // ₹50L
-    const baselinePayroll = 120000000; // ₹12L
-    const baselineOpex = 80000000; // ₹8L
+    const runRate = await this._getYearlyRunRate({ organisationId, cafeId });
+    const baselineSales = runRate.yearly.SALES;
+    const baselinePayroll = runRate.yearly.PAYROLL;
+    const baselineOpex =
+      runRate.yearly.OPERATING_EXPENSES + runRate.yearly.UTILITIES + runRate.yearly.MAINTENANCE;
 
     const salesMultiplier = 1 + growthPct / 100;
     const costMultiplier = 1 + inflationPct / 100;
@@ -559,7 +643,7 @@ class OwnerPlanningService {
         { key: 'COST_INFLATION', description: 'Expected supplier and wage inflation', value: inflationPct, unit: 'PERCENT' },
       ],
       baselinePeriod: {
-        from: new Date(Date.now() - 90 * 86400000),
+        from: new Date(`${runRate.dateFrom}T00:00:00+05:30`),
         to: new Date(),
       },
       lines,
@@ -621,11 +705,17 @@ class OwnerPlanningService {
     const count = await ScenarioSandbox.countDocuments({ organisationId });
     const scenarioId = `SCN-${String(count + 1).padStart(4, '0')}`;
 
-    const bRev = Math.max(Number(baselineValues.revenuePaisa) || 500000000, 0); // ₹50L
-    const bFood = Math.max(Number(baselineValues.foodCostPaisa) || 160000000, 0); // ₹16L (32%)
-    const bPay = Math.max(Number(baselineValues.payrollPaisa) || 120000000, 0); // ₹12L
-    const bFixed = Math.max(Number(baselineValues.fixedCostPaisa) || 100000000, 0); // ₹10L
-    const bUtil = Math.max(Number(baselineValues.utilityCostPaisa) || 40000000, 0); // ₹4L
+    // Anything the person did not type comes from their own last 90 days, as a yearly figure.
+    const typed = ['revenuePaisa', 'foodCostPaisa', 'payrollPaisa', 'fixedCostPaisa', 'utilityCostPaisa'];
+    const yearly = typed.every((key) => baselineValues[key] !== undefined)
+      ? {}
+      : (await this._getYearlyRunRate({ organisationId, cafeId })).yearly;
+    const baseline = (key, fallback) => Math.max(Number(baselineValues[key] ?? fallback) || 0, 0);
+    const bRev = baseline('revenuePaisa', yearly.SALES);
+    const bFood = baseline('foodCostPaisa', yearly.PROCUREMENT);
+    const bPay = baseline('payrollPaisa', yearly.PAYROLL);
+    const bFixed = baseline('fixedCostPaisa', yearly.OPERATING_EXPENSES + yearly.MAINTENANCE);
+    const bUtil = baseline('utilityCostPaisa', yearly.UTILITIES);
 
     const priceChangePct = Number(assumptions.priceChangePct) || 0;
     const volumeChangePct = Number(assumptions.volumeChangePct) || 0;
@@ -834,7 +924,7 @@ class OwnerPlanningService {
       expectedBenefits: expectedBenefits || capex.businessCase?.expectedBenefits || 'Capacity expansion',
       operationalRisks: operationalRisks || capex.businessCase?.operationalRisks || 'Installation lead time',
       alternativesConsidered: alternativesConsidered || 'Lease alternative equipment',
-      assumptions: assumptions || 'Assumes 15% throughput enhancement',
+      assumptions: assumptions || '',
       financialImpact: financialImpact || `Capital outlay ₹${capex.estimatedCostPaisa / 100}`,
       supportingEvidenceAttachmentId: supportingEvidenceAttachmentId || null,
     };
@@ -1213,7 +1303,7 @@ class OwnerPlanningService {
   // 6. DASHBOARD SUMMARY
   // ==========================================================================
 
-  static async getPlanningDashboard({ organisationId, cafeId, fiscalYear = 'FY2026-27' }) {
+  static async getPlanningDashboard({ organisationId, cafeId, fiscalYear = currentFiscalYear() }) {
     const filter = { organisationId };
     const capexFilter = { organisationId };
     if (cafeId) {
@@ -1262,5 +1352,7 @@ class OwnerPlanningService {
     };
   }
 }
+
+OwnerPlanningService.currentFiscalYear = currentFiscalYear;
 
 module.exports = OwnerPlanningService;

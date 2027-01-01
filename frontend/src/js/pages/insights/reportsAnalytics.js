@@ -6272,7 +6272,7 @@ async function renderGoalsSubtab(root, container) {
                 <td><strong>${s.metric}</strong></td>
                 <td style="font-family:var(--font-mono);">${s.target}</td>
                 <td><strong style="color:var(--mint, #10b981);">${s.actual}</strong></td>
-                <td><span class="z-badge ${s.status === 'ON_TRACK' ? 'success' : 'warning'}" style="font-size:9px;">${s.status}</span></td>
+                <td><span class="z-badge ${['ON_TRACK', 'ACHIEVED'].includes(s.status) ? 'success' : 'warning'}" style="font-size:9px;">${{ ACHIEVED: 'Achieved', ON_TRACK: 'On track', OFF_TRACK: 'Off track', UNASSESSED: 'No data yet' }[s.status] || s.status}</span></td>
                 <td style="color:var(--muted);">${s.owner}</td>
               </tr>
             `).join('') : `
@@ -6305,7 +6305,7 @@ async function renderScheduledAlertsSubtab(root, container) {
     <div class="z-card" style="padding:16px;background:var(--surface);display:flex;flex-direction:column;gap:14px;">
       <div>
         <h3 style="font-size:14px;font-weight:700;color:var(--ink);margin:0;">Scheduled Deliveries &amp; Metric Alerts</h3>
-        <p style="font-size:11px;color:var(--muted);margin:2px 0 0 0;">Automated MailOps subscriptions with delivery permission revalidation</p>
+        <p style="font-size:11px;color:var(--muted);margin:2px 0 0 0;">${cachedScheduledAlerts.notice || 'Reports that are sent on a schedule'}</p>
       </div>
 
       <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(300px, 1fr));gap:14px;">

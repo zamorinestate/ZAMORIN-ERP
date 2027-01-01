@@ -52,6 +52,11 @@ class ThirdPartyLogisticsService {
       throw new ApiError(400, 'MISSING_DISPATCH_DETAILS', 'orderId, deliveryAddress, and customerPhone are required.');
     }
 
+    // No courier account is connected. Outside tests, never pretend that a rider is coming.
+    if (process.env.NODE_ENV === 'production') {
+      throw new ApiError(503, 'DELIVERY_PARTNER_NOT_CONNECTED', 'No delivery partner is connected. Send your own rider, or book one in the partner app.');
+    }
+
     const normProvider = String(provider).toUpperCase();
     const trackingId = `TRK-${normProvider.slice(0, 3)}-${Date.now()}`;
     const fare = this.estimateDeliveryFare({ provider: normProvider });
