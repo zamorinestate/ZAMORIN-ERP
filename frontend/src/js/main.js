@@ -937,6 +937,38 @@ function applyAuthenticatedUser(
 }
 
 // =============================================================================
+// STARTUP NOTICE
+// =============================================================================
+
+// The session check can wait a long time while a sleeping backend starts, and
+// nothing is mounted until it settles. Say so instead of showing a blank page.
+const STARTUP_NOTICE_DELAY_MS = 1500;
+
+function showStartupNoticeWhenSlow() {
+  let notice = null;
+  const timer = setTimeout(() => {
+    const app = document.getElementById("app");
+    if (!app || app.childElementCount > 0) return;
+    notice = document.createElement("div");
+    notice.setAttribute("role", "status");
+    notice.style.cssText =
+      "margin:auto;padding:24px;max-width:360px;text-align:center;font:16px/1.5 Inter,system-ui,sans-serif;color:var(--ink,#1f2937)";
+    const title = document.createElement("strong");
+    title.textContent = "Zamorin Cafe ERP is starting up";
+    const detail = document.createElement("p");
+    detail.textContent =
+      "This can take a few minutes if the app has not been used for a while. Please keep this page open.";
+    notice.append(title, detail);
+    app.append(notice);
+  }, STARTUP_NOTICE_DELAY_MS);
+
+  return () => {
+    clearTimeout(timer);
+    notice?.remove();
+  };
+}
+
+// =============================================================================
 // APPLICATION BOOT (FAST-PATH ZERO-LATENCY)
 // =============================================================================
 
@@ -1084,6 +1116,7 @@ async function boot() {
   }
 
   // Active Authenticated Session Check (Authoritative Backend Session Validation via HttpOnly Cookies & In-Memory Bearer)
+  const clearStartupNotice = showStartupNoticeWhenSlow();
   try {
     const payload = await apiGet("/auth/me");
     if (payload?.data?.user) {
@@ -1100,6 +1133,8 @@ async function boot() {
     }
   } catch (_err) {
     clearAllAuthTokens();
+  } finally {
+    clearStartupNotice();
   }
 
   // Local development / automated testing persona resolution (fallback via localStorage or URL query parameter)
