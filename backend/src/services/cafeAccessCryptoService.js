@@ -8,6 +8,21 @@ const DEV_FALLBACK_ENCRYPTION_KEY =
 const DEV_FALLBACK_PEPPER =
   'zamorin-cafe-pin-lookup-pepper-dev-secret-only-not-for-prod';
 
+/**
+ * Derives a dedicated secret for café PINs from MFA_ENCRYPTION_KEY, which every
+ * production boot already requires. Used only when the CAFE_ACCESS_PIN_* values
+ * are not set, so a café can be created without extra hosting configuration.
+ * Each label gives an independent key. Changing MFA_ENCRYPTION_KEY makes existing
+ * café PINs unreadable, and they then have to be regenerated.
+ */
+function deriveFromPlatformSecret(label) {
+  const source = (process.env.MFA_ENCRYPTION_KEY || '').trim();
+  if (source.length < 32) return null;
+  return Buffer.from(
+    crypto.hkdfSync('sha256', source, 'zamorin-cafe-access', label, 32)
+  );
+}
+
 function getEncryptionKey() {
   const envKey = process.env.CAFE_ACCESS_PIN_ENCRYPTION_KEY;
   if (envKey && envKey.trim()) {
@@ -26,6 +41,10 @@ function getEncryptionKey() {
   }
 
   if (process.env.NODE_ENV === 'production') {
+    // A value that is present but malformed is a mistake to report, not to hide.
+    const derived =
+      envKey && envKey.trim() ? null : deriveFromPlatformSecret('pin-encryption-v1');
+    if (derived) return derived;
     throw new Error(
       'FATAL CONFIGURATION ERROR: CAFE_ACCESS_PIN_ENCRYPTION_KEY must be a valid 32-byte key in production.'
     );
@@ -41,6 +60,8 @@ function getLookupPepper() {
   }
 
   if (process.env.NODE_ENV === 'production') {
+    const derived = deriveFromPlatformSecret('pin-lookup-v1');
+    if (derived) return derived.toString('hex');
     throw new Error(
       'FATAL CONFIGURATION ERROR: CAFE_ACCESS_PIN_LOOKUP_PEPPER must be configured in production.'
     );
@@ -59,7 +80,7 @@ function getPublicAppOrigin() {
     return origin.trim().replace(/\/+$/, '');
   }
   if (process.env.NODE_ENV === 'production') {
-    return 'https://zamorin-cafe-erp.onrender.com';
+    return 'https://zamorin-cafe-erp.vercel.app';
   }
   return 'http://localhost:5173';
 }

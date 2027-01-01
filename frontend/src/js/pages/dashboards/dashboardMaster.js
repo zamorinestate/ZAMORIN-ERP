@@ -1498,7 +1498,7 @@ function openSaveViewModal(root) {
   if (!modalRoot) return;
 
   modalRoot.innerHTML = `
-    <div class="modal-backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:9999;display:flex;align-items:center;justify-content:center;">
+    <div class="modal-backdrop open" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:9999;display:flex;align-items:center;justify-content:center;">
       <div class="modal-card z-card" style="width:400px;max-width:95vw;padding:24px;background:var(--surface-raised);">
         <h3 style="margin:0 0 8px;font-size:17px;font-weight:700;color:var(--ink);">Save Current Dashboard View</h3>
         <p style="font-size:12.5px;color:var(--muted);margin:0 0 16px;">
@@ -1566,7 +1566,7 @@ function openManageViewsModal(root) {
   if (!modalRoot) return;
 
   modalRoot.innerHTML = `
-    <div class="modal-backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:9999;display:flex;align-items:center;justify-content:center;">
+    <div class="modal-backdrop open" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:9999;display:flex;align-items:center;justify-content:center;">
       <div class="modal-card z-card" style="width:500px;max-width:95vw;padding:24px;background:var(--surface-raised);">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
           <h3 style="margin:0;font-size:17px;font-weight:700;color:var(--ink);">Manage Saved Views</h3>
@@ -1663,7 +1663,7 @@ async function openTargetModal(root) {
     : '<option value="">No Active Cafes Found</option>';
 
   modalRoot.innerHTML = `
-    <div class="modal-backdrop" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:9999;display:flex;align-items:center;justify-content:center;">
+    <div class="modal-backdrop open" style="position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:9999;display:flex;align-items:center;justify-content:center;">
       <div class="modal-card z-card" style="width:480px;max-width:95vw;padding:24px;background:var(--surface-raised);">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
           <h3 style="margin:0;font-size:17px;font-weight:700;color:var(--ink);">Set Location Performance Target</h3>

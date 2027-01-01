@@ -7,6 +7,7 @@
 
 const express = require('express');
 const { authenticate } = require('../middleware/authenticate');
+const { authorize } = require('../middleware/authorize');
 const { attachDeviceContext } = require('../middleware/deviceContext');
 const {
   commitOrder,
@@ -37,6 +38,7 @@ const {
   registerDailyProductionBatchController,
   getDailyProductionRegisterController,
   requestVoidOtpController,
+  verifySupervisorController,
   lookupBarcodeOrderController,
   mergeTablesPosController,
   shiftTablePosController,
@@ -90,7 +92,12 @@ router.post('/orders/split-items', splitBillByItemsController);
 router.post('/orders/split-evenly', splitBillEvenlyController);
 router.post('/orders/split-food-beverage', splitBillFoodBeverageController);
 router.post('/orders/split-food-bar', splitBillFoodBarController);
-router.post('/orders/request-void-otp', requestVoidOtpController);
+router.post(
+  '/orders/request-void-otp',
+  authorize('POS_VOID', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }),
+  requestVoidOtpController
+);
+router.post('/supervisor/verify', verifySupervisorController);
 
 // P23: Table Merging (F027), Shifted KOTs (A022), Barcode Lookup (A034), Shortcode (F044)
 router.post('/tables/merge', mergeTablesPosController);

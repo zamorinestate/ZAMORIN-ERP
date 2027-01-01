@@ -136,7 +136,8 @@ test('P22 Integrated Acceptance Pilot, Operational Readiness & Handover Suite', 
   });
 
   await Cafe.create({
-    cafeId: otherCafeId,
+    businessDayCutoffHour: 4,
+    registrations: { gstin: '32AAAAA0000A1Z5' },
     organisationId: orgId,
     name: 'Zamorin Beach Outpost',
     displayName: 'Zamorin Beach Outpost',

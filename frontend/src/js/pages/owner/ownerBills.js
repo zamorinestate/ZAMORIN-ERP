@@ -1133,7 +1133,7 @@ function renderTaxSubpanel() {
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:18px; flex-wrap:wrap; gap:12px;">
         <div>
           <h3 style="font-size:16px; font-weight:700; margin:0 0 2px; color:var(--ink);">Sales Tax &amp; GST Source Register</h3>
-          <p style="font-size:12.5px; color:var(--muted); margin:0;">Authoritative tax records mapped to Legal Registrations (Karnataka 29AABCT1332L1ZV &amp; Kerala 32AABCT1332L1ZW)</p>
+          <p style="font-size:12.5px; color:var(--muted); margin:0;">Authoritative tax records by GST registration</p>
         </div>
         <div style="display:flex; gap:8px;">
           <button class="z-btn z-btn-ghost" id="export-gst-xlsx-btn" type="button" style="font-size:12.5px; padding:6px 14px;">
@@ -1899,7 +1899,7 @@ async function openReceiptModal(billId) {
 
   const thermalMarkup = renderPosThermalReceiptHtml(bill, {
     tradeName: CAFE_NAMES[bill.cafeId] || bill.cafeName || 'Zamorin Café',
-    gstin: bill.gstRegistrationNumber || '32AABCT1332L1ZV',
+    gstin: bill.gstRegistrationNumber || '',
     address: bill.cafeAddress || '123, Koramangala 5th Block, Bengaluru',
     paperWidth: '80',
   });
@@ -1907,7 +1907,7 @@ async function openReceiptModal(billId) {
   const corporateMarkup = renderCorporateInvoiceHtml(bill, {
     tradeName: CAFE_NAMES[bill.cafeId] || bill.cafeName || 'Zamorin Café',
     legalName: 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.',
-    gstin: bill.gstRegistrationNumber || '32AABCT1332L1ZV',
+    gstin: bill.gstRegistrationNumber || '',
   });
 
   openModal({

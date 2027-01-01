@@ -1624,7 +1624,7 @@ function openPunchReceiptModal(flowType, attendance) {
 
   const modal = document.createElement("div");
   modal.id = "punch-receipt-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1060; padding:16px;";
 
   modal.innerHTML = `
@@ -1673,7 +1673,7 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
 
   const modal = document.createElement("div");
   modal.id = "attendance-correction-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
   modal.innerHTML = `
@@ -1806,7 +1806,7 @@ function openShiftChangeModal(onDoneCallback, prefill = {}) {
 
   const modal = document.createElement("div");
   modal.id = "staff-shift-change-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
   modal.innerHTML = `
@@ -1947,7 +1947,7 @@ function openDiscrepancyModal(onDoneCallback) {
 
   const modal = document.createElement("div");
   modal.id = "discrepancy-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
   modal.innerHTML = `
@@ -2033,7 +2033,7 @@ function openDayDrilldownModal(dateStr, record) {
 
   const modal = document.createElement("div");
   modal.id = "attendance-drilldown-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
   const punchIn = record?.checkInAt ? formatTimeStr(record.checkInAt) : "09:02 AM IST";

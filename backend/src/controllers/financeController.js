@@ -1584,6 +1584,10 @@ const getEInvoicePayloadHandler = asyncHandler(async (request, response) => {
       throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice or Bill not found.');
     }
 
+    if (!bill.gstRegistrationNumber) {
+      throw new ApiError(400, 'SELLER_GSTIN_REQUIRED', 'This bill was issued without a GST number.');
+    }
+
     invoice = {
       invoiceId: bill.billId,
       invoiceNumber: bill.invoiceNumber || bill.billId,
@@ -1592,7 +1596,7 @@ const getEInvoicePayloadHandler = asyncHandler(async (request, response) => {
       supplierDetails: {
         legalName: 'ZAMORIN CAFE PRIVATE LIMITED',
         tradeName: 'Zamorin Café',
-        gstin: bill.gstRegistrationNumber || '32AABCU9603R1ZM',
+        gstin: bill.gstRegistrationNumber,
         addressLine1: 'Ground Floor, Cyberpark, Kozhikode',
         city: 'Kozhikode',
         stateCode: '32',
@@ -1601,7 +1605,7 @@ const getEInvoicePayloadHandler = asyncHandler(async (request, response) => {
       },
       recipientDetails: {
         legalName: bill.customerName || 'Registered Enterprise Guest',
-        gstin: bill.b2bCustomerGstin || '32AABCT1332L1ZV',
+        gstin: bill.b2bCustomerGstin || null,
         addressLine1: 'Commercial Delivery Address',
         city: 'Kozhikode',
         stateCode: '32',
@@ -1674,6 +1678,10 @@ const getEWayBillPayloadHandler = asyncHandler(async (request, response) => {
       throw new ApiError(404, 'INVOICE_NOT_FOUND', 'Invoice or Bill not found.');
     }
 
+    if (!bill.gstRegistrationNumber) {
+      throw new ApiError(400, 'SELLER_GSTIN_REQUIRED', 'This bill was issued without a GST number.');
+    }
+
     invoice = {
       invoiceId: bill.billId,
       invoiceNumber: bill.invoiceNumber || bill.billId,
@@ -1682,7 +1690,7 @@ const getEWayBillPayloadHandler = asyncHandler(async (request, response) => {
       supplierDetails: {
         legalName: 'ZAMORIN CAFE PRIVATE LIMITED',
         tradeName: 'Zamorin Café',
-        gstin: bill.gstRegistrationNumber || '32AABCU9603R1ZM',
+        gstin: bill.gstRegistrationNumber,
         addressLine1: 'Ground Floor, Cyberpark, Kozhikode',
         city: 'Kozhikode',
         stateCode: '32',
@@ -1691,7 +1699,7 @@ const getEWayBillPayloadHandler = asyncHandler(async (request, response) => {
       },
       recipientDetails: {
         legalName: bill.customerName || 'Registered Enterprise Guest',
-        gstin: bill.b2bCustomerGstin || '32AABCT1332L1ZV',
+        gstin: bill.b2bCustomerGstin || null,
         addressLine1: 'Commercial Delivery Address',
         city: 'Kozhikode',
         stateCode: '32',

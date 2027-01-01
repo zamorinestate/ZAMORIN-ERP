@@ -31,7 +31,7 @@ export function renderCorporateReportHtml(reportData = {}, options = {}) {
   const runId = reportData.runId || `RPT-RUN-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
   
   const legalName = options.legalName || reportData.legalName || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.';
-  const gstin = options.gstin || reportData.gstin || '32AABCT1332L1ZV';
+  const gstin = options.gstin || reportData.gstin || '';
   const cin = options.cin || reportData.cin || 'U55101KA2024PTC189201';
   const address = options.address || reportData.address || '123, Koramangala 5th Block, Bengaluru, KA — 560095';
   
@@ -178,7 +178,7 @@ export function renderCorporateReportHtml(reportData = {}, options = {}) {
             ${escapeHtml(address)}
           </div>
           <div style="font-size:10.5px;font-weight:700;color:#1e293b;margin-top:3px;font-family:ui-monospace, monospace;">
-            GSTIN: <span style="color:#090d16;">${escapeHtml(gstin)}</span> · CIN: ${escapeHtml(cin)}
+            ${gstin ? `GSTIN: <span style="color:#090d16;">${escapeHtml(gstin)}</span> · ` : ''}CIN: ${escapeHtml(cin)}
           </div>
         </div>
 

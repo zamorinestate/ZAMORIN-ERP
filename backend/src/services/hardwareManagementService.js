@@ -4,6 +4,7 @@ const { HardwareDevice } = require('../models/HardwareDevice');
 const { HardwareTerminal } = require('../models/HardwareTerminal');
 const { Cafe } = require('../models/Cafe');
 const { ApiError } = require('../utils/ApiError');
+const { resolveCafeGstin } = require('../utils/cafeTaxIdentity');
 const auditService = require('./auditService');
 
 const { ReceiptPrinterAdapter } = require('./hardwareAdapters/ReceiptPrinterAdapter');
@@ -160,7 +161,7 @@ class HardwareManagementService {
         const cafeInfo = {
           brandName: cafe?.name || cafe?.identity?.brandName || 'ZAMORIN CAFE',
           legalName: cafe?.identity?.registeredBusinessName || 'Zamorin Hospitality Pvt Ltd',
-          gstin: cafe?.registrations?.gstin || cafe?.taxAndCommercial?.gstin || '32AABCT1234L1ZV',
+          gstin: resolveCafeGstin(cafe),
         };
 
         const testReceiptBuffer = ReceiptPrinterAdapter.compileReceipt(

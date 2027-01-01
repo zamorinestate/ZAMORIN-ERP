@@ -134,10 +134,13 @@ function encodeData(utf8Bytes, spec) {
   const dataBlocks = [];
   const eccBlocks = [];
 
+  // When the data does not divide evenly, the last blocks are one codeword longer.
+  const shortBlocks = spec.blocks - (spec.data % spec.blocks);
+  let start = 0;
   for (let b = 0; b < spec.blocks; b++) {
-    const start = b * blockSize;
-    const end = (b === spec.blocks - 1) ? spec.data : (b + 1) * blockSize;
+    const end = start + blockSize + (b >= shortBlocks ? 1 : 0);
     const blockData = bytes.slice(start, end);
+    start = end;
     dataBlocks.push(blockData);
     eccBlocks.push(calcEcc(blockData, eccPerBlock));
   }
@@ -222,6 +225,20 @@ function createMatrix(spec) {
   for (let i = 0; i < 8; i++) {
     isFunction[8][size - 1 - i] = 1;
     isFunction[size - 1 - i][8] = 1;
+  }
+
+  // Versions 7 and up carry an 18-bit version block beside two of the finders.
+  if (spec.version >= 7) {
+    let rem = spec.version;
+    for (let i = 0; i < 12; i++) rem = (rem << 1) ^ ((rem >> 11) * 0x1f25);
+    const info = (spec.version << 12) | rem;
+    for (let i = 0; i < 18; i++) {
+      const bit = (info >> i) & 1;
+      const a = size - 11 + (i % 3);
+      const b = Math.floor(i / 3);
+      setModule(a, b, bit);
+      setModule(b, a, bit);
+    }
   }
 
   return { matrix, isFunction };
@@ -548,7 +565,7 @@ export function openQrViewerModal({ cafeName = 'Zamorin Café', cafeId = '', qrU
   // Standard Rich Viewer Modal
   const svg = generateQrSvg(qrUrl, { size: 240 });
   modalMount.innerHTML = `
-    <div class="modal-backdrop" style="position:fixed;inset:0;background:rgba(12,11,10,0.85);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);">
+    <div class="modal-backdrop open" style="position:fixed;inset:0;background:rgba(12,11,10,0.85);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);">
       <div class="modal-card z-card" style="width:480px;max-width:96vw;background:var(--surface-raised, #242220);border:1px solid var(--bronze-500, #b17d38);box-shadow:var(--shadow-2xl);border-radius:12px;padding:26px;color:var(--ink, #ede8e1);text-align:center;">
         
         <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:14px;border-bottom:1px solid var(--line, #33302c);padding-bottom:12px;">

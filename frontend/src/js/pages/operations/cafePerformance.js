@@ -227,7 +227,7 @@ export function renderPerformance() {
       </div>
 
       <!-- Export Modal (Hidden by default) -->
-      <div id="perf-export-modal" class="modal-backdrop" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:9999;align-items:center;justify-content:center;">
+      <div id="perf-export-modal" class="modal-backdrop open" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:9999;align-items:center;justify-content:center;">
         <div class="z-card" style="width:90%;max-width:520px;padding:24px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-md);">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;">
             <div style="display:flex;align-items:center;gap:8px;">
@@ -261,7 +261,7 @@ export function renderPerformance() {
       </div>
 
       <!-- Custom Date Range Modal -->
-      <div id="perf-custom-date-modal" class="modal-backdrop" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:9999;align-items:center;justify-content:center;">
+      <div id="perf-custom-date-modal" class="modal-backdrop open" style="display:none;position:fixed;inset:0;background:rgba(0,0,0,0.6);z-index:9999;align-items:center;justify-content:center;">
         <div class="z-card" style="width:90%;max-width:400px;padding:22px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-md);">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;">
             <h3 style="font-size:15px;font-weight:800;color:var(--ink);margin:0;">Select Custom Date Range</h3>

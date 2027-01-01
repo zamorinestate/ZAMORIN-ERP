@@ -18,6 +18,7 @@ const { CompanyIdentity } = require('../models/CompanyIdentity');
 const { Cafe } = require('../models/Cafe');
 const { AuditEvent } = require('../models/AuditEvent');
 const { ApiError } = require('../utils/ApiError');
+const { withoutSampleTaxIds } = require('../utils/cafeTaxIdentity');
 
 // Default Official Vector Logo Embeddings
 let cachedOfficialLogoSvg = null;
@@ -95,7 +96,7 @@ class CompanyIdentityService {
         monochromePngUrl: '/assets/zamorin-estate-mark.png',
         ingestedAt: new Date(),
       },
-      pan: 'AABCT1332L',
+      pan: '',
       cin: 'U55101KA2024PTC189201',
       udyamNumber: 'UDYAM-KR-03-0019284',
       registeredAddress: {
@@ -107,28 +108,9 @@ class CompanyIdentityService {
         pincode: '560095',
         country: 'India',
       },
-      gstin: [
-        {
-          state: 'Karnataka',
-          stateCode: '29',
-          number: '29AABCT1332L1ZV',
-          isPrimary: true,
-        },
-        {
-          state: 'Kerala',
-          stateCode: '32',
-          number: '32AABCZ1234M1Z8',
-          isPrimary: false,
-        },
-      ],
-      licences: [
-        {
-          type: 'FSSAI Central Head Office',
-          number: '10024043000192',
-          validFrom: new Date('2024-01-01'),
-          validTill: new Date('2029-12-31'),
-        },
-      ],
+      // Statutory numbers stay empty until the company enters its own.
+      gstin: [],
+      licences: [],
       contact: {
         phone: '+91 80 4123 9876',
         supportPhone: '+91 80 4123 9800',
@@ -172,7 +154,7 @@ class CompanyIdentityService {
       identity = fallbackIdentity;
     }
 
-    return identity || fallbackIdentity;
+    return withoutSampleTaxIds(identity || fallbackIdentity);
   }
 
   /**
@@ -196,9 +178,9 @@ class CompanyIdentityService {
 
     // Determine GSTIN
     const gstinList = Array.isArray(master.gstin) ? master.gstin : [];
-    let resolvedGstin = gstinList.find((g) => g.isPrimary)?.number || gstinList[0]?.number || '29AABCT1332L1ZV';
+    let resolvedGstin = gstinList.find((g) => g.isPrimary)?.number || gstinList[0]?.number || '';
     const licenceList = Array.isArray(master.licences) ? master.licences : [];
-    let resolvedFssai = licenceList.find((l) => l.type && l.type.includes('FSSAI'))?.number || '10024043000192';
+    let resolvedFssai = licenceList.find((l) => l.type && l.type.includes('FSSAI'))?.number || '';
     const regAddr = master.registeredAddress || {};
     let resolvedAddress = `${regAddr.line1 || '12th Main Road'}, ${regAddr.line2 || '5th Block, Koramangala'}, ${regAddr.city || 'Bengaluru'}, ${regAddr.state || 'Karnataka'} — ${regAddr.pincode || '560095'}`;
     let outletName = master.brandName || 'Zamorin Café';
@@ -243,7 +225,7 @@ class CompanyIdentityService {
       address: String(resolvedAddress),
       gstin: String(resolvedGstin),
       fssai: String(resolvedFssai),
-      pan: String(master.pan || 'AABCT1332L'),
+      pan: String(master.pan || ''),
       cin: String(master.cin || 'U55101KA2024PTC189201'),
       contact: {
         phone: String(master.contact?.phone || '+91 80 4123 9876'),

@@ -913,7 +913,7 @@ function renderEditModal(p) {
   const em = c.emergencyContact || {};
 
   return `
-    <div class="modal-backdrop" id="edit-profile-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="edit-profile-modal-title" style="position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:999;display:flex;align-items:center;justify-content:center;padding:16px;">
+    <div class="modal-backdrop open" id="edit-profile-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="edit-profile-modal-title" style="position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:999;display:flex;align-items:center;justify-content:center;padding:16px;">
       <div class="z-card card-elevated" style="width:100%;max-width:540px;max-height:90vh;overflow-y:auto;background:rgba(18,22,30,0.98);border:1px solid rgba(255,255,255,0.2);border-radius:16px;padding:24px;">
         <div class="flex justify-between items-center" style="margin-bottom:18px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:12px;">
           <div id="edit-profile-modal-title" style="color:var(--ink);font-size:17px;font-weight:700;" class="font-display">Edit Personal Profile</div>
@@ -963,7 +963,7 @@ function renderEditModal(p) {
 
 function renderReportInaccuracyModal(p) {
   return `
-    <div class="modal-backdrop" id="report-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="report-inaccuracy-modal-title" style="position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:999;display:flex;align-items:center;justify-content:center;padding:16px;">
+    <div class="modal-backdrop open" id="report-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="report-inaccuracy-modal-title" style="position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:999;display:flex;align-items:center;justify-content:center;padding:16px;">
       <div class="z-card card-elevated" style="width:100%;max-width:520px;background:rgba(18,22,30,0.98);border:1px solid rgba(255,255,255,0.2);border-radius:16px;padding:24px;">
         <div class="flex justify-between items-center" style="margin-bottom:16px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:12px;">
           <div id="report-inaccuracy-modal-title" style="color:var(--ink);font-size:16px;font-weight:700;" class="font-display">Report Incorrect Information</div>
@@ -1008,7 +1008,7 @@ function renderDiagnosticsModal(p) {
   const sec = p.securitySummary || {};
 
   return `
-    <div class="modal-backdrop" id="diag-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="diagnostics-modal-title" style="position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:999;display:flex;align-items:center;justify-content:center;padding:16px;">
+    <div class="modal-backdrop open" id="diag-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="diagnostics-modal-title" style="position:fixed;inset:0;background:rgba(0,0,0,0.75);z-index:999;display:flex;align-items:center;justify-content:center;padding:16px;">
       <div class="z-card card-elevated" style="width:100%;max-width:480px;background:rgba(18,22,30,0.98);border:1px solid rgba(255,255,255,0.2);border-radius:16px;padding:24px;">
         <div class="flex justify-between items-center" style="margin-bottom:16px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:12px;">
           <div id="diagnostics-modal-title" style="color:var(--ink);font-size:16px;font-weight:700;" class="font-display">Profile Diagnostics</div>

@@ -109,6 +109,9 @@ On the Render service page, click the **Environment** tab. Add each variable bel
 | `JWT_ACCESS_SECRET` | 32+ random characters | **[Yes]** |
 | `QR_SIGNING_SECRET` | 32+ random characters | **[Yes]** |
 | `MFA_ENCRYPTION_KEY` | Exactly 64 hex characters (0-9, a-f) | **[Yes]** |
+| `PUBLIC_APP_ORIGIN` | `https://zamorin-cafe-erp.vercel.app` (used in café QR codes) | No |
+| `CAFE_ACCESS_PIN_ENCRYPTION_KEY` | (optional) 64 hex characters. Derived from `MFA_ENCRYPTION_KEY` when unset | **[Yes]** |
+| `CAFE_ACCESS_PIN_LOOKUP_PEPPER` | (optional) 32+ random characters. Derived from `MFA_ENCRYPTION_KEY` when unset | **[Yes]** |
 | `INITIAL_MASTER_EMAIL` | `master@zamorincafe.com` | **[Yes]** |
 | `INITIAL_MASTER_PASSWORD` | Strong password, 15+ characters | **[Yes]** |
 | `CLOUDINARY_CLOUD_NAME` | (optional) | **[Yes]** |

@@ -419,12 +419,15 @@ function registerStatutoryCafeCode({ organisationId, gstin, cafeId, statutoryCaf
   };
 }
 
+// Groups the bill numbers of cafés without a GST number. It is never printed.
+const UNREGISTERED_SERIES_KEY = 'UNREGISTERED';
+
 /**
  * Resolves and validates a compact cafe code for statutory GST invoice serial numbering.
  * If gstin is provided, guarantees collision protection across branches under that GSTIN.
  */
-function resolveCompactCafeCode(cafeId, explicitCafeCode = null, gstin = '32AAACZ1234K1Z5') {
-  const gstinClean = String(gstin || '32AAACZ1234K1Z5').trim().toUpperCase();
+function resolveCompactCafeCode(cafeId, explicitCafeCode = null, gstin = UNREGISTERED_SERIES_KEY) {
+  const gstinClean = String(gstin || UNREGISTERED_SERIES_KEY).trim().toUpperCase();
 
   if (explicitCafeCode) {
     const code = String(explicitCafeCode).trim().toUpperCase();
@@ -512,7 +515,7 @@ function calculateSeriesCapacity({ statutorySeriesCode = null, statutoryCafeCode
  *  - Changing active series configuration after invoices have been issued is rejected.
  */
 function validateStatutorySeriesConfig({
-  gstin = '32AAACZ1234K1Z5',
+  gstin = UNREGISTERED_SERIES_KEY,
   cafeId,
   statutoryCafeCode,
   seriesName,
@@ -636,14 +639,14 @@ function validateStatutorySeriesConfig({
 async function allocateInvoiceNumber({
   organisationId,
   cafeId,
-  gstin = '32AAACZ1234K1Z5',
+  gstin = UNREGISTERED_SERIES_KEY,
   cafeCode = null,
   financialYear,
   seriesName = null,
   seriesPrefix = null,
   statutorySeriesCode = null,
 }) {
-  const gstinClean = String(gstin || '32AAACZ1234K1Z5').trim().toUpperCase();
+  const gstinClean = String(gstin || UNREGISTERED_SERIES_KEY).trim().toUpperCase();
   const fyShort = formatShortFinancialYear(financialYear);
   const resolvedCafeCode = resolveCompactCafeCode(cafeId, cafeCode, gstinClean);
 
@@ -946,15 +949,21 @@ async function generateStatutoryTaxInvoice({
     supplyType,
   });
 
+  // A tax invoice can be issued only under the seller's real GST number.
+  const supplierGstin = String(supplierDetails.gstin || '').toUpperCase().trim();
+  if (!supplierGstin) {
+    throw new ApiError(400, 'SELLER_GSTIN_REQUIRED', 'Add the café GST number before issuing a tax invoice.');
+  }
+
   // Default supplier details if not provided
   const fullSupplier = {
     legalName: supplierDetails.legalName || 'Zamorin Hospitality Pvt Ltd',
     tradeName: supplierDetails.tradeName || 'Zamorin Café',
-    gstin: (supplierDetails.gstin || '32AABCT1332L1ZV').toUpperCase().trim(),
+    gstin: supplierGstin,
     address: supplierDetails.address || 'Beach Road, Kozhikode, Kerala — 673001',
     stateCode: supplierDetails.stateCode || '32',
     stateName: supplierDetails.stateName || 'Kerala',
-    pan: supplierDetails.pan || 'AABCT1332L',
+    pan: supplierDetails.pan || supplierGstin.slice(2, 12),
   };
 
   // Allocate sequential number scoped to GSTIN
@@ -1639,7 +1648,10 @@ async function submitEInvoiceToGsp({ eInvoicePayload, gspConfig = {} }) {
     throw new ApiError(400, 'INVALID_EINVOICE_PAYLOAD', 'Valid E-Invoice payload is required for submission.');
   }
 
-  const gstin = eInvoicePayload.SellerDtls?.Gstin || '32AAACZ1234K1Z5';
+  const gstin = eInvoicePayload.SellerDtls?.Gstin;
+  if (!gstin) {
+    throw new ApiError(400, 'SELLER_GSTIN_REQUIRED', 'The seller GST number is required for E-Invoice submission.');
+  }
   const docNo = eInvoicePayload.DocDtls.No;
   const isLive = Boolean(gspConfig.apiUrl && gspConfig.authToken);
 

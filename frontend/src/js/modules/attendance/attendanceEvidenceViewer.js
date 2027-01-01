@@ -53,7 +53,7 @@ export async function openAttendanceEvidenceViewer({ attendanceId, initialType =
   }
 
   modalMount.innerHTML = `
-    <div class="modal-backdrop" id="evidence-viewer-backdrop" style="position:fixed;inset:0;background:rgba(12,11,10,0.85);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);">
+    <div class="modal-backdrop open" id="evidence-viewer-backdrop" style="position:fixed;inset:0;background:rgba(12,11,10,0.85);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);">
       <div class="modal-card z-card" style="width:680px;max-width:96vw;max-height:92vh;overflow-y:auto;background:var(--surface-raised, #242220);border:1px solid var(--border-subtle, #3d3935);box-shadow:var(--shadow-2xl);border-radius:12px;padding:24px;color:var(--ink, #ede8e1);">
         <div style="display:flex;align-items:center;justify-content:center;padding:48px 0;">
           <div class="za-spinner" style="width:36px;height:36px;border:3px solid rgba(177,125,56,0.2);border-top-color:var(--primary, #b17d38);border-radius:50%;animation:spin 0.8s linear infinite;"></div>
@@ -96,7 +96,7 @@ export async function openAttendanceEvidenceViewer({ attendanceId, initialType =
       const evidence = isCheckIn ? data.checkIn : data.checkOut;
 
       modalMount.innerHTML = `
-        <div class="modal-backdrop" id="evidence-viewer-backdrop" style="position:fixed;inset:0;background:rgba(12,11,10,0.85);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);">
+        <div class="modal-backdrop open" id="evidence-viewer-backdrop" style="position:fixed;inset:0;background:rgba(12,11,10,0.85);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);">
           <div class="modal-card z-card" style="width:680px;max-width:96vw;max-height:92vh;overflow-y:auto;background:var(--surface-raised, #242220);border:1px solid var(--border-subtle, #3d3935);box-shadow:var(--shadow-2xl);border-radius:12px;padding:24px;color:var(--ink, #ede8e1);">
             
             <!-- Header -->
@@ -243,7 +243,7 @@ export async function openAttendanceEvidenceViewer({ attendanceId, initialType =
     render();
   } catch (err) {
     modalMount.innerHTML = `
-      <div class="modal-backdrop" style="position:fixed;inset:0;background:rgba(12,11,10,0.85);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;">
+      <div class="modal-backdrop open" style="position:fixed;inset:0;background:rgba(12,11,10,0.85);z-index:10000;display:flex;align-items:center;justify-content:center;padding:16px;">
         <div class="modal-card z-card" style="width:440px;background:var(--surface-raised, #242220);padding:24px;border-radius:12px;border:1px solid var(--border-subtle);text-align:center;">
           <h3 style="color:var(--coral-400, #f87171);margin-top:0;">Failed to Load Evidence</h3>
           <p style="font-size:13px;color:var(--muted);">${escHtml(err.message || 'Evidence record could not be retrieved.')}</p>

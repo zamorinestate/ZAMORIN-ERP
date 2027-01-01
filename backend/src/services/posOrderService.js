@@ -40,9 +40,12 @@ const {
   ROUNDING_POLICY_VERSION,
 } = require('./gstTaxService');
 const { PosReconciliationService } = require('./posReconciliationService');
+const mongoose = require('mongoose');
 const crypto = require('node:crypto');
 const { ApiError } = require('../utils/ApiError');
+const { resolveCafeGstin, resolveCafeFssai } = require('../utils/cafeTaxIdentity');
 const auditService = require('./auditService');
+const { verifySupervisorPin } = require('./supervisorApprovalService');
 const {
   compileThermalReceipt,
   generateFallbackHtmlReceipt,
@@ -145,6 +148,15 @@ function getIstBusinessDate(date = new Date(), cutoffHour = 4) {
   }
 }
 
+/** Payment QR text for the café's own UPI ID, or '' when the café has none. */
+function buildCafeUpiString(cafeInfo, billData) {
+  const upiId = String(cafeInfo?.upiId || '').trim();
+  if (!upiId) return '';
+  const payee = encodeURIComponent(cafeInfo.brandName || 'Zamorin Cafe');
+  const amount = ((billData.totalPaisa || 0) / 100).toFixed(2);
+  return `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${payee}&am=${amount}&cu=INR&tr=${encodeURIComponent(billData.billId || '')}`;
+}
+
 class PosOrderService {
   /**
    * Benchmark A013, A026: Calculate cart pricing with complimentary add-on zeroing and biller discount ceilings.
@@ -223,6 +235,7 @@ class PosOrderService {
     tipPercentage = 0,
     tipCalculationBase = 'PRE_TAX_SUBTOTAL',
     tipPaisa = null,
+    chargesGst = true,
   } = {}) {
     const rawItems = lineItems && lineItems.length > 0 ? lineItems : (items || []);
     if (!Array.isArray(rawItems) || rawItems.length === 0) {
@@ -279,7 +292,11 @@ class PosOrderService {
       lineItemsDiscountSum += itemDiscount;
 
       const lineTaxablePaisa = Math.max(0, lineSubtotalPaisa - itemDiscount);
-      const taxRatePercent = typeof item.taxRatePercent === 'number' ? item.taxRatePercent : 5;
+      // A café without a GST number may not charge GST. Liquor VAT is a separate tax.
+      const isStateVat = item.taxClassification === 'STATE_VAT';
+      const taxRatePercent = !chargesGst && !isStateVat
+        ? 0
+        : (typeof item.taxRatePercent === 'number' ? item.taxRatePercent : 5);
 
       let cgstPaisa = 0;
       let sgstPaisa = 0;
@@ -315,7 +332,7 @@ class PosOrderService {
         pizzaConfig: item.pizzaConfig || (item.isHalfAndHalf ? { isHalfAndHalf: true, halfA: item.halfA, halfB: item.halfB, crust: item.crust } : null),
         liquorClassification: item.liquorClassification || null,
         taxRatePercent,
-        taxClassification: item.taxClassification || 'GST_5',
+        taxClassification: !chargesGst && !isStateVat ? 'EXEMPT' : (item.taxClassification || 'GST_5'),
         isOpenItem: Boolean(item.isOpenItem),
         kitchenStation: item.kitchenStation || 'KITCHEN',
         discountPaisa: itemDiscount,
@@ -483,21 +500,29 @@ class PosOrderService {
     });
   }
 
+  /** The café whose GST number applies, or null when it cannot be read. */
+  static async loadTaxCafe(organisationId, cafeId) {
+    if (!organisationId || !cafeId || mongoose.connection.readyState !== 1) return null;
+    return Cafe.findOne({ organisationId, cafeId }).select('name registrations').lean();
+  }
+
   static async previewReceipt(orderPayload = {}, authContext = {}, cafeContext = null) {
     this.validateOrderPayload(orderPayload);
     const previewLineItems = await this.enrichLineItemsForPreview(orderPayload, authContext);
     orderPayload = { ...orderPayload, lineItems: previewLineItems };
+    const previewCafe = await this.loadTaxCafe(authContext.organisationId, orderPayload.cafeId);
     const totals = this.calculateTotals({
       lineItems: orderPayload.lineItems,
       discountPaisa: orderPayload.discountPaisa || 0,
       isInterState: Boolean(orderPayload.isInterState),
+      chargesGst: !previewCafe || Boolean(resolveCafeGstin(previewCafe)),
     });
 
     const cafeInfo = cafeContext || {
-      brandName: 'Zamorin Café',
+      brandName: previewCafe?.name || 'Zamorin Café',
       legalName: 'Zamorin Hospitality Private Limited',
-      gstin: '29AABCT1332L1ZV',
-      fssai: '11223344556677',
+      gstin: resolveCafeGstin(previewCafe),
+      fssai: resolveCafeFssai(previewCafe),
       address: 'Koramangala, Bengaluru - 560095',
       phone: '+91 80 2555 1234',
     };
@@ -527,7 +552,7 @@ class PosOrderService {
       roundOff: (totals.roundOffPaisa || 0) / 100,
       grandTotal: totals.totalPaisa / 100,
       paymentMethod: orderPayload.paymentMethod || 'CASH',
-      upiQrString: orderPayload.upiQrString || `upi://pay?pa=zamorincafe@icici&pn=Zamorin%20Cafe&am=${(totals.totalPaisa / 100).toFixed(2)}&cu=INR`,
+      upiQrString: orderPayload.upiQrString || '',
     };
 
     const htmlReceipt = generateFallbackHtmlReceipt(previewData, cafeInfo);
@@ -994,19 +1019,38 @@ class PosOrderService {
 
     const effectiveServiceMode = String(orderPayload.serviceMode || orderPayload.orderType || 'QUICK_SALE').trim().toUpperCase();
 
+    // A manager approves with their own PIN. It is checked only when something needs approval.
+    let approvedBy = null;
+    const requireSupervisor = async (approvalAction, code, message) => {
+      if (authContext.role === 'MASTER' || approvedBy) return;
+      const pin = orderPayload.supervisorPin ||
+        orderPayload.supervisorApproval?.supervisorPasscode ||
+        orderPayload.supervisorApproval?.pin;
+      if (!pin) throw new ApiError(403, code, message);
+      approvedBy = await verifySupervisorPin({
+        auth: { ...authContext, organisationId: orgId },
+        cafeId,
+        pin,
+        action: approvalAction,
+      });
+    };
+
+    const openItemPricePaisa = (li) =>
+      Math.round(Number(li.unitPricePaisa ?? (li.price != null ? li.price * 100 : 0)));
+    if (orderPayload.lineItems.some((li) => li.isOpenItem && openItemPricePaisa(li) > 500000)) {
+      await requireSupervisor(
+        'HIGH_VALUE_OPEN_ITEM',
+        'OPEN_ITEM_SUPERVISOR_REQUIRED',
+        'Open items priced above ₹5,000 require supervisor approval.'
+      );
+    }
+
     // Enrich and strictly validate line items with server authority
     const enrichedItems = orderPayload.lineItems.map((li, idx) => {
       // A041: Open-price & custom item handling
       if (li.isOpenItem) {
         const openName = String(li.name || li.itemNameSnapshot || 'Custom Item').trim();
-        const openPricePaisa = Math.round(Number(li.unitPricePaisa ?? (li.price != null ? li.price * 100 : 0)));
-        if (openPricePaisa > 500000 && authContext.role !== 'MASTER') {
-          const hasSupervisor = orderPayload.supervisorApproval?.supervisorUserId &&
-            (orderPayload.supervisorApproval?.supervisorPasscode || orderPayload.supervisorApproval?.pin);
-          if (!hasSupervisor) {
-            throw new ApiError(403, 'OPEN_ITEM_SUPERVISOR_REQUIRED', 'Open items priced above ₹5,000 require supervisor approval.');
-          }
-        }
+        const openPricePaisa = openItemPricePaisa(li);
         return {
           ...li,
           isOpenItem: true,
@@ -1196,6 +1240,7 @@ class PosOrderService {
 
     // 3. Calculate Totals (F074, F075: Pre-Tax vs Post-Tax Tip Base)
     const effectiveTipBase = orderPayload.tipCalculationBase || cafeDoc?.tipCalculationBase || 'PRE_TAX_SUBTOTAL';
+    const sellerGstin = resolveCafeGstin(cafeDoc);
     const totals = this.calculateTotals({
       lineItems: enrichedItems,
       discountPaisa: orderPayload.discountPaisa || 0,
@@ -1203,16 +1248,18 @@ class PosOrderService {
       tipPercentage: orderPayload.tipPercentage || 0,
       tipCalculationBase: effectiveTipBase,
       tipPaisa: orderPayload.tipPaisa,
+      chargesGst: !cafeDoc || Boolean(sellerGstin),
     });
 
     // Benchmark A013 & F076: Tiered Custom Discount Caps Based on User Seniority
     if (totals.discountPaisa > 0 && totals.subtotalPaisa > 0) {
       const discountPercent = (totals.discountPaisa / totals.subtotalPaisa) * 100;
-      const billerGroup = orderPayload.billerGroup || authContext.billerGroup || 'JUNIOR_CASHIER';
-      let configuredCeiling = Number(orderPayload.discountCeilingPercent || 10);
+      // The ceiling comes from the signed-in account, never from the request body.
+      const billerGroup = authContext.billerGroup || null;
+      let configuredCeiling = 10;
       let ceilingAmountPaisa = Infinity;
 
-      if (orderPayload.billerGroup) {
+      if (billerGroup) {
         if (billerGroup === 'JUNIOR_CASHIER') {
           configuredCeiling = 5;
           ceilingAmountPaisa = 15000; // ₹150 max cap
@@ -1226,16 +1273,13 @@ class PosOrderService {
       }
 
       const isCapped = discountPercent > configuredCeiling || totals.discountPaisa > ceilingAmountPaisa;
-      if (isCapped && authContext.role !== 'MASTER') {
-        const hasSupervisor = orderPayload.supervisorApproval?.supervisorUserId &&
-          (orderPayload.supervisorApproval?.supervisorPasscode || orderPayload.supervisorApproval?.pin);
-        if (!hasSupervisor) {
-          throw new ApiError(
-            403,
-            'DISCOUNT_CEILING_EXCEEDED',
-            `Manual discount of ${discountPercent.toFixed(1)}% (₹${(totals.discountPaisa / 100).toFixed(2)}) exceeds the authorized ceiling of ${configuredCeiling}% / ₹${(ceilingAmountPaisa / 100).toFixed(2)}. Supervisor approval required.`
-          );
-        }
+      if (isCapped) {
+        const amountLimit = Number.isFinite(ceilingAmountPaisa) ? ` / ₹${(ceilingAmountPaisa / 100).toFixed(2)}` : '';
+        await requireSupervisor(
+          'DISCOUNT_ABOVE_CEILING',
+          'DISCOUNT_CEILING_EXCEEDED',
+          `Manual discount of ${discountPercent.toFixed(1)}% (₹${(totals.discountPaisa / 100).toFixed(2)}) exceeds the authorized ceiling of ${configuredCeiling}%${amountLimit}. Supervisor approval required.`
+        );
       }
     }
 
@@ -1253,16 +1297,12 @@ class PosOrderService {
     }
 
     // A012: Preconfigured Charge Edit Restriction
-    if (orderPayload.customCharges?.isModified === true && authContext.role !== 'MASTER') {
-      const hasSupervisor = orderPayload.supervisorApproval?.supervisorUserId &&
-        (orderPayload.supervisorApproval?.supervisorPasscode || orderPayload.supervisorApproval?.pin);
-      if (!hasSupervisor) {
-        throw new ApiError(
-          403,
-          'CHARGE_EDIT_RESTRICTED',
-          'Preconfigured packaging/delivery charge modification requires supervisor approval.'
-        );
-      }
+    if (orderPayload.customCharges?.isModified === true) {
+      await requireSupervisor(
+        'CHARGE_EDIT',
+        'CHARGE_EDIT_RESTRICTED',
+        'Preconfigured packaging/delivery charge modification requires supervisor approval.'
+      );
     }
 
     // Stale Cart Protection: Material price change check
@@ -1298,6 +1338,7 @@ class PosOrderService {
       const invoiceAlloc = await allocateInvoiceNumber({
         organisationId: orgId,
         cafeId,
+        gstin: sellerGstin || undefined,
         financialYear: orderPayload.financialYear || '2026-27',
         statutorySeriesCode: 'P',
         seriesPrefix: 'P',
@@ -1470,6 +1511,7 @@ class PosOrderService {
         tableToken: String(orderPayload.tableToken || '').trim(),
         customerName: String(orderPayload.customerName || '').trim(),
         customerPhone: String(orderPayload.customerPhone || '').trim(),
+        gstRegistrationNumber: sellerGstin,
         b2bCustomerGstin: normalizeId(orderPayload.b2bCustomerGstin || ''),
         b2bCustomerLegalName: String(orderPayload.b2bCustomerLegalName || '').trim(),
         registerId: orderPayload.registerId || 'REG-01',
@@ -1516,8 +1558,8 @@ class PosOrderService {
         reviewReason: orderPayload.reviewReason || options.reviewReason || null,
         reviewId: orderPayload.reviewId || options.reviewId || null,
         parentSplitBillId: orderPayload.parentSplitBillId || null,
-        supervisorAuthorized: Boolean(orderPayload.supervisorApproval?.supervisorUserId),
-        supervisorUserId: orderPayload.supervisorApproval?.supervisorUserId || null,
+        supervisorAuthorized: Boolean(approvedBy),
+        supervisorUserId: approvedBy?.userId || null,
         jurisdiction: orderPayload.jurisdiction || 'IN_GST',
         vatPaisa: orderPayload.vatPaisa || totals.vatPaisa || 0,
         vatRegistrationNumber: orderPayload.vatRegistrationNumber || '',
@@ -1934,8 +1976,9 @@ class PosOrderService {
           cafeInfo = {
             brandName: cafeObj.name || 'ZAMORIN CAFE',
             legalName: cafeObj.legalName || 'Zamorin Hospitality Private Limited',
-            gstin: cafeObj.gstin || '29AABCT1332L1ZV',
-            fssai: cafeObj.fssaiLicenseNumber || cafeObj.fssai || '11223344556677',
+            gstin: billData.gstRegistrationNumber || resolveCafeGstin(cafeObj),
+            fssai: resolveCafeFssai(cafeObj),
+            upiId: cafeObj.finance?.banking?.upiId || cafeObj.upiId || '',
             address: cafeObj.address?.line1 ? `${cafeObj.address.line1}, ${cafeObj.address.city || ''} - ${cafeObj.address.pincode || ''}` : 'Koramangala, Bengaluru',
             phone: cafeObj.contactPhone || '+91 80 2555 1234',
           };
@@ -1949,8 +1992,8 @@ class PosOrderService {
       cafeInfo = {
         brandName: 'ZAMORIN CAFE',
         legalName: 'Zamorin Hospitality Private Limited',
-        gstin: '29AABCT1332L1ZV',
-        fssai: '11223344556677',
+        gstin: billData.gstRegistrationNumber || '',
+        fssai: '',
         address: 'Koramangala, Bengaluru - 560095',
         phone: '+91 80 2555 1234',
       };
@@ -1985,7 +2028,7 @@ class PosOrderService {
       reprintCount: options.reprintCount || (billData.reprints ? billData.reprints.length : 0),
       isVoid: billData.status === 'VOIDED',
       triggerDrawerKick: billData.paymentMethod === 'CASH' || (billData.tenders && billData.tenders.some((t) => t.paymentMethod === 'CASH')),
-      upiQrString: billData.upiPaymentIntent?.upiString || `upi://pay?pa=zamorin@icici&pn=Zamorin%20Cafe&am=${((billData.totalPaisa || 0) / 100).toFixed(2)}&tr=${billData.billId}`,
+      upiQrString: billData.upiPaymentIntent?.upiString || buildCafeUpiString(cafeInfo, billData),
     };
 
     const terminalConfig = options.terminalConfig || {

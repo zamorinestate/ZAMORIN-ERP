@@ -13,6 +13,7 @@
 
 const { Bill } = require('../models/Bill');
 const { Cafe } = require('../models/Cafe');
+const { resolveCafeGstin } = require('../utils/cafeTaxIdentity');
 const { generateTaxInvoicePdf } = require('../utils/exportGenerators');
 
 function escapeHtml(str) {
@@ -67,7 +68,7 @@ async function resolveBillAndBranding(invoiceNum) {
   const branding = {
     legalName: cafe?.legalName || cafe?.name || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.',
     tradeName: cafe?.tradeName || cafe?.name || 'Zamorin Café',
-    gstin: cafe?.gstin || bill.sellerGstin || '32AABCT1332L1ZV',
+    gstin: resolveCafeGstin(cafe) || bill.gstRegistrationNumber || '',
     address: cafe?.address?.line1
       ? `${cafe.address.line1}, ${cafe.address.city || ''} - ${cafe.address.pincode || ''}`
       : '123, Koramangala 5th Block, Bengaluru, Karnataka — 560095',
@@ -238,7 +239,7 @@ function renderSoftCopyHtmlPage(bill, branding, currentUrl) {
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
             <span style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;background:#e0f2fe;color:#0062ea;font-weight:900;font-size:9.5px;">W</span>
-            <span style="font-weight:600;color:#000000;">GSTIN: ${escapeHtml(branding.gstin)} | contact@zamorincafe.com</span>
+            <span style="font-weight:600;color:#000000;">${branding.gstin ? `GSTIN: ${escapeHtml(branding.gstin)} | ` : ''}contact@zamorincafe.com</span>
           </div>
         </div>
       </div>

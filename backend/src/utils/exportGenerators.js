@@ -221,7 +221,7 @@ function generateXlsx({ sheetName = 'Report', reportTitle = 'Export', columns = 
   }
   metadataRows.push(
     { property: 'Company Legal Name', value: branding.legalName || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.' },
-    { property: 'Company GSTIN', value: branding.gstin || '32AAACZ1234K1Z5' },
+    { property: 'Company GSTIN', value: branding.gstin || 'Not configured' },
     { property: 'Export Date & Time (UTC)', value: new Date().toISOString() },
     { property: 'Period Scope', value: branding.period || 'All Active Dates' },
     { property: 'Data Classification', value: 'CONFIDENTIAL CORPORATE REPORT' },
@@ -532,7 +532,7 @@ class PdfDocumentBuilder {
     const finalRunId = runId || generateStandardRunId();
     const dateStr = new Date().toISOString().slice(0, 10);
     const headerLegalName = this.legalName || 'Organisation legal name not configured';
-    const resolvedGstin = this.gstin || '32AABCT1332L1ZV';
+    const resolvedGstin = this.gstin || '';
 
     // Guarantee Sl. No. as first visual column
     const hasSl = columns.some(c => {
@@ -606,7 +606,7 @@ class PdfDocumentBuilder {
     streamOps += `BT\n/F1 7.2 Tf\n0.3 0.35 0.45 rg\n1 0 0 1 36 693 Tm\n(Koramangala 5th Block, Bengaluru, KA - 560095) Tj\nET\n`;
 
     streamOps += `BT\n/F2 7.5 Tf\n0.0 0.384 0.918 rg\n1 0 0 1 25 681 Tm\n(W) Tj\nET\n`;
-    streamOps += `BT\n/F1 7.2 Tf\n0.3 0.35 0.45 rg\n1 0 0 1 36 681 Tm\n(GSTIN: ${this.escapeText(resolvedGstin)} | reports@zamorincafe.com) Tj\nET\n`;
+    streamOps += `BT\n/F1 7.2 Tf\n0.3 0.35 0.45 rg\n1 0 0 1 36 681 Tm\n(${resolvedGstin ? `GSTIN: ${this.escapeText(resolvedGstin)} | ` : ''}reports@zamorincafe.com) Tj\nET\n`;
 
     streamOps += `BT\n/F2 7.5 Tf\n0.0 0.384 0.918 rg\n1 0 0 1 25 669 Tm\n(P) Tj\nET\n`;
     streamOps += `BT\n/F1 7.2 Tf\n0.3 0.35 0.45 rg\n1 0 0 1 36 669 Tm\n(+91 80 4123 4567, +91 98765 43210) Tj\nET\n`;
@@ -815,13 +815,13 @@ function generateTaxInvoicePdf(bill, cafeBranding = {}) {
   const timeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   const cafeName = cafeBranding.legalName || bill.cafeName || 'Zamorin Café';
   const legalName = cafeBranding.legalName || 'Zamorin Coffee Roasters Pvt Ltd';
-  const gstin = cafeBranding.gstin || bill.sellerGstin || '32AABCT1332L1ZV';
+  const gstin = cafeBranding.gstin || bill.sellerGstin || bill.gstRegistrationNumber || '';
   const address = cafeBranding.address || 'Koramangala, Bengaluru, Karnataka — 560095';
   const customerName = bill.customerName || (bill.tableNumber ? `Guest (${bill.tableNumber})` : 'Johnson Doe');
   const paymentMethod = bill.paymentMethod || 'UPI';
 
   const subtotal = bill.subtotalPaisa ? bill.subtotalPaisa / 100 : (bill.totalPaisa ? bill.totalPaisa / 100 : 0);
-  const gst = bill.taxPaisa ? bill.taxPaisa / 100 : Math.round(subtotal * 0.05);
+  const gst = bill.taxPaisa != null ? bill.taxPaisa / 100 : (gstin ? Math.round(subtotal * 0.05) : 0);
   const discount = bill.discountPaisa ? bill.discountPaisa / 100 : 0;
   const grandTotal = bill.totalPaisa ? bill.totalPaisa / 100 : Math.max(0, subtotal + gst - discount);
 
@@ -891,7 +891,7 @@ function generateTaxInvoicePdf(bill, cafeBranding = {}) {
   streamOps += `BT\n/F1 8 Tf\n0 0 0 rg\n1 0 0 1 38 712 Tm\n(${escapePdf(address)}) Tj\nET\n`;
 
   streamOps += `BT\n/F2 8.5 Tf\n0.0 0.384 0.918 rg\n1 0 0 1 25 699 Tm\n(W) Tj\nET\n`;
-  streamOps += `BT\n/F1 8 Tf\n0 0 0 rg\n1 0 0 1 38 699 Tm\n(GSTIN: ${escapePdf(gstin)} | contact@zamorincafe.com) Tj\nET\n`;
+  streamOps += `BT\n/F1 8 Tf\n0 0 0 rg\n1 0 0 1 38 699 Tm\n(${gstin ? `GSTIN: ${escapePdf(gstin)} | ` : ''}contact@zamorincafe.com) Tj\nET\n`;
 
   streamOps += `BT\n/F2 8.5 Tf\n0.0 0.384 0.918 rg\n1 0 0 1 25 686 Tm\n(P) Tj\nET\n`;
   streamOps += `BT\n/F1 8 Tf\n0 0 0 rg\n1 0 0 1 38 686 Tm\n(+91 80 4123 4567, +91 98765 43210) Tj\nET\n`;

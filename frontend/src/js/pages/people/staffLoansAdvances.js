@@ -780,7 +780,7 @@ function openRequestLoanModal(onSuccess) {
 
   const modal = document.createElement("div");
   modal.id = "req-loan-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
   modal.innerHTML = `
@@ -877,7 +877,7 @@ function openRequestAdvanceModal(onSuccess) {
 
   const modal = document.createElement("div");
   modal.id = "req-advance-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
   modal.innerHTML = `
@@ -957,7 +957,7 @@ function openLoanReceiptModal(item) {
 
   const modal = document.createElement("div");
   modal.id = "loan-receipt-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1060; padding:16px;";
 
   modal.innerHTML = `
@@ -997,7 +997,7 @@ function openLoan360Modal(loanId) {
 
   const modal = document.createElement("div");
   modal.id = "loan-360-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
   modal.innerHTML = `
@@ -1063,7 +1063,7 @@ function openSettlementModal(loanId) {
 
   const modal = document.createElement("div");
   modal.id = "settle-quote-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
   modal.innerHTML = `
@@ -1140,7 +1140,7 @@ function openDefermentModal(loanId, onDone) {
 
   const modal = document.createElement("div");
   modal.id = "deferment-modal";
-  modal.className = "modal-backdrop flex items-center justify-center";
+  modal.className = "modal-backdrop open flex items-center justify-center";
   modal.style.cssText = "position:fixed; inset:0; background:rgba(0,0,0,0.75); z-index:1050; padding:16px;";
 
   modal.innerHTML = `

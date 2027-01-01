@@ -23,7 +23,7 @@ async function getCompanyConfig({ cafeId = null, sensitivityLevel = 'INTERNAL' }
 const COMPANY_CONFIG = {
   legalName: 'Zamorin Estate Pvt. Ltd.',
   tradingName: 'Zamorin Café',
-  gstin: '29AABCZ1234M1Z5',
+  gstin: '',
   cin: 'U55101KA2024PTC189201',
   regAddress: 'Koramangala, Bengaluru, Karnataka — 560095',
   contact: '+91 80 4123 9876 · corporate@zamorin.cafe',
@@ -90,7 +90,7 @@ class ZurfService {
 
     const safeTitle = reportTitle || 'Executive Report';
     const safeLegalName = branding.legalName || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.';
-    const safeGstin = branding.gstin || '29AABCT1332L1ZV';
+    const safeGstin = branding.gstin || '';
     const safeCin = branding.cin || 'U55101KA2024PTC189201';
     const safeAddress = branding.regAddress || '123, Koramangala 5th Block, Bengaluru, KA — 560095';
 
@@ -408,7 +408,7 @@ class ZurfService {
           <div class="zurf-logo-wrap">${branding.logoSvg || ''}</div>
           <div class="zurf-legal-name">${safeLegalName}</div>
           <div class="zurf-address-bar">${safeAddress}</div>
-          <div class="zurf-gstin-bar">GSTIN: <span style="color:#090d16;">${safeGstin}</span> · CIN: ${safeCin}</div>
+          <div class="zurf-gstin-bar">${safeGstin ? `GSTIN: <span style="color:#090d16;">${safeGstin}</span> · ` : ''}CIN: ${safeCin}</div>
         </div>
 
         <div class="zurf-control-box">

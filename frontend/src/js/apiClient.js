@@ -903,6 +903,7 @@ const NON_REFRESHABLE_AUTH_PATHS = new Set([
   "/auth/mfa/setup",
   "/auth/mfa/confirm",
   "/auth/mfa/verify",
+  "/auth/mfa/enroll/confirm",
   "/auth/password/change",
   "/auth/step-up",
   "/auth/passkeys/authenticate/options",

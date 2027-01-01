@@ -80,6 +80,7 @@ const {
 const {
   ApiError,
 } = require('../utils/ApiError');
+const { CompanyIdentityService } = require('../services/companyIdentityService');
 
 const {
   recordRequestAudit,
@@ -1639,6 +1640,7 @@ const getSupplyContinuity = asyncHandler(async (request, response) => {
 // ── 11. ZURF v1 Compliance PDF Export ───────────────────────────────────────
 
 const getVendorZurfPdf = asyncHandler(async (request, response) => {
+  const companyBranding = await CompanyIdentityService.resolveExportBranding({ organisationId: request.auth.organisationId });
   const runId = `RUN-ZURF-VND-${Date.now().toString(36).toUpperCase()}`;
   const now = new Date().toISOString();
 
@@ -1656,8 +1658,8 @@ const getVendorZurfPdf = asyncHandler(async (request, response) => {
       generatedByUserId: request.auth.userId,
       organisation: {
         legalName: 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.',
-        gstin: '29AABCT1332L1ZV',
-        pan: 'AABCT1332L',
+        gstin: companyBranding.gstin,
+        pan: companyBranding.pan,
       },
       summary: {
         totalSuppliers: (vendors || []).length,
