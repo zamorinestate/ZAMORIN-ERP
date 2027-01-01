@@ -22,6 +22,7 @@ import { skeleton, showToast, confirmAction } from "../../components.js";
 import { apiGet, apiPost } from "../../apiClient.js";
 import { navigate } from "../../router.js";
 import { state } from "../../state.js";
+import { askText } from "../../utils/dialogs.js";
 import { icon } from "../../icons.js";
 import { openCafeCreateModal } from "../terminal/cafeCreateModal.js";
 import { openCafeAccessManagementModal } from "../terminal/cafeAccessManagementModal.js";
@@ -713,9 +714,9 @@ async function loadDashboardData(isBackground = false) {
         const actRes = await apiGet('/analytics/action-needed');
         const actData = actRes?.data || actRes;
         if (actData) {
-          const hsnEl = container.querySelector('#occ-compliance-missing-hsn-count');
-          const ecomEl = container.querySelector('#occ-compliance-gross-ecom-sales');
-          const tdsEl = container.querySelector('#occ-compliance-tds-liability');
+          const hsnEl = contentEl.querySelector('#occ-compliance-missing-hsn-count');
+          const ecomEl = contentEl.querySelector('#occ-compliance-gross-ecom-sales');
+          const tdsEl = contentEl.querySelector('#occ-compliance-tds-liability');
           if (hsnEl) {
             const count = actData.missingTaxOrHsnCount || 0;
             hsnEl.textContent = `${count} Items`;

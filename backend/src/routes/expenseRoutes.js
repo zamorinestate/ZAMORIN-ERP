@@ -15,6 +15,7 @@ const {
   submitExpense,
   decideExpense,
   recordMissingReceipt,
+  attachExpenseReceipt,
   matchCorporateCard,
   liquidateAdvance,
   markExpensePaid,
@@ -23,6 +24,7 @@ const {
   getExpenseSummary,
   listExpenseRequests,
   createExpenseRequest,
+  decideExpenseRequest,
   listExpensePolicies,
   createExpensePolicy,
   listCorporateCardTransactions,
@@ -65,6 +67,12 @@ router.post(
   '/requests',
   authorize('EXPENSE:WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }),
   createExpenseRequest
+);
+
+router.post(
+  '/requests/:requestId/decision',
+  authorize('EXPENSE:DECIDE', { allowedRoles: ['MASTER', 'OWNER'] }),
+  decideExpenseRequest
 );
 
 // Policies
@@ -151,6 +159,12 @@ router.post(
   '/:expenseId/missing-receipt',
   authorize('EXPENSE:WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }),
   recordMissingReceipt
+);
+
+router.post(
+  '/:expenseId/receipt',
+  authorize('EXPENSE:WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }),
+  attachExpenseReceipt
 );
 
 router.post(

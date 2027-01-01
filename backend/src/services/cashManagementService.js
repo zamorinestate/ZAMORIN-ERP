@@ -26,6 +26,7 @@ const { SequenceCounter } = require('../models/SequenceCounter');
 const { executeTransactionWithRetry } = require('../utils/transactionHelper');
 const { ApiError } = require('../utils/ApiError');
 const auditService = require('./auditService');
+const { nextCashTransactionId } = require('./cashLedgerService');
 
 function getIstBusinessDate(date = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -226,7 +227,7 @@ async function recordCashDrop({
 
     // Record internal custody transfer transaction
     try {
-      const ctSeqId = `CT-${getIstBusinessDate().replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const ctSeqId = await nextCashTransactionId(orgId, getIstBusinessDate(), session);
       const cashTx = new CashTransaction({
         cashTransactionId: ctSeqId,
         organisationId: orgId,
@@ -510,7 +511,7 @@ async function recordBankDeposit({
 
     // Record treasury custody cash movement
     try {
-      const ctSeqId = `CT-${businessDate.replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+      const ctSeqId = await nextCashTransactionId(orgId, businessDate, session);
       const cashTx = new CashTransaction({
         cashTransactionId: ctSeqId,
         organisationId: orgId,

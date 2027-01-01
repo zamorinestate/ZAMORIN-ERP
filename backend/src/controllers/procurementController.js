@@ -82,6 +82,7 @@ const {
 const {
   ThreeWayMatchService,
 } = require('../services/threeWayMatchService');
+const { ProcurementDispatchJob } = require('../models/ProcurementDispatchJob');
 const { ProcurementApprovalService } = require('../services/procurementApprovalService');
 const SupplierPriceVarianceService = require('../services/supplierPriceVarianceService');
 

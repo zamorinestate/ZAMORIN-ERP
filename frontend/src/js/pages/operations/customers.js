@@ -782,7 +782,7 @@ function openRegisterCustomerModal(root) {
 }
 
 // Modal: Customer 360 Detail
-function openCustomer360Modal(cust) {
+function openCustomer360Modal(cust, root) {
   const content = `
     <div style="max-width:640px; margin:0 auto; padding:10px 0;">
       <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:16px; border-bottom:1px solid var(--border-subtle); padding-bottom:12px;">
@@ -832,6 +832,8 @@ function openCustomer360Modal(cust) {
     openCustomerWalletModal(cust, root);
   });
 }
+
+const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 async function openCustomerWalletModal(cust, root) {
   let walletData = null;

@@ -8,7 +8,7 @@ import { askText } from "../../utils/dialogs.js";
 //     no void authority, fixed device context)
 // =============================================================================
 import { apiGet, apiPost } from "../../apiClient.js";
-import { showToast, openModal, closeModal, confirmAction } from "../../components.js";
+import { showToast, openModal, closeModal, confirmAction, openApplicationLockModal } from "../../components.js";
 import { state } from "../../state.js";
 import { ROLES } from "../../navigation.js";
 import { generateInvoicePdf } from "../../utils/invoicePdfGenerator.js";
@@ -1650,6 +1650,8 @@ function wirePOSEventListeners(root) {
     searchInput.addEventListener("keydown", async (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
+        const code = searchInput.value.trim();
+        if (!code) return;
         // Benchmark A019, A020, A034: Billing header search for KOT#, Advance slip#, or Bill barcode
         if (/^(KOT|ADV|BILL|ZAM)/i.test(code)) {
           try {
@@ -2491,7 +2493,7 @@ function openPartnerVoucherModal(root) {
       const code = document.querySelector("#voucher-code-input")?.value?.trim();
       if (!code) {
         showToast("Please enter customer voucher code.", "warning");
-        return;
+        return false;
       }
       const sub = cart.reduce((acc, l) => acc + (l.item?.price || 0) * l.qty, 0);
       discountPaisa = Math.round(sub * 0.15 * 100);
@@ -2542,31 +2544,18 @@ function openHardwareDiagnosticsModal(root) {
   });
 }
 
-function lockTerminalScreen(root) {
-  openModal({
-    title: "🔒 Terminal Locked — Cashier Inactive (A009)",
-    maxWidth: "380px",
-    body: `
-      <div style="display:flex;flex-direction:column;gap:12px;text-align:center;padding:8px;">
-        <div style="font-size:36px;">🛡️</div>
-        <div style="font-size:13px;color:var(--muted);">Terminal locked due to cashier inactivity or lock command. Active cart ticket is preserved safely in memory.</div>
-        <div>
-          <label style="display:block;font-weight:700;margin-bottom:4px;font-size:12px;text-align:left;">Cashier PIN to Unlock *</label>
-          <input type="password" id="pos-unlock-pin" class="z-input" placeholder="Enter PIN" style="text-align:center;font-size:18px;letter-spacing:6px;font-weight:800;" />
-        </div>
-      </div>
-    `,
-    saveLabel: "Unlock Terminal",
-    onSave: () => {
-      const pin = document.querySelector("#pos-unlock-pin")?.value?.trim();
-      if (!pin) {
-        showToast("Enter your cashier PIN to resume.", "warning");
-        return;
-      }
-      closeModal();
-      showToast("Terminal unlocked. Active ticket resumed.", "mint");
-    },
-  });
+async function lockTerminalScreen() {
+  try {
+    const res = await apiGet("/auth/app-pin/status");
+    if (!res?.data?.appPinEnabled) {
+      showToast("Set your 6-digit app PIN in Settings first. The till needs it to unlock.", "warning");
+      return;
+    }
+  } catch (err) {
+    showToast(err.message || "The till could not be locked.", "error");
+    return;
+  }
+  openApplicationLockModal();
 }
 
 function addLineToCart(product, modifiers, notes, qty = 1) {
@@ -2833,7 +2822,7 @@ function openSplitPaymentModal(root, posAction = "SAVE_AND_PRINT") {
 
       if (cAmt + uAmt < grandTotal) {
         showToast(`Allocated ₹${cAmt + uAmt} is less than bill total ₹${grandTotal}`, "error");
-        return;
+        return false;
       }
 
       const tenders = [];
@@ -3540,6 +3529,7 @@ function openRefundModal(order, root) {
         refreshPOSView(root);
       } catch (err) {
         showToast(err.message || "Failed to process refund", "error");
+        return false;
       }
     },
   });
@@ -4195,7 +4185,7 @@ function openSplitBillModal(bill, root) {
             });
             if (!bevLines.length || !foodLines.length) {
               showToast("Cart needs both Food and Beverage items to split by category.", "warning");
-              return;
+              return false;
             }
             existingHeld.unshift({
               id: `HOLD-FOOD-${Date.now()}`,
@@ -4228,7 +4218,7 @@ function openSplitBillModal(bill, root) {
             });
             if (!shareALines.length || !shareBLines.length) {
               showToast("Both Bill A and Bill B must contain at least 1 item line.", "warning");
-              return;
+              return false;
             }
             existingHeld.unshift({
               id: `HOLD-SHAREB-${Date.now()}`,
@@ -4292,7 +4282,7 @@ function openSplitBillModal(bill, root) {
 
           if (!splitAItems.length || !splitBItems.length) {
             showToast("Both Bill A and Bill B must have at least 1 item line.", "error");
-            return;
+            return false;
           }
 
           await apiPost("/pos/orders/split-items", {
@@ -4310,6 +4300,7 @@ function openSplitBillModal(bill, root) {
         }
       } catch (err) {
         showToast(err.message || "Split bill failed", "error");
+        return false;
       }
     },
   });
@@ -4534,7 +4525,7 @@ function openQuickEnrolModal(root) {
       const email = document.querySelector("#quick-cust-email")?.value?.trim();
       if (!name || !phone) {
         showToast("Name and mobile number are required.", "error");
-        return;
+        return false;
       }
       try {
         const res = await apiPost("/customers", { name, phone, email });
@@ -4548,6 +4539,7 @@ function openQuickEnrolModal(root) {
         }
       } catch (err) {
         showToast(err.message || "Failed to enrol member", "error");
+        return false;
       }
     },
   });
@@ -4585,7 +4577,7 @@ function openCustomerOtpModal(customer, root) {
       const otpVal = document.querySelector("#pos-customer-otp-input")?.value?.trim();
       if (!challengeId || !otpVal) {
         showToast("Please request and enter the 6-digit OTP.", "error");
-        return;
+        return false;
       }
       try {
         const res = await apiPost("/customers/otp/verify", {
@@ -4605,6 +4597,7 @@ function openCustomerOtpModal(customer, root) {
         }
       } catch (err) {
         showToast(err.message || "OTP verification failed", "error");
+        return false;
       }
     },
   });
@@ -4930,7 +4923,7 @@ function openShiftTableModal(root) {
       const reason = document.querySelector("#shift-reason-select")?.value || "Guest requested change";
       if (!toTableId) {
         showToast("Please choose a destination table.", "error");
-        return;
+        return false;
       }
       try {
         const res = await apiPost("/pos/tables/shift", {
@@ -4950,6 +4943,7 @@ function openShiftTableModal(root) {
         refreshPOSView(root);
       } catch (err) {
         showToast(err.message || "Failed to shift table", "error");
+        return false;
       }
     },
   });
@@ -5005,7 +4999,7 @@ function openMergeTableModal(root) {
       const selectedSources = Array.from(document.querySelectorAll(".merge-source-table-cb:checked")).map((cb) => cb.value);
       if (!selectedSources.length) {
         showToast("Select at least one source table to merge.", "error");
-        return;
+        return false;
       }
       try {
         const res = await apiPost("/pos/tables/merge", {
@@ -5019,6 +5013,7 @@ function openMergeTableModal(root) {
         refreshPOSView(root);
       } catch (err) {
         showToast(err.message || "Failed to merge tables", "error");
+        return false;
       }
     },
   });
@@ -5072,6 +5067,7 @@ function openRegisterModal(root) {
           refreshPOSView(root);
         } catch (err) {
           showToast(err.message || "Failed to close register", "error");
+          return false;
         }
       } else {
         const floatVal = Number(document.querySelector("#opening-float-input")?.value) || 0;
@@ -5093,6 +5089,7 @@ function openRegisterModal(root) {
           refreshPOSView(root);
         } catch (err) {
           showToast(err.message || "Failed to open register", "error");
+          return false;
         }
       }
     },

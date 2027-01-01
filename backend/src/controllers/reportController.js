@@ -18,6 +18,8 @@ const { QualityChecklist } = require('../models/QualityChecklist');
 const { PayrollRun } = require('../models/PayrollRun');
 const { Payslip } = require('../models/Payslip');
 const { RegisterSession } = require('../models/RegisterSession');
+const { KdsTicket } = require('../models/KdsTicket');
+const { Recipe } = require('../models/Recipe');
 const { MetricsService, METRICS_DICTIONARY } = require('../services/metricsService');
 const { ZurfService, COMPANY_CONFIG, getCompanyConfig, sanitizeCsvCell } = require('../services/zurfService');
 const { calculateCogs, deriveFinanceCogsBlock } = require('../services/cogsService');
@@ -1962,6 +1964,8 @@ const runSensitivityAnalysis = asyncHandler(async (request, response) => {
 // ─── 18. POST /api/v1/reports/export ──────────────────────────────────────────
 
 const generateZurfExport = asyncHandler(async (request, response) => {
+  // Results kept for the notes printed under the PDF.
+  const exportSources = {};
   const { reportId, format: rawFormat = 'PDF', scope, period, classification = 'INTERNAL' } = request.body || {};
   const user = request.auth?.name || 'Primary Master';
   const format = String(rawFormat || 'PDF').trim().toUpperCase();
@@ -2171,6 +2175,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
       dateFrom: dateFilters.dateFrom,
       dateTo: dateFilters.dateTo,
     });
+    exportSources.menu = menuResult;
 
     const engRows = (menuResult.engineering?.items || []).map(i => ({
       itemName: i.itemName,
@@ -2409,6 +2414,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
       dateFrom: dateFilters.dateFrom,
       dateTo: dateFilters.dateTo,
     });
+    exportSources.procurement = procResult;
 
     kpiCards[0] = { label: 'Ordered Commitment', value: '₹' + Math.round(procResult.spendSummary.totalPoCommitments).toLocaleString('en-IN') };
     kpiCards[1] = { label: 'Received Value', value: '₹' + Math.round(procResult.spendSummary.grnReceivedValue).toLocaleString('en-IN') };
@@ -2807,6 +2813,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
     const att = wfResult.attendance || {};
     const ot = wfResult.overtime || {};
     const pay = wfResult.payroll || {};
+    exportSources.payroll = pay;
     const prod = wfResult.productivity || {};
 
     if (reportId === 'workforce-overview') {
@@ -3638,12 +3645,12 @@ const generateZurfExport = asyncHandler(async (request, response) => {
       reportId === 'whatif-scenario-studio'
     ) {
       exportNotes = `${notes} Actuality State: ${reportId === 'whatif-scenario-studio' ? 'SIMULATED' : 'FORECAST'}. Projections derived from documented statistical models with walk-forward rolling-origin backtests. COGS and EBITDA are strictly UNAVAILABLE. Actual != Forecast != Simulated.`;
-    } else if (reportId === 'menu-engineering' && typeof menuResult !== 'undefined' && menuResult?.theoreticalCostingNotice) {
-      exportNotes = `${notes} ${menuResult.theoreticalCostingNotice}`;
+    } else if (reportId === 'menu-engineering' && exportSources.menu?.theoreticalCostingNotice) {
+      exportNotes = `${notes} ${exportSources.menu.theoreticalCostingNotice}`;
     } else if (reportId === 'inventory-valuation') {
       exportNotes = `${notes} Cost Basis: Operational Standard Unit Cost (remainingQuantity × unitCostPaisa). Actual accounting COGS is UNAVAILABLE.`;
     } else if (reportId === 'procurement-spend' || reportId === 'vendor-performance-intelligence') {
-      const qA = procResult.vendorIntelligence?.qualityAnalytics || {};
+      const qA = exportSources.procurement?.vendorIntelligence?.qualityAnalytics || {};
       const tempNotice = qA.temperatureFailureAvailability && qA.temperatureFailureAvailability !== 'COMPLETE'
         ? ` Dock Temperature Compliance is ${qA.temperatureFailureAvailability} (${qA.evaluatedTemperatureCount || 0}/${qA.temperatureRecordedCount || 0} evaluated; Historical rule coverage: ${qA.temporalApplicability || 'UNAVAILABLE'}).`
         : '';
@@ -3653,6 +3660,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
     } else if (reportId === 'cash-book-variance') {
       exportNotes = `${notes} Report Title: Operational Cash Movement Report. Physical register session declarations and posted cash transactions. Bank balance and gateway settlements are UNAVAILABLE.`;
     } else if (reportId === 'workforce-overview' || reportId === 'attendance-exceptions' || reportId === 'payroll-summary') {
+      const pay = exportSources.payroll || {};
       const roleNotice = pay.byRoleAvailability === 'PARTIAL_SOURCE'
         ? ` Historical Payroll-by-Role is PARTIAL_SOURCE (${pay.missingRoleSnapshotCount || 0} payslips missing job-title snapshots).`
         : (pay.byRoleAvailability === 'UNAVAILABLE'

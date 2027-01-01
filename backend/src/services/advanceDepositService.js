@@ -24,6 +24,7 @@ const { executeTransactionWithRetry } = require('../utils/transactionHelper');
 const { ApiError } = require('../utils/ApiError');
 const { roundToPaisa, TAX_RULE_VERSION } = require('./gstTaxService');
 const auditService = require('./auditService');
+const { nextCashTransactionId, recordCashOut } = require('./cashLedgerService');
 
 function getIstBusinessDate(date = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -432,7 +433,7 @@ async function recordAdvanceDeposit({
 
       // Record in CashTransaction ledger
       try {
-        const ctSeqId = `CT-${businessDate.replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+        const ctSeqId = await nextCashTransactionId(orgId, businessDate, session);
         const cashTx = new CashTransaction({
           cashTransactionId: ctSeqId,
           organisationId: orgId,
@@ -710,32 +711,21 @@ async function refundAdvanceAtomic({
     }
     await updatedDeposit.save(session ? { session } : {});
 
-    // If refunded in CASH, decrease expectedCashPaisa in active session
+    // A cash refund leaves the till: write it to the Cash Book and the open register
     if (paymentMethod === 'CASH') {
-      let regSession = null;
-      if (registerSessionId) {
-        regSession = await (session
-          ? RegisterSession.findOne({ registerSessionId, status: 'OPEN' }).session(session)
-          : RegisterSession.findOne({ registerSessionId, status: 'OPEN' }));
-      } else {
-        regSession = await (session
-          ? RegisterSession.findOne({ organisationId: orgId, cafeId: deposit.cafeId, status: 'OPEN' }).session(session)
-          : RegisterSession.findOne({ organisationId: orgId, cafeId: deposit.cafeId, status: 'OPEN' }));
-      }
-
-      if (regSession) {
-        regSession.expectedCashPaisa = Math.max(0, (regSession.expectedCashPaisa || 0) - refundAmount);
-        regSession.cashEvents = regSession.cashEvents || [];
-        regSession.cashEvents.push({
-          eventType: 'ADVANCE_REFUND',
-          amountPaisa: refundAmount,
-          reason: `Advance Refund ${depId} (${refundVoucherSeq})`,
-          actorId: authContext.userId || 'SYSTEM',
-          reference: depId,
-          timestamp: new Date(),
-        });
-        await regSession.save(session ? { session } : {});
-      }
+      await recordCashOut({
+        organisationId: orgId,
+        cafeId: deposit.cafeId,
+        amountPaisa: refundAmount,
+        category: 'ADVANCE_REFUND',
+        description: `Advance Refund ${depId} (${refundVoucherSeq})`,
+        referenceType: 'ADVANCE_REFUND',
+        referenceId: refundVoucherSeq,
+        userId: authContext.userId,
+        registerEventType: 'ADVANCE_REFUND',
+        registerSessionId: registerSessionId || null,
+        session,
+      });
     }
 
     if (authContext && authContext.userId) {

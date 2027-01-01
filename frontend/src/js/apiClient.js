@@ -613,6 +613,8 @@ export function mapErrorToUserMessage(code, status, fallbackMessage) {
       return "The export could not be generated. Please retry.";
     case "PAYLOAD_TOO_LARGE":
       return "The uploaded file or payload exceeds the allowed size limit.";
+    case "SCANNER_UNAVAILABLE":
+      return "File uploads are not set up yet, because no virus scanner is connected. Everything else was kept.";
     case "VALIDATION_ERROR":
     case "INVALID_FORMAT":
       return safeFallback || "Please check your input values and try again.";

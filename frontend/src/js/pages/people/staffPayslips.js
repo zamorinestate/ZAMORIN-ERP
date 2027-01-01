@@ -1,4 +1,5 @@
 // PAGE: My Payslips (SCR-015) — Comprehensive 364-Stage Employee Payroll Self-Service, Statutory Form V Wage Slips, Form No. 130 Tax Documents, Retroactive Difference Engine & Financial Integrity Platform
+import { state as appState } from "../../state.js";
 import {
   ApiClientError,
   apiGet,
@@ -643,7 +644,7 @@ function renderFormVTab(payslips) {
         <div class="z-card" style="padding:14px;">
           <div style="color:#38bdf8;font-size:11px;font-weight:700;text-transform:uppercase;margin-bottom:8px;">Establishment & Workman</div>
           ${detailRow("Establishment", "Zamorin Speciality Coffee & Kitchens Pvt Ltd")}
-          ${detailRow("Outlet / Branch", p.cafeId ? `${p.cafeName || p.cafeId} (${p.cafeId})` : (state.currentCafeId || "Assigned Outlet"))}
+          ${detailRow("Outlet / Branch", p.cafeId ? `${p.cafeName || p.cafeId} (${p.cafeId})` : (appState.currentCafeId || "Assigned Outlet"))}
           ${detailRow("Workman Name", p.employeeName, { strong: true })}
           ${detailRow("Employee ID / Token", p.employeeUserId)}
           ${detailRow("Designation", p.jobTitle || "Barista")}

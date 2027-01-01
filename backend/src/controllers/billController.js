@@ -66,6 +66,7 @@ const {
 const auditService = require('../services/auditService');
 const recordRequestAudit = (opts) => auditService.recordRequestAudit(opts);
 const refundService = require('../services/refundService');
+const { cashPaidOnBill, recordCashOut } = require('../services/cashLedgerService');
 const { verifySupervisorPin, consumeVoidOtp } = require('../services/supervisorApprovalService');
 const PosOrderService = require('../services/posOrderService');
 
@@ -752,6 +753,7 @@ const createBill = asyncHandler(async (request, response) => {
         session.totalSalesPaisa += totalPaisa;
         if (payMethod === 'CASH') {
           session.totalCashSalesPaisa += totalPaisa;
+          session.expectedCashPaisa = (session.expectedCashPaisa || 0) + totalPaisa;
           session.cashEvents.push({
             eventType: 'CASH_SALE',
             amountPaisa: totalPaisa,
@@ -975,6 +977,24 @@ const voidBill = asyncHandler(async (request, response) => {
   bill.voidedAt = new Date();
 
   await bill.save();
+
+  // Cash handed back for a paid bill leaves the till. Anything already refunded in cash is left out.
+  if (prevStatus !== 'OPEN' && prevStatus !== 'HELD') {
+    const alreadyRefunded = (bill.refunds || [])
+      .filter((r) => String(r.tender || '').toUpperCase() === 'CASH')
+      .reduce((sum, r) => sum + (r.amountPaisa || 0), 0);
+    await recordCashOut({
+      organisationId: bill.organisationId,
+      cafeId: bill.cafeId,
+      amountPaisa: cashPaidOnBill(bill) - alreadyRefunded,
+      category: 'POS_VOID',
+      description: `Voided bill ${bill.invoiceNumber || bill.billId}: ${reasonText}`.slice(0, 500),
+      referenceType: 'BILL_VOID',
+      referenceId: bill.billId,
+      userId: request.auth.userId,
+      registerEventType: 'CASH_REFUND',
+    });
+  }
 
   // Physical Inventory Governance:
   // Separate pre-fulfilment cancellation, post-fulfilment void, physical return, and wastage.
@@ -1673,6 +1693,21 @@ const openRegisterSession = asyncHandler(async (request, response) => {
       throw new ApiError(400, 'CAFE_ID_REQUIRED', 'cafeId is required.');
     }
     assertCafeAccess(request, cafeId);
+  }
+
+  const cleanRegisterId = normalizeId(registerId) || 'REG-01';
+  const alreadyOpen = await RegisterSession.findOne({
+    organisationId: request.auth.organisationId,
+    cafeId,
+    registerId: cleanRegisterId,
+    status: 'OPEN',
+  }).lean();
+  if (alreadyOpen) {
+    throw new ApiError(
+      409,
+      'REGISTER_ALREADY_OPEN',
+      `Register ${cleanRegisterId} is already open (${alreadyOpen.registerSessionId}). Close it before opening it again.`
+    );
   }
 
   const businessDate = getIstBusinessDate();

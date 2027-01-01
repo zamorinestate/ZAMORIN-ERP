@@ -1494,7 +1494,7 @@ function openBulkIngredientSubstitutionModal(wrap) {
 
       if (!fromIngredientId || !toIngredientId || !toIngredientName) {
         showToast("Please provide all required ingredient fields.", "warning");
-        return;
+        return false;
       }
 
       try {
@@ -1509,6 +1509,7 @@ function openBulkIngredientSubstitutionModal(wrap) {
         renderRecipesTab(wrap);
       } catch (err) {
         showToast(err.message || "Failed to execute substitution.", "error");
+        return false;
       }
     },
   });

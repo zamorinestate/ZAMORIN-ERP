@@ -4,6 +4,7 @@ const { asyncHandler } = require('../utils/asyncHandler');
 const { ApiError } = require('../utils/ApiError');
 const hardwareBridgeService = require('../services/hardwareBridgeService');
 const { HardwareTerminal } = require('../models/HardwareTerminal');
+const { Cafe } = require('../models/Cafe');
 const { RetailScaleAndPrepLabelService } = require('../services/retailScaleAndPrepLabelService');
 const { CustomLabelField, LABEL_FIELD_TYPES } = require('../models/CustomLabelField');
 const { BiometricFingerprintAdapter } = require('../services/hardwareAdapters/BiometricFingerprintAdapter');

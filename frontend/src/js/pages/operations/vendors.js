@@ -3,10 +3,12 @@
 // =============================================================================
 
 import { apiGet, apiPost, apiPatch, apiDelete } from "../../apiClient.js";
-import { showToast, openModal, confirmAction, renderFileUploadZone, wireFileUploadZone, openUniversalDocumentModal, skeleton } from "../../components.js";
+import { showToast, openModal, closeModal, confirmAction, renderFileUploadZone, wireFileUploadZone, openUniversalDocumentModal, skeleton } from "../../components.js";
 import { state } from "../../state.js";
 import { ROLES } from "../../navigation.js";
 import { navigate } from "../../router.js";
+
+const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 let currentActiveTab = "DIRECTORY";
 let liveVendors = null;
@@ -2665,6 +2667,7 @@ export function wireVendors(container, subroute) {
             }
           } catch (err) {
             showToast(err.message || "Failed to archive payment type.", "error");
+            return false;
           }
         },
       });

@@ -15,9 +15,12 @@ const { ExpenseRequest } = require('../models/ExpenseRequest');
 const { ExpensePolicy } = require('../models/ExpensePolicy');
 const { CorporateCardTransaction } = require('../models/CorporateCardTransaction');
 const { OperationalAdvance } = require('../models/OperationalAdvance');
+const { User } = require('../models/User');
+const { BusinessDocument } = require('../models/BusinessDocument');
 const { SequenceCounter } = require('../models/SequenceCounter');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { ApiError } = require('../utils/ApiError');
+const { recordCashOut, reverseCashOut } = require('../services/cashLedgerService');
 const { resolveEffectiveCafeScope, assertResourceCafeOwnership } = require('../utils/cafeScope');
 
 function normalizeIdentifier(value) {
@@ -31,6 +34,16 @@ function getIstBusinessDate(date = new Date()) {
     month: '2-digit',
     day: '2-digit',
   }).format(date);
+}
+
+function nextYearlyId(organisationId, prefix, minimumDigits = 4) {
+  const year = getIstBusinessDate().slice(0, 4);
+  return SequenceCounter.generateId({
+    organisationId,
+    sequenceKey: `${prefix}_${year}`,
+    prefix: `${prefix}-${year}`,
+    minimumDigits,
+  });
 }
 
 function ensureCafeAccess(request, cafeId) {
@@ -49,6 +62,38 @@ function ensureCafeAccess(request, cafeId) {
     }
     return;
   }
+}
+
+// Cash and petty cash are already spent when the expense is submitted, so the
+// Cash Book gets the entry then. Only cash from the till changes the register.
+const CASH_SOURCES = ['CASH', 'PETTY_CASH'];
+
+async function postExpenseCash(expense, userId) {
+  if (!CASH_SOURCES.includes(expense.paymentSource)) return;
+  await recordCashOut({
+    organisationId: expense.organisationId,
+    cafeId: expense.cafeId,
+    amountPaisa: expense.totalPaisa,
+    category: expense.paymentSource === 'PETTY_CASH' ? 'PETTY_CASH_EXPENSE' : 'CASH_EXPENSE',
+    description: `Expense ${expense.expenseId}: ${expense.vendorName || expense.description}`.slice(0, 500),
+    referenceType: 'EXPENSE',
+    referenceId: expense.expenseId,
+    userId,
+    adjustRegister: expense.paymentSource === 'CASH',
+  });
+}
+
+async function undoExpenseCash(expense, userId, reason) {
+  if (!CASH_SOURCES.includes(expense.paymentSource)) return;
+  await reverseCashOut({
+    organisationId: expense.organisationId,
+    category: expense.paymentSource === 'PETTY_CASH' ? 'PETTY_CASH_EXPENSE' : 'CASH_EXPENSE',
+    referenceType: 'EXPENSE',
+    referenceId: expense.expenseId,
+    userId,
+    reason,
+    adjustRegister: expense.paymentSource === 'CASH',
+  });
 }
 
 // 1. Overview & Actionable Control Strip
@@ -299,10 +344,10 @@ const createExpense = asyncHandler(async (request, response) => {
   const totalPaisa = amountPaisa + Number(taxPaisa);
 
   // Evidence hashes
-  const processedEvidence = (evidence || []).map((ev, idx) => ({
+  const processedEvidence = (evidence || []).filter((ev) => ev && (ev.documentId || ev.fileUrl)).map((ev, idx) => ({
     documentId: ev.documentId || `DOC-EXP-${idx + 1}`,
     documentType: ev.documentType || 'RECEIPT',
-    fileUrl: ev.fileUrl || '/receipts/default.pdf',
+    fileUrl: ev.fileUrl || `/api/v1/documents/${ev.documentId}`,
     fileHash: ev.fileHash || crypto.createHash('sha256').update(ev.fileUrl || `${expenseId}-${idx}`).digest('hex'),
     fileName: ev.fileName || 'Receipt.pdf',
     uploadedBy: userId,
@@ -349,6 +394,8 @@ const createExpense = asyncHandler(async (request, response) => {
     submittedBy: isDraft ? null : userId,
     createdBy: userId,
   });
+
+  if (!isDraft) await postExpenseCash(expense, userId);
 
   return response.status(201).json({
     message: isDraft ? 'Expense draft saved.' : 'Expense recorded and submitted for approval.',
@@ -430,6 +477,7 @@ const submitExpense = asyncHandler(async (request, response) => {
   expense.submittedBy = userId;
   expense.updatedBy = userId;
   await expense.save();
+  await postExpenseCash(expense, userId);
 
   return response.status(200).json({
     message: 'Expense submitted for approval.',
@@ -491,9 +539,13 @@ const decideExpense = asyncHandler(async (request, response) => {
   expense.decisionReason = reason;
   expense.updatedBy = userId;
   await expense.save();
+  if (decision !== 'APPROVE') {
+    await undoExpenseCash(expense, userId, reason || `Expense ${decision === 'RETURN' ? 'returned' : 'rejected'}`);
+  }
 
+  const outcome = { APPROVE: 'approved', RETURN: 'returned', REJECT: 'rejected' }[decision];
   return response.status(200).json({
-    message: `Expense ${decision.toLowerCase()}d successfully.`,
+    message: `Expense ${outcome} successfully.`,
     expense,
   });
 });
@@ -536,6 +588,42 @@ const recordMissingReceipt = asyncHandler(async (request, response) => {
     message: isWaiver ? 'Missing receipt waiver approved.' : 'Missing receipt declared.',
     expense,
   });
+});
+
+// Link an uploaded receipt to its expense
+const attachExpenseReceipt = asyncHandler(async (request, response) => {
+  const { organisationId, userId } = request.auth;
+  const { expenseId } = request.params;
+  const documentId = String(request.body?.documentId || '').trim();
+
+  const expense = await Expense.findOne({ organisationId, expenseId });
+  if (!expense) {
+    throw new ApiError(404, 'EXPENSE_NOT_FOUND', 'The requested expense does not exist.');
+  }
+  ensureCafeAccess(request, expense.cafeId);
+
+  const document = documentId
+    ? await BusinessDocument.findOne({ organisationId, documentId }).lean()
+    : null;
+  if (!document) {
+    throw new ApiError(404, 'DOCUMENT_NOT_FOUND', 'The uploaded receipt was not found.');
+  }
+
+  if (!expense.evidence.some((item) => item.documentId === documentId)) {
+    expense.evidence.push({
+      documentId,
+      documentType: 'RECEIPT',
+      fileUrl: `/api/v1/documents/${documentId}/download`,
+      fileHash: document.sha256 || document.fileHash || document.checksum || documentId,
+      fileName: document.originalFilename || document.fileName || request.body.fileName || 'Receipt',
+      uploadedBy: userId,
+    });
+  }
+  expense.receiptStatus = 'ATTACHED';
+  expense.updatedBy = userId;
+  await expense.save();
+
+  return response.status(200).json({ message: 'Receipt attached.', expense });
 });
 
 // 9. Match Corporate Card Transaction
@@ -669,6 +757,7 @@ const reverseExpense = asyncHandler(async (request, response) => {
   expense.reversalReason = reason;
   expense.updatedBy = userId;
   await expense.save();
+  await undoExpenseCash(expense, userId, reason || 'Expense reversed');
 
   return response.status(200).json({
     message: 'Expense reversed successfully.',
@@ -771,8 +860,7 @@ const createExpenseRequest = asyncHandler(async (request, response) => {
 
   ensureCafeAccess(request, cafeId);
 
-  const reqCount = await ExpenseRequest.countDocuments({ organisationId });
-  const requestId = `REQ-2026-${String(reqCount + 1).padStart(4, '0')}`;
+  const requestId = await nextYearlyId(organisationId, 'REQ');
 
   const expRequest = await ExpenseRequest.create({
     requestId,
@@ -791,6 +879,42 @@ const createExpenseRequest = asyncHandler(async (request, response) => {
   return response.status(201).json({ message: 'Spend request submitted for approval.', request: expRequest });
 });
 
+const decideExpenseRequest = asyncHandler(async (request, response) => {
+  const { organisationId, userId } = request.auth;
+  const requestId = normalizeIdentifier(request.params.requestId);
+  const { decision, reason = '' } = request.body || {};
+  if (!['APPROVE', 'REJECT'].includes(decision)) {
+    throw new ApiError(400, 'INVALID_DECISION', 'Decision must be APPROVE or REJECT.');
+  }
+  if (decision === 'REJECT' && !String(reason).trim()) {
+    throw new ApiError(400, 'REASON_REQUIRED', 'Please give a reason for rejecting this request.');
+  }
+  const existing = await ExpenseRequest.findOne({ organisationId, requestId }).lean();
+  if (!existing) {
+    throw new ApiError(404, 'REQUEST_NOT_FOUND', 'The spend request was not found.');
+  }
+  ensureCafeAccess(request, existing.cafeId);
+  const updated = await ExpenseRequest.findOneAndUpdate(
+    { _id: existing._id, status: 'SUBMITTED' },
+    {
+      $set: {
+        status: decision === 'APPROVE' ? 'APPROVED' : 'REJECTED',
+        approvedBy: userId,
+        approvedAt: new Date(),
+        notes: String(reason).trim(),
+      },
+    },
+    { returnDocument: 'after', runValidators: true }
+  );
+  if (!updated) {
+    throw new ApiError(409, 'ALREADY_DECIDED', 'This request has already been decided.');
+  }
+  return response.status(200).json({
+    message: `Spend request ${decision === 'APPROVE' ? 'approved' : 'rejected'}.`,
+    request: updated,
+  });
+});
+
 // 15. Expense Policies
 const listExpensePolicies = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
@@ -805,8 +929,7 @@ const createExpensePolicy = asyncHandler(async (request, response) => {
   }
 
   const { policyName, version, receiptThresholdPaisa = 50000, poRequiredThresholdPaisa = 5000000, categoryRules = [], effectiveFrom } = request.body;
-  const count = await ExpensePolicy.countDocuments({ organisationId });
-  const policyId = `POL-EXP-2026-${String(count + 1).padStart(2, '0')}`;
+  const policyId = await nextYearlyId(organisationId, 'POL-EXP', 2);
 
   const policy = await ExpensePolicy.create({
     policyId,
@@ -845,8 +968,18 @@ const createOperationalAdvance = asyncHandler(async (request, response) => {
   }
 
   const { recipientUserId, cafeId, purpose, amount, returnDueDate } = request.body;
-  const count = await OperationalAdvance.countDocuments({ organisationId });
-  const advanceId = `ADV-OP-2026-${String(count + 1).padStart(3, '0')}`;
+  if (!recipientUserId || !cafeId || !purpose || !(Number(amount) > 0) || !returnDueDate) {
+    throw new ApiError(400, 'VALIDATION_FAILED', 'Employee, café, purpose, amount and return date are required.');
+  }
+  ensureCafeAccess(request, cafeId);
+  const recipient = await User.findOne({
+    organisationId,
+    userId: normalizeIdentifier(recipientUserId),
+  }).select('userId').lean();
+  if (!recipient) {
+    throw new ApiError(404, 'EMPLOYEE_NOT_FOUND', 'The employee was not found.');
+  }
+  const advanceId = await nextYearlyId(organisationId, 'ADV-OP');
 
   const advance = await OperationalAdvance.create({
     advanceId,
@@ -871,6 +1004,7 @@ module.exports = {
   submitExpense,
   decideExpense,
   recordMissingReceipt,
+  attachExpenseReceipt,
   matchCorporateCard,
   liquidateAdvance,
   markExpensePaid,
@@ -878,6 +1012,7 @@ module.exports = {
   getExpenseIntegrity,
   listExpenseRequests,
   createExpenseRequest,
+  decideExpenseRequest,
   listExpensePolicies,
   createExpensePolicy,
   listCorporateCardTransactions,

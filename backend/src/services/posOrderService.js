@@ -1711,6 +1711,7 @@ class PosOrderService {
           regSession.orderCount = (regSession.orderCount || 0) + 1;
           regSession.totalSalesPaisa = (regSession.totalSalesPaisa || 0) + totals.totalPaisa;
           if (cashTenderTotalPaisa > 0) {
+            regSession.expectedCashPaisa = (regSession.expectedCashPaisa || 0) + cashTenderTotalPaisa;
             regSession.totalCashSalesPaisa = (regSession.totalCashSalesPaisa || 0) + cashTenderTotalPaisa;
             regSession.cashEvents = regSession.cashEvents || [];
             regSession.cashEvents.push({
@@ -1894,15 +1895,13 @@ class PosOrderService {
           printBufferBase64: printResult.printBufferBase64,
         });
         await pj.save();
-        billDoc.printStatus = 'PRINTED';
-        billDoc.printJobs = billDoc.printJobs || [];
-        billDoc.printJobs.push({
-          printJobId,
-          jobType: 'RECEIPT',
-          status: 'PRINTED',
-          completedAt: new Date(),
-        });
-        await billDoc.save();
+        await Bill.updateOne(
+          { organisationId: orgId, billId },
+          {
+            $set: { printStatus: 'PRINTED' },
+            $push: { printJobs: { printJobId, jobType: 'RECEIPT', status: 'PRINTED', completedAt: new Date() } },
+          }
+        );
       } catch {}
 
       return {
@@ -1935,15 +1934,13 @@ class PosOrderService {
           requestedBy: authContext.userId || 'CASHIER',
         });
         await pj.save();
-        billDoc.printStatus = 'PRINT_FAILED';
-        billDoc.printJobs = billDoc.printJobs || [];
-        billDoc.printJobs.push({
-          printJobId,
-          jobType: 'RECEIPT',
-          status: 'FAILED',
-          failureCode: 'PRINTER_OFFLINE',
-        });
-        await billDoc.save();
+        await Bill.updateOne(
+          { organisationId: orgId, billId },
+          {
+            $set: { printStatus: 'PRINT_FAILED' },
+            $push: { printJobs: { printJobId, jobType: 'RECEIPT', status: 'FAILED', failureCode: 'PRINTER_OFFLINE' } },
+          }
+        );
       } catch {}
 
       return {

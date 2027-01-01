@@ -727,7 +727,7 @@ class DocumentRestoreService {
           correlationId,
           metadata: {
             restoredFromRevision: verification.revisionNumber,
-            newVersionNumber,
+            newVersionNumber: nextVersionNumber,
             sourceGridFsFileId: verification.gridFsFileId.toString(),
             targetGridFsFileId: newTargetGridFsId.toString(),
             sha256: verification.sha256,
