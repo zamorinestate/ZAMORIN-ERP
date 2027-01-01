@@ -12,6 +12,12 @@
 
 require('dotenv').config();
 
+const crypto = require('crypto');
+
+// No shared development password: use the one from .env, or make one for this run.
+const devPassword =
+  process.env.INITIAL_MASTER_PASSWORD || `Dev-${crypto.randomBytes(12).toString('base64url')}-1a!`;
+
 process.env.JWT_ACCESS_SECRET = process.env.JWT_ACCESS_SECRET || 'zamorin_dev_secret_access_key_min_32_characters';
 process.env.MFA_ENCRYPTION_KEY = process.env.MFA_ENCRYPTION_KEY || '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
 process.env.CAFE_ACCESS_HMAC_SECRET = process.env.CAFE_ACCESS_HMAC_SECRET || '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
@@ -19,8 +25,8 @@ process.env.PORT = process.env.PORT || '4000';
 process.env.INITIAL_ORGANISATION_ID = process.env.INITIAL_ORGANISATION_ID || 'ZAMORIN';
 process.env.INITIAL_MASTER_NAME = process.env.INITIAL_MASTER_NAME || 'Zamorin Primary Master';
 process.env.INITIAL_MASTER_EMAIL = process.env.INITIAL_MASTER_EMAIL || 'pradeeshk331@gmail.com';
-process.env.INITIAL_MASTER_PASSWORD = process.env.INITIAL_MASTER_PASSWORD || 'Zamorin@2026Master!';
-process.env.INITIAL_DEMO_PASSWORD = process.env.INITIAL_DEMO_PASSWORD || 'Zamorin@2026Master!';
+process.env.INITIAL_MASTER_PASSWORD = devPassword;
+process.env.INITIAL_DEMO_PASSWORD = process.env.INITIAL_DEMO_PASSWORD || devPassword;
 process.env.INITIAL_OPERATOR_PIN_1 = process.env.INITIAL_OPERATOR_PIN_1 || '847291';
 process.env.INITIAL_OPERATOR_PIN_2 = process.env.INITIAL_OPERATOR_PIN_2 || '847291';
 process.env.SEED_MINIMAL = 'false';
@@ -109,7 +115,6 @@ async function main() {
   // Ensure all users have 6-digit PIN and password configured
   const pin = '847291';
   const pinHash = await bcrypt.hash(pin, 10);
-  const defaultPwdHash = await bcrypt.hash('Zamorin@2026Master!', 10);
 
   await User.updateMany(
     { organisationId: 'ZAMORIN' },
@@ -128,11 +133,12 @@ async function main() {
   console.log('================================================================================');
   console.log('                  ZAMORIN CAFE ERP — DEV READY ACCOUNTS                         ');
   console.log('================================================================================');
-  console.log(' 👑 Primary Master:  pradeeshk331@gmail.com / master@zamorin.cafe');
+  console.log(` 👑 Primary Master:  ${process.env.INITIAL_MASTER_EMAIL}`);
   console.log(' 💼 Owner:           owner@example.com');
   console.log(' ☕ Cafe Ops/Admin:  admin@example.com / rahul.ops@zamorin.cafe');
   console.log(' 🧑‍🍳 Staff:           staff@example.com');
-  console.log(' 🔑 Dev Password:    Zamorin@2026Master! (or admin123)');
+  console.log(` 🔑 Dev Password:    ${devPassword}`);
+  console.log('    (new accounts only; set INITIAL_MASTER_PASSWORD in .env to keep it between runs)');
   console.log(' 🔢 6-Digit App PIN: 847291');
   console.log('================================================================================');
 

