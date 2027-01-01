@@ -8,6 +8,25 @@
    ============================================================================= */
 
 /* Universal Token Bridges & Fallbacks for all 6 Themes */
+:root, [data-theme] {
+  /* Names that pages use but no theme defined, which left popups see-through and labels uncoloured */
+  --bg-surface-1: var(--surface);
+  --background: var(--surface);
+  --surface-muted: var(--surface-sunken);
+  --brand-gold: var(--brand);
+  --primary: var(--brand);
+  --font-heading: var(--font-display);
+  --color-accent-mint: var(--success);
+  --color-accent-coral: var(--danger);
+  --mint: var(--success);
+  --mint-500: var(--success);
+  --mint-600: var(--success);
+  --coral: var(--danger);
+  --amber-500: var(--warning);
+  --amber-700: var(--warning);
+  --lavender-500: var(--info);
+}
+
 html, body {
   min-height: 100%;
   margin: 0;

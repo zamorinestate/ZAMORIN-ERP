@@ -2000,6 +2000,18 @@ const requestStaffCorrection = asyncHandler(async (request, response) => {
     throw new ApiError(400, 'REASON_REQUIRED', 'A mandatory reason for correction is required.');
   }
 
+  const requestedIn = requestedCheckIn ? new Date(requestedCheckIn) : null;
+  const requestedOut = requestedCheckOut ? new Date(requestedCheckOut) : null;
+  if ([requestedIn, requestedOut].some((time) => time && Number.isNaN(time.getTime()))) {
+    throw new ApiError(400, 'INVALID_TIMES', 'Enter valid check-in and check-out times.');
+  }
+  if (requestedIn && requestedOut && requestedOut <= requestedIn) {
+    throw new ApiError(400, 'INVALID_TIMES', 'The check-out time must be after the check-in time.');
+  }
+  if ([requestedIn, requestedOut].some((time) => time && time.getTime() > Date.now() + 60000)) {
+    throw new ApiError(400, 'TIME_IN_FUTURE', 'The time cannot be in the future.');
+  }
+
   let attendance = null;
   const attendanceId = rawAttId ? normalizeIdentifier(rawAttId) : null;
   if (attendanceId) {
@@ -2033,8 +2045,8 @@ const requestStaffCorrection = asyncHandler(async (request, response) => {
     attendanceId: attendance?.attendanceId || null,
     businessDate,
     issueType,
-    requestedCheckInAt: requestedCheckIn ? new Date(requestedCheckIn) : null,
-    requestedCheckOutAt: requestedCheckOut ? new Date(requestedCheckOut) : null,
+    requestedCheckInAt: requestedIn,
+    requestedCheckOutAt: requestedOut,
     requestedBreakMinutes: Number(requestedBreakMinutes) || 0,
     reason: reason.trim(),
     status: 'PENDING',
@@ -2063,6 +2075,17 @@ const requestStaffCorrection = asyncHandler(async (request, response) => {
     data: { correctionRequest },
     correlationId: request.correlationId || null,
   });
+});
+
+// 15a. GET /api/v1/attendance/corrections/mine
+const getMyCorrections = asyncHandler(async (request, response) => {
+  const { organisationId, userId } = request.auth;
+  const requests = await AttendanceCorrectionRequest.find({ organisationId, userId })
+    .sort({ createdAt: -1 })
+    .limit(50)
+    .select('requestId businessDate issueType requestedCheckInAt requestedCheckOutAt reason status createdAt reviewedAt reviewRemarks')
+    .lean();
+  return response.status(200).json({ success: true, data: { requests }, correlationId: request.correlationId || null });
 });
 
 // 15b. GET /api/v1/attendance/corrections/pending
@@ -2165,6 +2188,36 @@ const reviewStaffCorrection = asyncHandler(async (request, response) => {
 
     const businessDate = correctionRequest.businessDate || attendance?.businessDate;
     await ensurePeriodNotLocked(request.auth.organisationId, businessDate);
+
+    if (!attendance) {
+      // A missed check-in has no record to correct yet, so approving it makes one
+      if (!correctionRequest.requestedCheckInAt) {
+        throw new ApiError(409, 'NO_CHECK_IN', 'There is no attendance for that day and the request has no check-in time. Reject it and ask for both times.');
+      }
+      const shift = await resolveEmployeeShiftForDate({
+        organisationId: request.auth.organisationId,
+        userId: correctionRequest.userId,
+        cafeId: correctionRequest.cafeId,
+        businessDate,
+      });
+      attendance = new Attendance({
+        attendanceId: await SequenceCounter.generateId({
+          organisationId: request.auth.organisationId,
+          sequenceKey: 'ATTENDANCE',
+          prefix: `AT-${businessDate.replace(/-/g, '')}`,
+          minimumDigits: 3,
+        }),
+        organisationId: request.auth.organisationId,
+        cafeId: correctionRequest.cafeId,
+        userId: correctionRequest.userId,
+        businessDate,
+        ...scheduleFromShift(businessDate, shift),
+        checkInSource: request.auth.role === 'MASTER' ? 'MASTER' : 'CAFE_ADMIN',
+        checkInRecordedBy: request.auth.userId,
+        createdBy: request.auth.userId,
+        rawTimeEvents: [],
+      });
+    }
 
     if (attendance) {
       if (correctionRequest.requestedCheckInAt) attendance.checkInAt = correctionRequest.requestedCheckInAt;
@@ -2629,6 +2682,7 @@ const uploadPunchSelfie = asyncHandler(async (request, response) => {
     message: 'Selfie uploaded successfully.',
     data: {
       mediaId: privateFile.fileId,
+      fileId: privateFile.fileId,
       sizeBytes: privateFile.sizeBytes,
       mimeType: privateFile.mimeType,
     },
@@ -2871,6 +2925,7 @@ module.exports = {
   previewRecalculation,
   getStaffHistory,
   requestStaffCorrection,
+  getMyCorrections,
   getPendingCorrections,
   reviewStaffCorrection,
   recordStaffAttestation,

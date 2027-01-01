@@ -842,7 +842,7 @@ export function renderMasterDashboard({ roleLabel = "Master Administrator" } = {
             <span style="font-size:18px;">⚖️</span>
             <div>
               <h2 style="font-size:15px;font-weight:700;margin:0;color:var(--ink);">
-                Executive Action-Needed: Statutory GST &amp; Section 194-O TDS Compliance (A090)
+                Executive Action-Needed: Statutory GST &amp; Section 194-O TDS Compliance
               </h2>
               <p style="font-size:11.5px;color:var(--muted);margin:0;">
                 E-Commerce Operator withholding audit, missing HSN/SAC menu items, and statutory withholding liabilities.

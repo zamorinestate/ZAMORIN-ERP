@@ -3308,14 +3308,14 @@ async function renderWorkforceSubtab(root, container) {
         <div class="z-card" style="padding:14px;background:var(--surface-sunken);">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:8px;">
             <div>
-              <h4 style="font-size:13px;font-weight:700;color:var(--ink);margin:0;">Staff Assignee Performance Ledger (A017)</h4>
+              <h4 style="font-size:13px;font-weight:700;color:var(--ink);margin:0;">Staff Assignee Performance Ledger</h4>
               <p style="font-size:11px;color:var(--muted);margin:2px 0 0;">Sales revenue, check volume, and average bill sizes attributed to compulsory/optional order assignees.</p>
             </div>
             <button id="btn-refresh-assignees" class="z-btn z-btn-xs z-btn-primary" type="button" style="font-size:11px;">↻ Refresh Assignees</button>
           </div>
           <div id="assignee-table-box">${skeleton('180px')}</div>
           <div style="margin-top:12px;padding:8px 12px;background:rgba(14,165,233,0.06);border:1px solid rgba(14,165,233,0.2);border-radius:6px;font-size:10.5px;color:var(--primary,#0ea5e9);">
-            ℹ️ <strong>Assignee Guardrail (A017, F213, F253):</strong> Advance orders, table reservations, and Captain QR guest orders are excluded from compulsory cashier assignment.
+            ℹ️ <strong>Assignee Guardrail:</strong> Advance orders, table reservations, and Captain QR guest orders are excluded from compulsory cashier assignment.
           </div>
         </div>
       `;
@@ -3433,7 +3433,7 @@ async function renderWorkforceSubtab(root, container) {
           ['attendance', 'Attendance & Punctuality'],
           ['payroll', 'Payroll & Overtime'],
           ['exceptions', 'Exception Centre'],
-          ['assignees', 'Staff Performance by Assignee (A017)'],
+          ['assignees', 'Staff Performance by Assignee'],
         ].map(([v, label]) => `
           <button data-wf-view="${v}" style="padding:6px 14px;border-radius:20px;border:1px solid var(--line);font-size:12px;font-weight:600;cursor:pointer;
             background:${v === workforceActiveView ? 'var(--primary,#0ea5e9)' : 'var(--surface)'};

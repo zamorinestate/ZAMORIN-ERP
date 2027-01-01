@@ -1099,7 +1099,7 @@ function showCreateAgreementModal() {
         <div style="margin-bottom:18px;">
           <label style="display:flex; align-items:center; gap:8px; font-size:12px; font-weight:700; color:var(--ink); cursor:pointer;">
             <input type="checkbox" id="agr-exclude-addons" style="accent-color:var(--color-accent-amber);" />
-            <span>Exclude Item Add-Ons &amp; Modifiers from Commission Calculation (A049)</span>
+            <span>Exclude Item Add-Ons &amp; Modifiers from Commission Calculation</span>
           </label>
           <span style="font-size:11px; color:var(--muted); display:block; margin-left:24px;">Excludes customer customizations and paid add-ons from revenue share calculation base.</span>
         </div>

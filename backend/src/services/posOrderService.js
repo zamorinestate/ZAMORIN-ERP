@@ -1086,6 +1086,20 @@ class PosOrderService {
       const catalogItem = itemMap[normItemId];
       const offering = offeringMap[normItemId];
 
+      // Food from a table, web or phone order was priced by the server when it was ordered and
+      // may already be eaten, so its price stands and a later "sold out" must not block the bill.
+      if (options.servedOrder) {
+        return {
+          ...li,
+          menuItemId: normItemId,
+          itemNameSnapshot: li.itemNameSnapshot || catalogItem?.name,
+          hsnSacCode: catalogItem?.hsnSacCode || '996331',
+          taxRatePercent: catalogItem?.taxRatePercent ?? li.taxRatePercent ?? 5,
+          taxClassification: catalogItem?.taxClassification || 'GST_5',
+          kitchenStation: catalogItem?.kitchenStation || 'KITCHEN',
+        };
+      }
+
       if (catalogItem) {
         if (catalogItem.status && catalogItem.status !== 'ACTIVE') {
           throw new ApiError(

@@ -453,7 +453,7 @@ function renderTerminalView() {
           <!-- Dine-In / Takeaway / Special Metadata Controls -->
           ${activeServiceMode === "DINE_IN" ? `
             <div style="display:flex;align-items:center;gap:6px;">
-              <select id="pos-dining-area-picker" class="z-input z-select" style="font-size:11.5px;padding:3px 8px;font-weight:700;" title="Dining Area Pricing (F045)">
+              <select id="pos-dining-area-picker" class="z-input z-select" style="font-size:11.5px;padding:3px 8px;font-weight:700;" title="Dining Area Pricing">
                 <option value="DEFAULT" ${activeDiningAreaId === "DEFAULT" ? "selected" : ""}>Main Area</option>
                 <option value="AREA-ROOFTOP" ${activeDiningAreaId === "AREA-ROOFTOP" ? "selected" : ""}>Rooftop (+Area Price)</option>
                 <option value="AREA-GARDEN" ${activeDiningAreaId === "AREA-GARDEN" ? "selected" : ""}>Garden</option>
@@ -464,10 +464,10 @@ function renderTerminalView() {
               <select id="pos-covers-picker" class="z-input z-select" style="font-size:11.5px;padding:3px 6px;">
                 ${[1, 2, 3, 4, 5, 6, 8].map((c) => `<option value="${c}" ${guestCovers === c ? "selected" : ""}>${c}p</option>`).join("")}
               </select>
-              <button class="z-btn z-btn-sm z-btn-ghost" id="pos-shift-table-btn" type="button" style="padding:2px 8px;font-size:11px;font-weight:700;" title="Shift Table (A022)">
+              <button class="z-btn z-btn-sm z-btn-ghost" id="pos-shift-table-btn" type="button" style="padding:2px 8px;font-size:11px;font-weight:700;" title="Shift Table">
                 🔄 Shift
               </button>
-              <button class="z-btn z-btn-sm z-btn-ghost" id="pos-merge-table-btn" type="button" style="padding:2px 8px;font-size:11px;font-weight:700;" title="Merge Tables (F027)">
+              <button class="z-btn z-btn-sm z-btn-ghost" id="pos-merge-table-btn" type="button" style="padding:2px 8px;font-size:11px;font-weight:700;" title="Merge Tables">
                 🔗 Merge
               </button>
             </div>
@@ -512,34 +512,34 @@ function renderTerminalView() {
           <button class="pos-service-mode-btn" id="toggle-density-btn" style="padding:6px 10px;font-size:12px;" title="Toggle Compact Mode" type="button">
             ${isCompactMode ? "🖼️ Visual" : "☷ Compact"}
           </button>
-          <button class="pos-service-mode-btn ${isNumpadVisible ? 'active' : ''}" id="pos-numpad-toggle-btn" style="padding:6px 10px;font-size:12px;" title="Toggle On-Screen Touch Numpad (F002, F009)" type="button">
+          <button class="pos-service-mode-btn ${isNumpadVisible ? 'active' : ''}" id="pos-numpad-toggle-btn" style="padding:6px 10px;font-size:12px;" title="Toggle On-Screen Touch Numpad" type="button">
             🔢 ${isNumpadVisible ? "Hide Numpad" : "Touch Numpad"}
           </button>
-          <button class="pos-service-mode-btn" id="pos-test-siren-btn" style="padding:6px 10px;font-size:12px;color:var(--danger);font-weight:700;" title="Test Real-Time Negative Feedback Alert Siren (F249)" type="button">
+          <button class="pos-service-mode-btn" id="pos-test-siren-btn" style="padding:6px 10px;font-size:12px;color:var(--danger);font-weight:700;" title="Test Real-Time Negative Feedback Alert Siren" type="button">
             🚨 Siren Test
           </button>
-          <button class="pos-service-mode-btn" id="pos-kitchen-snooze-btn" style="padding:6px 10px;font-size:12px;" title="30-Min Kitchen Snooze (A081)" type="button">
+          <button class="pos-service-mode-btn" id="pos-kitchen-snooze-btn" style="padding:6px 10px;font-size:12px;" title="Pause web orders for 30 minutes" type="button">
             ⏳ 30m Snooze
           </button>
-          <button class="pos-service-mode-btn" id="pos-partner-voucher-btn" style="padding:6px 10px;font-size:12px;" title="Partner Dining Voucher (A058/A059)" type="button">
+          <button class="pos-service-mode-btn" id="pos-partner-voucher-btn" style="padding:6px 10px;font-size:12px;" title="Partner Dining Voucher" type="button">
             🎟️ Voucher
           </button>
-          <button class="pos-service-mode-btn" id="pos-captain-pairing-btn" style="padding:6px 10px;font-size:12px;" title="Floor Captain QR Pairing (A131)" type="button">
+          <button class="pos-service-mode-btn" id="pos-captain-pairing-btn" style="padding:6px 10px;font-size:12px;" title="Floor Captain QR Pairing" type="button">
             📱 Captain QR
           </button>
-          <button class="pos-service-mode-btn" id="pos-hardware-diag-btn" style="padding:6px 10px;font-size:12px;" title="Peripheral Diagnostics (A132)" type="button">
+          <button class="pos-service-mode-btn" id="pos-hardware-diag-btn" style="padding:6px 10px;font-size:12px;" title="Peripheral Diagnostics" type="button">
             🩺 Hardware
           </button>
-          <button class="pos-service-mode-btn" id="pos-lock-terminal-btn" style="padding:6px 10px;font-size:12px;" title="Inactivity Auto-Lock (A009)" type="button">
+          <button class="pos-service-mode-btn" id="pos-lock-terminal-btn" style="padding:6px 10px;font-size:12px;" title="Inactivity Auto-Lock" type="button">
             🔒 Lock
           </button>
-          <button class="pos-service-mode-btn" id="pos-dual-screen-btn" style="padding:6px 10px;font-size:12px;" title="Launch Secondary Customer Display (A060 / F015)" type="button">
+          <button class="pos-service-mode-btn" id="pos-dual-screen-btn" style="padding:6px 10px;font-size:12px;" title="Launch Secondary Customer Display" type="button">
             🖥️ Dual Screen
           </button>
-          <button class="pos-service-mode-btn" id="pos-cpg-billing-btn" style="padding:6px 10px;font-size:12px;" title="Retail & Wholesale CPG Barcode Billing (F309-F316)" type="button">
+          <button class="pos-service-mode-btn" id="pos-cpg-billing-btn" style="padding:6px 10px;font-size:12px;" title="Retail & Wholesale CPG Barcode Billing" type="button">
             🏷️ CPG Billing
           </button>
-          <button class="pos-service-mode-btn" id="pos-soundbox-settings-btn" style="padding:6px 10px;font-size:12px;" title="Multilingual Soundbox Settings & Test (A057)" type="button">
+          <button class="pos-service-mode-btn" id="pos-soundbox-settings-btn" style="padding:6px 10px;font-size:12px;" title="Multilingual Soundbox Settings & Test" type="button">
             🔊 Soundbox
           </button>
           <div id="pos-offline-status-container" style="display:inline-flex;align-items:center;gap:6px;">
@@ -560,7 +560,7 @@ function renderTerminalView() {
           ${isNumpadVisible ? `
             <div id="pos-touch-numpad" style="background:var(--surface-sunken);border:1px solid var(--line);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px;">
               <div style="display:flex;justify-content:space-between;align-items:center;">
-                <span style="font-size:11.5px;font-weight:700;color:var(--ink);">🔢 Touch Numpad / On-Screen Keypad (F002 / F009)</span>
+                <span style="font-size:11.5px;font-weight:700;color:var(--ink);">🔢 Touch Numpad / On-Screen Keypad</span>
                 <span id="pos-numpad-display" style="font-family:var(--font-mono);font-size:14px;font-weight:800;color:var(--ink);background:var(--surface);padding:3px 10px;border-radius:6px;border:1px solid var(--line);min-width:80px;text-align:right;">${numpadBuffer || "0"}</span>
               </div>
               <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:6px;">
@@ -576,7 +576,7 @@ function renderTerminalView() {
           <!-- Search & Category Filter Bar (§24–§27) -->
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
             <div style="position:relative;flex:1;min-width:220px;">
-              <input type="text" id="pos-menu-search" class="z-input" placeholder="Search menu, code (PO-01), KOT# (A019), slip (A020)..." value="${escapeHtml(searchQuery)}" style="font-size:12.5px;padding:6px 28px 6px 30px;" />
+              <input type="text" id="pos-menu-search" class="z-input" placeholder="Search menu, code (PO-01), KOT#, slip..." value="${escapeHtml(searchQuery)}" style="font-size:12.5px;padding:6px 28px 6px 30px;" />
               <span style="position:absolute;left:10px;top:50%;transform:translateY(-50%);font-size:12px;color:var(--muted);">🔍</span>
               ${searchQuery ? `
                 <button id="pos-clear-search" style="position:absolute;right:8px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--muted);cursor:pointer;font-size:14px;" type="button">✕</button>
@@ -660,16 +660,16 @@ function renderTerminalView() {
                 </span>
               </div>
               <div style="display:flex;gap:4px;flex-wrap:wrap;">
-                <button class="pos-service-mode-btn" id="held-carts-btn" style="font-size:11px;padding:3px 7px;font-weight:700;" title="View Held Carts (A014)" type="button">
+                <button class="pos-service-mode-btn" id="held-carts-btn" style="font-size:11px;padding:3px 7px;font-weight:700;" title="View Held Carts" type="button">
                   📦 Held (<span id="held-count-badge">${getLocalHeldCarts(resolvePosCafeId()).length}</span>)
                 </button>
-                <button class="pos-service-mode-btn" id="open-item-btn" style="font-size:11px;padding:3px 7px;font-weight:700;color:var(--bronze-600);" title="Add Open Item (A041)" type="button">
+                <button class="pos-service-mode-btn" id="open-item-btn" style="font-size:11px;padding:3px 7px;font-weight:700;color:var(--bronze-600);" title="Add Open Item" type="button">
                   ➕ Open
                 </button>
-                <button class="pos-service-mode-btn" id="discount-btn" ${!cart.length ? "disabled" : ""} style="font-size:11px;padding:3px 7px;font-weight:700;" title="Apply Discount (A013)" type="button">
+                <button class="pos-service-mode-btn" id="discount-btn" ${!cart.length ? "disabled" : ""} style="font-size:11px;padding:3px 7px;font-weight:700;" title="Apply Discount" type="button">
                   🏷️ Disc
                 </button>
-                <button class="pos-service-mode-btn" id="pos-split-bill-cart-btn" ${!cart.length ? "disabled" : ""} style="font-size:11px;padding:3px 7px;font-weight:700;" title="Split Bill (F028–F031)" type="button">
+                <button class="pos-service-mode-btn" id="pos-split-bill-cart-btn" ${!cart.length ? "disabled" : ""} style="font-size:11px;padding:3px 7px;font-weight:700;" title="Split Bill" type="button">
                   ✂️ Split
                 </button>
                 <button class="pos-service-mode-btn" id="hold-ticket-btn" ${!cart.length ? "disabled" : ""} style="font-size:11px;padding:3px 7px;" title="Park ticket on hold" type="button">⏸️ Hold</button>
@@ -688,7 +688,7 @@ function renderTerminalView() {
                 </div>
                 <div style="display:flex;gap:4px;align-items:center;">
                   ${activeCustomer.isPhoneMasked ? `
-                    <button class="z-btn z-btn-sm z-btn-ghost" id="pos-unmask-customer-btn" type="button" style="font-size:10px;padding:1px 5px;font-weight:700;color:var(--bronze-600);" title="Verify OTP to Unmask (F066)">📲 OTP</button>
+                    <button class="z-btn z-btn-sm z-btn-ghost" id="pos-unmask-customer-btn" type="button" style="font-size:10px;padding:1px 5px;font-weight:700;color:var(--bronze-600);" title="Verify OTP to Unmask">📲 OTP</button>
                   ` : ""}
                   <button class="z-btn z-btn-sm z-btn-ghost" id="pos-remove-customer-btn" type="button" style="font-size:10px;padding:1px 4px;color:var(--danger);" title="Remove Customer">✕</button>
                 </div>
@@ -744,11 +744,11 @@ function renderTerminalView() {
                     </div>
                     <div style="display:flex;align-items:center;gap:3px;">
                       <button class="z-btn z-btn-sm z-btn-ghost" data-dec-line="${line.lineId}" style="padding:1px 6px;font-size:11px;min-height:26px;" type="button">−</button>
-                      <span data-qty-line="${line.lineId}" title="Click to enter decimal qty/weight (F050)" style="font-family:var(--font-mono);font-weight:800;font-size:12.5px;min-width:14px;text-align:center;cursor:pointer;text-decoration:underline dotted;">${line.qty}</span>
+                      <span data-qty-line="${line.lineId}" title="Click to enter decimal qty/weight" style="font-family:var(--font-mono);font-weight:800;font-size:12.5px;min-width:14px;text-align:center;cursor:pointer;text-decoration:underline dotted;">${line.qty}</span>
                       <button class="z-btn z-btn-sm z-btn-ghost" data-inc-line="${line.lineId}" style="padding:1px 6px;font-size:11px;min-height:26px;" type="button">+</button>
 
                       <span style="font-family:var(--font-mono);font-weight:800;font-size:13.5px;min-width:55px;text-align:right;color:var(--ink);">₹${money(lineTotal)}</span>
-                      <button class="z-btn z-btn-sm z-btn-ghost" data-edit-line-shortcut="${line.lineId}" title="Edit order line shortcut (A123)" style="padding:1px 4px;font-size:11px;min-height:24px;color:var(--bronze-600);cursor:pointer;" type="button">✏️</button>
+                      <button class="z-btn z-btn-sm z-btn-ghost" data-edit-line-shortcut="${line.lineId}" title="Edit order line shortcut" style="padding:1px 4px;font-size:11px;min-height:24px;color:var(--bronze-600);cursor:pointer;" type="button">✏️</button>
                     </div>
                   </div>
                 `;
@@ -868,7 +868,7 @@ function renderTerminalView() {
             ${activeTender === "WALLET" && grandTotal > 0 ? `
               <div style="background:var(--surface-sunken);padding:8px 10px;border-radius:8px;margin-bottom:8px;border:1px solid var(--line);">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                  <span style="font-size:11.5px;font-weight:700;color:var(--ink);">👛 Loyalty Wallet Redemption (F234):</span>
+                  <span style="font-size:11.5px;font-weight:700;color:var(--ink);">👛 Loyalty Wallet Redemption:</span>
                   <span style="font-size:10.5px;color:var(--muted);">4-Digit SMS OTP Challenge</span>
                 </div>
                 ${!activeCustomer ? `
@@ -1035,7 +1035,7 @@ function renderPastOrdersListSubTab(isMaster) {
           <input type="text" id="past-orders-search" class="z-input" placeholder="Search by Bill #, Invoice #, Table or Customer..." value="${escapeHtml(pastOrdersSearch)}" style="font-size:12.5px;padding:5px 10px;" />
         </div>
         <div style="display:flex;gap:6px;align-items:center;">
-          <input type="text" id="pos-barcode-lookup-input" class="z-input" placeholder="Scan Barcode / QR (A034)..." style="font-size:12px;padding:5px 8px;width:190px;font-family:var(--font-mono);" />
+          <input type="text" id="pos-barcode-lookup-input" class="z-input" placeholder="Scan Barcode / QR..." style="font-size:12px;padding:5px 8px;width:190px;font-family:var(--font-mono);" />
           <button class="z-btn z-btn-sm z-btn-secondary" id="pos-barcode-lookup-btn" type="button" style="font-size:11.5px;font-weight:700;padding:5px 10px;">
             🔍 Scan
           </button>
@@ -1091,13 +1091,13 @@ function renderPastOrdersListSubTab(isMaster) {
                     <button class="z-btn z-btn-sm z-btn-ghost" data-inspect-bill="${o.billId}" style="padding:2px 5px;font-size:11px;" title="View 360 Detail" type="button">👁️</button>
                     <button class="z-btn z-btn-sm z-btn-ghost" data-reprint-bill="${o.billId}" style="padding:2px 5px;font-size:11px;" title="Reprint Receipt" type="button">🖨️</button>
                     ${o.status === "COMPLETED" || o.status === "SAVED" ? `
-                      <button class="z-btn z-btn-sm z-btn-ghost" data-split-bill="${o.billId}" style="padding:2px 5px;font-size:11px;color:var(--bronze-600);" title="Split Bill (F028–F031)" type="button">✂️</button>
+                      <button class="z-btn z-btn-sm z-btn-ghost" data-split-bill="${o.billId}" style="padding:2px 5px;font-size:11px;color:var(--bronze-600);" title="Split Bill" type="button">✂️</button>
                     ` : ""}
                     ${o.status === "COMPLETED" ? `
                       <button class="z-btn z-btn-sm z-btn-ghost" data-refund-bill="${o.billId}" style="padding:2px 5px;font-size:11px;color:var(--danger);" title="Issue Refund" type="button">↩️</button>
                     ` : ""}
                     ${(isMaster || state.role === ROLES.CAFE_ADMIN) && o.status === "COMPLETED" ? `
-                      <button class="z-btn z-btn-sm z-btn-ghost" data-void-bill="${o.billId}" style="padding:2px 5px;font-size:11px;color:var(--danger);" title="Void Bill (A008)" type="button">🚫</button>
+                      <button class="z-btn z-btn-sm z-btn-ghost" data-void-bill="${o.billId}" style="padding:2px 5px;font-size:11px;color:var(--danger);" title="Void Bill" type="button">🚫</button>
                     ` : ""}
                   </div>
                 </td>
@@ -1931,7 +1931,7 @@ function wirePOSEventListeners(root) {
   const occasionTreatBtn = root.querySelector("#pos-occasion-treat-btn");
   if (occasionTreatBtn) {
     occasionTreatBtn.addEventListener("click", () => {
-      discountReason = "Occasion / Birthday Celebration Treat (F230)";
+      discountReason = "Occasion / Birthday Celebration Treat";
       showToast("Occasion note added to this bill only. It is not saved to the customer profile.", "info");
       refreshPOSView(root);
     });
@@ -2313,8 +2313,8 @@ function wirePOSEventListeners(root) {
   // A081: 30-Minute Kitchen Snooze
   root.querySelector("#pos-kitchen-snooze-btn")?.addEventListener("click", async () => {
     try {
-      await apiPost("/channels/pause", { durationMinutes: 30, reason: "Kitchen peak overload snooze" });
-      showToast("Online aggregator orders snoozed for 30 minutes (A081).", "mint");
+      await apiPost("/channels/pause", { cafeId: resolvePosCafeId(), durationMinutes: 30, reason: "Kitchen peak overload snooze" });
+      showToast("Web orders are paused for 30 minutes.", "mint");
     } catch (err) {
       showToast(err.message || "Failed to snooze kitchen", "error");
     }
@@ -2365,7 +2365,7 @@ function wirePOSEventListeners(root) {
 
 function openSoundboxSettingsModal(root) {
   openModal({
-    title: "🔊 Spoken Soundbox Audio Settings (A057)",
+    title: "🔊 Spoken Soundbox Audio Settings",
     maxWidth: "440px",
     body: `
       <div style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;">
@@ -2407,40 +2407,44 @@ function openSoundboxSettingsModal(root) {
   }, 50);
 }
 
+/** Dining apps are not connected, so the cashier checks the voucher in the partner's app and types the amount. */
 function openPartnerVoucherModal(root) {
+  if (!cart.length) {
+    showToast("Add items to the order first.", "warning");
+    return;
+  }
   openModal({
-    title: "Partner Dining App Voucher Verification (A058/A059)",
+    title: "Dining app voucher",
     maxWidth: "440px",
     body: `
-      <div style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;">
-        <div style="font-size:12px;color:var(--muted);">Verify 4-digit guest voucher from partner apps (Hubb Pay, Uengage, EazyDiner) to apply merchant dining discount.</div>
-        <div>
-          <label style="font-weight:700;display:block;margin-bottom:3px;">Partner Dining Platform</label>
+      <div style="display:flex;flex-direction:column;gap:12px;font-size:13px;">
+        <p style="margin:0;color:var(--muted);">Check the voucher in the partner's own app first. This app is not connected to them and cannot confirm a code.</p>
+        <label>Dining app
           <select id="voucher-platform-select" class="z-input z-select" style="width:100%;">
-            <option value="HUBB_PAY">Hubb Pay Dining (A058)</option>
-            <option value="UENGAGE">Uengage Loyalty (A059)</option>
-            <option value="EAZYDINER">EazyDiner Prime</option>
-          </select>
-        </div>
-        <div>
-          <label style="font-weight:700;display:block;margin-bottom:3px;">4-Digit Customer Voucher Code *</label>
-          <input type="text" id="voucher-code-input" class="z-input" placeholder="e.g. 7482" maxlength="8" style="font-size:16px;letter-spacing:4px;font-weight:800;text-align:center;" />
-        </div>
-      </div>
-    `,
-    saveLabel: "Validate & Apply 15% Discount",
-    onSave: () => {
-      const code = document.querySelector("#voucher-code-input")?.value?.trim();
-      if (!code) {
-        showToast("Please enter customer voucher code.", "warning");
+            <option>EazyDiner</option><option>Hubb Pay</option><option>Uengage</option><option>Other</option>
+          </select></label>
+        <label>Voucher code
+          <input type="text" id="voucher-code-input" class="z-input" maxlength="20" autocomplete="off" style="width:100%;" /></label>
+        <label>Discount shown in the partner's app (₹)
+          <input type="number" id="voucher-amount-input" class="z-input" min="1" step="0.01" inputmode="decimal" style="width:100%;" /></label>
+      </div>`,
+    saveLabel: "Apply discount",
+    onSave: (modal) => {
+      const code = modal.querySelector("#voucher-code-input").value.trim();
+      const amount = Number(modal.querySelector("#voucher-amount-input").value);
+      const subtotal = cart.reduce((acc, l) => acc + (l.item?.price || 0) * l.qty, 0);
+      if (!code || !(amount > 0)) {
+        showToast("Enter the voucher code and the discount amount.", "warning");
         return false;
       }
-      const sub = cart.reduce((acc, l) => acc + (l.item?.price || 0) * l.qty, 0);
-      discountPaisa = Math.round(sub * 0.15 * 100);
-      discountReason = `Partner Dining Voucher (${code})`;
-      closeModal();
-      showToast(`Partner voucher verified! Applied 15% discount (₹${(discountPaisa / 100).toFixed(2)}).`, "mint");
+      if (amount > subtotal) {
+        showToast("The discount is more than the order.", "warning");
+        return false;
+      }
+      discountPaisa = Math.round(amount * 100);
+      discountReason = `${modal.querySelector("#voucher-platform-select").value} voucher ${code}`;
       refreshPOSView(root);
+      return true;
     },
   });
 }
@@ -3297,7 +3301,7 @@ function openOpenTicketsModal(root) {
               <div style="font-size:10.5px;color:var(--muted);margin-top:2px;">${t.lineItems?.length || 0} items · ₹${(t.totalPaisa / 100).toFixed(0)}</div>
             </div>
             <div style="display:flex;gap:6px;">
-              <button class="z-btn z-btn-sm z-btn-ghost" data-split-ticket="${t.billId}" style="font-size:11px;padding:3px 8px;color:var(--bronze-600);" type="button" title="Split Bill (F028–F031)">
+              <button class="z-btn z-btn-sm z-btn-ghost" data-split-ticket="${t.billId}" style="font-size:11px;padding:3px 8px;color:var(--bronze-600);" type="button" title="Split Bill">
                 ✂️ Split
               </button>
               <button class="z-btn z-btn-sm z-btn-primary" data-resume-ticket="${t.billId}" style="font-size:11px;padding:3px 8px;" type="button">
@@ -3605,7 +3609,7 @@ function openHeldCartsModal(root) {
   const heldCarts = getLocalHeldCarts(cafeId);
 
   openModal({
-    title: `Held Carts Queue (A014) · ${heldCarts.length} Active`,
+    title: `Held Carts Queue · ${heldCarts.length} Active`,
     maxWidth: "540px",
     body: `
       <div style="display:flex;flex-direction:column;gap:10px;">
@@ -3707,7 +3711,7 @@ function openHeldCartsModal(root) {
 // A041: Open-Price Custom Item Entry Modal
 function openOpenItemModal(root) {
   openModal({
-    title: "Add Open-Price Custom Item (A041)",
+    title: "Add Open-Price Custom Item",
     maxWidth: "460px",
     body: `
       <div style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;">
@@ -3838,7 +3842,7 @@ function openDiscountModal(root) {
   let currentPct = 10;
 
   openModal({
-    title: "Apply Order Discount (A013)",
+    title: "Apply Order Discount",
     maxWidth: "460px",
     body: `
       <div style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;">
@@ -3886,7 +3890,7 @@ function openDiscountModal(root) {
 
         <div id="disc-supervisor-box" style="display:none;background:rgba(239,68,68,0.08);border:1px solid var(--danger);padding:10px;border-radius:8px;">
           <div style="font-size:11.5px;font-weight:800;color:var(--danger);margin-bottom:4px;">⚠️ Supervisor Authorization Required (> 10% ceiling)</div>
-          <p style="font-size:11px;color:var(--muted);margin:0 0 4px;">Cashier discounts above 10% strictly require supervisor PIN override (A013).</p>
+          <p style="font-size:11px;color:var(--muted);margin:0 0 4px;">Cashier discounts above 10% strictly require supervisor PIN override.</p>
           <input type="password" id="disc-supervisor-pin" class="z-input" placeholder="Another manager's 6-digit PIN" inputmode="numeric" maxlength="6" autocomplete="off" style="font-size:12px;" />
         </div>
       </div>
@@ -3989,7 +3993,7 @@ function openSplitBillModal(bill, root) {
   const lines = bill.lineItems || [];
 
   openModal({
-    title: `Split Bill (F028–F031) · ${bill.invoiceNumber || bill.billId}`,
+    title: `Split Bill · ${bill.invoiceNumber || bill.billId}`,
     maxWidth: "520px",
     body: `
       <div style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;">
@@ -4000,9 +4004,9 @@ function openSplitBillModal(bill, root) {
 
         <!-- Split Mode Navigation -->
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">
-          <button class="z-btn z-btn-sm z-btn-primary" id="split-tab-even" type="button" style="font-weight:700;">Even Split (F029)</button>
-          <button class="z-btn z-btn-sm z-btn-ghost" id="split-tab-foodbev" type="button" style="font-weight:700;">Food & Bev (F031)</button>
-          <button class="z-btn z-btn-sm z-btn-ghost" id="split-tab-items" type="button" style="font-weight:700;">By-Item (F028)</button>
+          <button class="z-btn z-btn-sm z-btn-primary" id="split-tab-even" type="button" style="font-weight:700;">Even Split</button>
+          <button class="z-btn z-btn-sm z-btn-ghost" id="split-tab-foodbev" type="button" style="font-weight:700;">Food & Bev</button>
+          <button class="z-btn z-btn-sm z-btn-ghost" id="split-tab-items" type="button" style="font-weight:700;">By-Item</button>
         </div>
 
         <!-- Tab 1: Even Split Content -->
@@ -4181,7 +4185,7 @@ function openSplitBillModal(bill, root) {
             originalBillId: bill.billId,
             splitCount: evenCount,
           });
-          showToast(`Successfully split bill evenly into ${evenCount} parts (F029).`, "mint");
+          showToast(`Successfully split bill evenly into ${evenCount} parts.`, "mint");
           closeModal();
           const listRes = await apiGet("/bills?limit=50");
           if (listRes?.data?.bills) pastOrdersList = listRes.data.bills;
@@ -4190,7 +4194,7 @@ function openSplitBillModal(bill, root) {
           await apiPost("/pos/orders/split-food-beverage", {
             originalBillId: bill.billId,
           });
-          showToast("Successfully split into Food & Beverage bills (F031).", "mint");
+          showToast("Successfully split into Food & Beverage bills.", "mint");
           closeModal();
           const listRes = await apiGet("/bills?limit=50");
           if (listRes?.data?.bills) pastOrdersList = listRes.data.bills;
@@ -4227,7 +4231,7 @@ function openSplitBillModal(bill, root) {
               { label: "Share B", lineItems: splitBItems },
             ],
           });
-          showToast("Successfully split bill by assigned items (F028).", "mint");
+          showToast("Successfully split bill by assigned items.", "mint");
           closeModal();
           const listRes = await apiGet("/bills?limit=50");
           if (listRes?.data?.bills) pastOrdersList = listRes.data.bills;
@@ -4334,7 +4338,7 @@ function openSplitActiveCartModal(root) {
 // F065 & F066: Attach Customer to POS Ticket
 function openAttachCustomerModal(root) {
   openModal({
-    title: "Attach Customer & Loyalty Profile (F065)",
+    title: "Attach Customer & Loyalty Profile",
     maxWidth: "480px",
     body: `
       <div style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;">
@@ -4477,7 +4481,7 @@ function openCustomerOtpModal(customer, root) {
   let challengeId = "";
 
   openModal({
-    title: `Customer OTP Verification (F066) · ${customer.name}`,
+    title: `Customer OTP Verification · ${customer.name}`,
     maxWidth: "440px",
     body: `
       <div style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;">
@@ -4566,7 +4570,7 @@ function getCustomerOccasion(customer) {
       return {
         type: "BIRTHDAY",
         icon: "🎂",
-        title: "Customer Birthday Today! (F230)",
+        title: "Customer Birthday Today!",
         message: `Today is ${customer.name}'s birthday! Offer complimentary dessert or celebratory beverage.`,
         suggestedAction: "Birthday Treat",
       };
@@ -4580,7 +4584,7 @@ function getCustomerOccasion(customer) {
       return {
         type: "ANNIVERSARY",
         icon: "💍",
-        title: "Anniversary Celebration Today! (A078)",
+        title: "Anniversary Celebration Today!",
         message: `Today is ${customer.name}'s wedding anniversary! Greet customer & extend café congratulations.`,
         suggestedAction: "Anniversary Treat",
       };
@@ -4593,7 +4597,7 @@ function getCustomerOccasion(customer) {
     return {
       type: "MILESTONE",
       icon: "⭐",
-      title: `${visits}th Visit Milestone! (A078)`,
+      title: `${visits}th Visit Milestone!`,
       message: `${customer.name} has reached ${visits} lifetime visits. Acknowledge patron loyalty.`,
       suggestedAction: "Patron Milestone",
     };
@@ -4660,7 +4664,7 @@ export function triggerNegativeFeedbackSiren(feedbackData = {}) {
       <span style="font-size:24px;">🚨</span>
       <div>
         <div style="font-weight:900;font-size:13.5px;letter-spacing:0.5px;text-transform:uppercase;">
-          CRITICAL SERVICE RECOVERY ALERT (F249) — ${rating}-STAR RATING AT ${escapeHtml(table)}
+          CRITICAL SERVICE RECOVERY ALERT — ${rating}-STAR RATING AT ${escapeHtml(table)}
         </div>
         <div style="font-size:12px;opacity:0.95;margin-top:2px;">
           Guest: <strong>${escapeHtml(customerName)}</strong> · Feedback: "<em>${escapeHtml(comment)}</em>"
@@ -4814,7 +4818,7 @@ function openShiftTableModal(root) {
   }
 
   openModal({
-    title: `Shift Dining Table (A022) · From ${activeTable}`,
+    title: `Shift Dining Table · From ${activeTable}`,
     maxWidth: "460px",
     body: `
       <div style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;">
@@ -4896,7 +4900,7 @@ function openMergeTableModal(root) {
   }
 
   openModal({
-    title: `Merge Dining Tables (F027) · Target: ${activeTable}`,
+    title: `Merge Dining Tables · Target: ${activeTable}`,
     maxWidth: "480px",
     body: `
       <div style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;">

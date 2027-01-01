@@ -17,14 +17,19 @@ const { UniversalQrService } = require('./universalQrService');
 const { DiningTable } = require('../models/DiningTable');
 const { TableSession } = require('../models/TableSession');
 const { ChannelOrder } = require('../models/ChannelOrder');
-const { MenuItem } = require('../models/MenuItem');
-const { OutletOffering } = require('../models/OutletOffering');
 const { Cafe } = require('../models/Cafe');
 const { GuestVerificationChallenge } = require('../models/GuestVerificationChallenge');
-const { OnlineChannelConfig } = require('../models/OnlineChannelConfig');
 const { ApiError } = require('../utils/ApiError');
 const auditService = require('./auditService');
-const { calculateCustomerPayableRounding50P, roundToPaisa } = require('./gstTaxService');
+const { resolveCafeGstin } = require('../utils/cafeTaxIdentity');
+const {
+  assertCafeTakesOrders,
+  loadChannelSettings,
+  getChannelMenu,
+  priceOrder,
+  publicLines,
+  tableOrderNumber,
+} = require('./channelPricingService');
 
 class QrOrderingService {
   /**
@@ -126,85 +131,22 @@ class QrOrderingService {
       throw new ApiError(404, 'CAFE_NOT_FOUND', 'Café outlet not found.');
     }
 
-    // Query active menu items
-    const menuItems = await MenuItem.find({
-      organisationId,
-      status: 'ACTIVE',
-    }).lean();
-
-    // Query outlet offerings for cafe-level pricing and availability
-    const outletOfferings = await OutletOffering.find({
-      organisationId,
-      outletId: cafeId,
-    }).lean();
-
-    const offeringsMap = new Map();
-    for (const off of outletOfferings) {
-      offeringsMap.set(off.menuItemId, off);
+    const settings = await loadChannelSettings({ organisationId, cafeId });
+    if (!settings.qrEnabled) {
+      throw new ApiError(409, 'QR_ORDERING_OFF', 'Ordering by QR code is switched off. Please ask the staff.');
     }
-
-    const now = new Date();
-    const guestCategories = {};
-
-    for (const item of menuItems) {
-      const offering = offeringsMap.get(item.menuItemId);
-
-      // Channel eligibility check: if offering specifies channels, dineIn must be true
-      if (offering && offering.channels && offering.channels.dineIn === false) {
-        continue;
-      }
-      if (offering && offering.isEnabled === false) {
-        continue;
-      }
-
-      // Check sold-out status
-      let isSoldOut = false;
-      let soldOutReason = null;
-      if (offering) {
-        if (offering.isAvailable === false) {
-          isSoldOut = true;
-          soldOutReason = offering.soldOutReason || 'Sold out today';
-        } else if (offering.soldOutUntil && new Date(offering.soldOutUntil) > now) {
-          isSoldOut = true;
-          soldOutReason = offering.soldOutReason || 'Temporarily sold out';
-        }
-      }
-
-      // Determine authoritative price
-      const effectivePricePaisa =
-        offering && Number.isInteger(offering.localPricePaisaOverride) && offering.localPricePaisaOverride >= 0
-          ? offering.localPricePaisaOverride
-          : (Number.isInteger(item.sellingPricePaisa) ? item.sellingPricePaisa : 0);
-
-      const category = item.category || 'OTHER';
-      if (!guestCategories[category]) {
-        guestCategories[category] = [];
-      }
-
-      guestCategories[category].push({
-        menuItemId: item.menuItemId,
-        name: item.name,
-        description: item.description || '',
-        pricePaisa: effectivePricePaisa,
-        taxRatePercent: item.taxRatePercent || 5,
-        isVegetarian: Boolean(item.isVegetarian),
-        isSoldOut,
-        soldOutReason,
-        variants: (item.variants || []).filter((v) => v.isAvailable !== false).map((v) => ({
-          variantId: v.variantId,
-          name: v.name,
-          pricePaisa: v.pricePaisa,
-        })),
-        modifiers: (item.applicableModifierGroupIds || []),
-        combos: (item.comboDefinitions || []),
-      });
-    }
+    const categories = await getChannelMenu({ organisationId, cafeId, modes: ['DINE_IN'] });
+    const session = table.activeSessionId
+      ? await TableSession.findOne({ sessionId: table.activeSessionId, status: 'ACTIVE' })
+        .select('rounds.roundNumber rounds.status rounds.roundTotalPaisa rounds.lineItems.itemNameSnapshot rounds.lineItems.quantity cumulativeTotalPaisa')
+        .lean()
+      : null;
 
     return {
       cafe: {
         cafeId: cafe.cafeId,
         name: cafe.name,
-        tagline: cafe.tagline || 'Speciality Coffee & Kitchens',
+        tagline: cafe.tagline || '',
       },
       table: {
         tableId: table.tableId,
@@ -212,7 +154,19 @@ class QrOrderingService {
         section: table.section,
         status: table.status,
       },
-      categories: guestCategories,
+      categories,
+      chargesGst: Boolean(resolveCafeGstin(cafe)),
+      currentOrder: session
+        ? {
+            totalPaisa: session.cumulativeTotalPaisa || 0,
+            rounds: (session.rounds || []).map((round) => ({
+              roundNumber: round.roundNumber,
+              status: round.status,
+              totalPaisa: round.roundTotalPaisa,
+              items: (round.lineItems || []).map((li) => ({ name: li.itemNameSnapshot, quantity: li.quantity })),
+            })),
+          }
+        : null,
     };
   }
 
@@ -372,100 +326,23 @@ class QrOrderingService {
       }
     }
 
-    // Resolve authoritative prices & line item snapshots
-    const menuItemIds = lineItems.map((li) => String(li.menuItemId || '').trim().toUpperCase());
-    const dbMenuItems = await MenuItem.find({
-      organisationId,
-      menuItemId: { $in: menuItemIds },
-      status: 'ACTIVE',
-    }).lean();
-
-    const dbOfferings = await OutletOffering.find({
-      organisationId,
-      outletId: cafeId,
-      menuItemId: { $in: menuItemIds },
-    }).lean();
-
-    const itemsMap = new Map();
-    for (const it of dbMenuItems) itemsMap.set(it.menuItemId, it);
-    const offeringsMap = new Map();
-    for (const off of dbOfferings) offeringsMap.set(off.menuItemId, off);
-
-    const now = new Date();
-    const verifiedLineItems = [];
-    let roundSubtotalPaisa = 0;
-    let roundTaxPaisa = 0;
-
-    for (const clientItem of lineItems) {
-      const mId = String(clientItem.menuItemId || '').trim().toUpperCase();
-      const menuItem = itemsMap.get(mId);
-      if (!menuItem) {
-        throw new ApiError(400, 'MENU_ITEM_UNAVAILABLE', `Menu item ${mId} is inactive or not found.`);
-      }
-
-      const offering = offeringsMap.get(mId);
-      if (offering && offering.isEnabled === false) {
-        throw new ApiError(400, 'ITEM_DISABLED', `Menu item "${menuItem.name}" is disabled at this café.`);
-      }
-      if (offering && offering.channels && offering.channels.dineIn === false) {
-        throw new ApiError(400, 'CHANNEL_UNAVAILABLE', `Menu item "${menuItem.name}" is not eligible for table dine-in.`);
-      }
-      if (offering && offering.isAvailable === false) {
-        throw new ApiError(400, 'ITEM_SOLD_OUT', `Menu item "${menuItem.name}" is sold out.`);
-      }
-      if (offering && offering.soldOutUntil && new Date(offering.soldOutUntil) > now) {
-        throw new ApiError(400, 'ITEM_SOLD_OUT', `Menu item "${menuItem.name}" is temporarily sold out.`);
-      }
-
-      const quantity = Math.max(1, Math.floor(Number(clientItem.quantity) || 1));
-
-      // Resolve base unit price authoritatively
-      let unitPricePaisa =
-        offering && Number.isInteger(offering.localPricePaisaOverride) && offering.localPricePaisaOverride >= 0
-          ? offering.localPricePaisaOverride
-          : (Number.isInteger(menuItem.sellingPricePaisa) ? menuItem.sellingPricePaisa : 0);
-
-      // Handle variant pricing if specified
-      let variantSnapshot = null;
-      if (clientItem.variantId && Array.isArray(menuItem.variants)) {
-        const foundVariant = menuItem.variants.find((v) => v.variantId === clientItem.variantId);
-        if (foundVariant && Number.isInteger(foundVariant.pricePaisa)) {
-          unitPricePaisa = foundVariant.pricePaisa;
-          variantSnapshot = {
-            variantId: foundVariant.variantId,
-            name: foundVariant.name,
-            pricePaisa: foundVariant.pricePaisa,
-          };
-        }
-      }
-
-      const lineSubtotalPaisa = unitPricePaisa * quantity;
-      const taxRatePercent = menuItem.taxRatePercent || 5;
-      const taxAmountPaisa = roundToPaisa(lineSubtotalPaisa * (taxRatePercent / 100));
-      const cgstPaisa = Math.floor(taxAmountPaisa / 2);
-      const sgstPaisa = taxAmountPaisa - cgstPaisa;
-      const lineTotalPaisa = lineSubtotalPaisa + taxAmountPaisa;
-
-      roundSubtotalPaisa += lineSubtotalPaisa;
-      roundTaxPaisa += taxAmountPaisa;
-
-      verifiedLineItems.push({
-        menuItemId: mId,
-        itemNameSnapshot: menuItem.name,
-        quantity,
-        unitPricePaisa,
-        lineSubtotalPaisa,
-        taxRatePercent,
-        cgstPaisa,
-        sgstPaisa,
-        lineTotalPaisa,
-        modifiers: clientItem.modifiers || {},
-        variantSnapshot,
-        comboSnapshot: clientItem.comboSnapshot || null,
-        itemNotes: String(clientItem.itemNotes || '').slice(0, 300),
-      });
+    const settings = await loadChannelSettings({ organisationId, cafeId });
+    if (!settings.qrEnabled) {
+      throw new ApiError(409, 'QR_ORDERING_OFF', 'Ordering by QR code is switched off. Please ask the staff.');
     }
+    const cafe = await Cafe.findOne({ organisationId, cafeId }).lean();
+    assertCafeTakesOrders(cafe);
 
+    // Prices come from the menu, never from the guest's phone
+    const { lineItems: verifiedLineItems, pricing } = await priceOrder({
+      organisationId,
+      cafeId,
+      cafe,
+      lineItems,
+      fulfilmentMode: 'DINE_IN',
+    });
+    const roundSubtotalPaisa = pricing.subtotalPaisa;
+    const roundTaxPaisa = pricing.taxPaisa;
     const roundTotalPaisa = roundSubtotalPaisa + roundTaxPaisa;
 
     // Find or create active TableSession for this table
@@ -485,7 +362,7 @@ class QrOrderingService {
         cafeId,
         tableId: table.tableId,
         tableNumber: table.tableNumber,
-        covers: Number(customerInfo.covers) || 2,
+        covers: Math.min(50, Math.max(1, Number(customerInfo.covers) || 1)),
         status: 'ACTIVE',
         customerName: customerInfo.name || 'Guest',
         customerPhone: customerInfo.phone || '',
@@ -532,7 +409,7 @@ class QrOrderingService {
 
     // Create ChannelOrder record for operational channel visibility
     const orderId = `ORD-QR-${Date.now()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
-    const orderNumber = `#T${table.tableNumber}-R${roundNumber}`;
+    const orderNumber = tableOrderNumber(table.tableNumber, roundNumber);
     const channelOrder = await ChannelOrder.create({
       orderId,
       orderNumber,
@@ -542,6 +419,7 @@ class QrOrderingService {
       fulfilmentMode: 'DINE_IN',
       tableNumber: table.tableNumber,
       tableSessionId: session.sessionId,
+      tableRoundId: roundId,
       customer: {
         name: customerInfo.name || session.customerName || 'Guest',
         phone: customerInfo.phone || session.customerPhone || '',
@@ -587,7 +465,7 @@ class QrOrderingService {
       orderId: channelOrder.orderId,
       orderNumber: channelOrder.orderNumber,
       tableNumber: table.tableNumber,
-      lineItems: verifiedLineItems,
+      lineItems: publicLines(verifiedLineItems),
       roundTotalPaisa,
       sessionCumulativeTotalPaisa: session.cumulativeTotalPaisa,
     };

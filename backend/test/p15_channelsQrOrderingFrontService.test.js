@@ -146,6 +146,8 @@ test('P15: Channels, QR Ordering & Front-Service Implementation Suite', async (s
       name: 'Zamorin Speciality Coffee Flagship',
       displayName: 'Zamorin Flagship',
       tagline: 'Speciality Coffee & Artisan Bakery',
+      // GST is charged only by a café with a GST number
+      registrations: { gstin: '32AAPFU0939F1ZV' },
       status: 'ACTIVE',
       createdBy: 'SYSTEM',
     });

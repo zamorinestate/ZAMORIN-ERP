@@ -76,8 +76,8 @@ export function renderCafeOperationsDevices(subroute) {
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
             Refresh Fleet
           </button>
-          <button class="z-btn z-btn-primary" id="btn-prep-label-studio" type="button" title="Thermal Prep Sticky Label Studio (F178-F184)" style="display:flex; align-items:center; gap:6px; font-weight:700;">
-            🏷️ Sticky Label Studio (F178–F184)
+          <button class="z-btn z-btn-primary" id="btn-prep-label-studio" type="button" title="Thermal Prep Sticky Label Studio" style="display:flex; align-items:center; gap:6px; font-weight:700;">
+            🏷️ Sticky Label Studio
           </button>
         </div>
       </div>
@@ -150,7 +150,7 @@ function openPrepLabelStudioModal() {
   // Fetch custom label fields first so they can be rendered in the studio
   fetchCustomLabelFields().then((customFields) => {
     openModal({
-      title: "Thermal Prep Sticky Label Studio (F178–F184)",
+      title: "Thermal Prep Sticky Label Studio",
       maxWidth: "680px",
       body: `
         <div style="display:flex; flex-direction:column; gap:14px; font-size:12.5px; color:var(--ink);">

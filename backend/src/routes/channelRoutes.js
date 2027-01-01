@@ -58,6 +58,10 @@ const {
   publicVerifyChallengeHandler,
   publicGetWebMenuHandler,
   publicSubmitDirectOrderHandler,
+  getStaffMenuHandler,
+  createPhoneOrderHandler,
+  getCallerHistoryHandler,
+  settleOrderHandler,
   publicGetOrderStatusHandler,
   publicGetPickupDisplayHandler,
   publicAggregatorWebhookHandler,
@@ -148,6 +152,10 @@ router.post('/waitlist/:waitlistId/pre-order', authorize('RESERVATIONS_WRITE', {
 
 // Live Channel Orders
 router.get('/orders', authorize('ORDERS_READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }), listChannelOrdersHandler);
+router.get('/menu', authorize('ORDERS_READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }), getStaffMenuHandler);
+router.get('/phone-orders/caller', authorize('ORDERS_READ', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }), getCallerHistoryHandler);
+router.post('/phone-orders', authorize('ORDERS_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }), createPhoneOrderHandler);
+router.post('/orders/:orderId/settle', authorize('ORDERS_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }), settleOrderHandler);
 router.patch('/orders/:orderId/status', authorize('ORDERS_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN'] }), updateOrderStatusHandler);
 router.post('/orders/:orderId/verify-rider-handover', authorize('ORDERS_WRITE', { allowedRoles: ['MASTER', 'CAFE_ADMIN', 'STAFF'] }), verifyRiderHandoverHandler);
 // Emergency Terminal fallbacks: it lists live orders from /live-orders and posts

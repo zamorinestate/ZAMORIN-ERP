@@ -20,6 +20,7 @@ const ORDER_CHANNELS = [
   'TABLE_SERVICE',
   'QR_ORDER',
   'DIRECT_WEB',
+  'PHONE',
   'AGGREGATOR',
 ];
 
@@ -132,11 +133,15 @@ const channelOrderSchema = new mongoose.Schema(
       default: 'TAKEAWAY',
       index: true,
     },
+    // When the guest wants it, for orders placed ahead of time
+    scheduledFor: { type: Date, default: null },
     tableNumber: {
       type: String,
       trim: true,
       default: null,
     },
+    // The round of the table this kitchen order belongs to
+    tableRoundId: { type: String, default: null },
     tableSessionId: {
       type: String,
       trim: true,

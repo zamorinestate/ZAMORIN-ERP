@@ -266,8 +266,8 @@ export function renderTasks({ title } = {}) {
           <button class="z-btn z-btn-secondary" id="compliance-report-btn" type="button" style="font-weight:600; display:flex; align-items:center; gap:6px;">
             📊 Compliance Report
           </button>
-          <button class="z-btn z-btn-secondary" id="shift-checklist-btn" type="button" style="font-weight:600; display:flex; align-items:center; gap:6px;" title="Shift Opening & Closing SOP Checklist (F326-F333)">
-            📋 Shift SOP Checklist (F326–F333)
+          <button class="z-btn z-btn-secondary" id="shift-checklist-btn" type="button" style="font-weight:600; display:flex; align-items:center; gap:6px;" title="Shift Opening & Closing SOP Checklist">
+            📋 Shift SOP Checklist
           </button>
           <button class="z-btn z-btn-secondary" id="refresh-tasks-btn" type="button" title="Refresh task queue" aria-label="Refresh Tasks" style="font-weight:600; display:flex; align-items:center; gap:6px;">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M23 4v6h-6M1 20v-6h6"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
@@ -1588,7 +1588,7 @@ function openAssignTaskModal(root) {
 
 function openComplianceReportModal(root) {
   openModal({
-    title: "Multi-Outlet Task Compliance & Oversight (F331, F333)",
+    title: "Multi-Outlet Task Compliance & Oversight",
     maxWidth: "750px",
     body: `
       <div id="compliance-modal-body" style="color:var(--ink);padding:4px 0;">
@@ -1797,7 +1797,7 @@ function openShiftSopChecklistModal(root) {
   ];
 
   openModal({
-    title: "Shift Opening & Closing SOP Checklist (F326–F333)",
+    title: "Shift Opening & Closing SOP Checklist",
     maxWidth: "560px",
     body: `
       <div style="display:flex; flex-direction:column; gap:14px; font-size:12.5px; color:var(--ink);">

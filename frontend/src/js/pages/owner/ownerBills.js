@@ -1944,10 +1944,10 @@ async function openReceiptModal(billId) {
           <button class="z-btn z-btn-sm z-btn-ghost" id="btn-modal-reprint-receipt" type="button" style="font-size:11.5px; border:1px solid var(--border-subtle); flex:1;">
             🖨️ Log &amp; Audit Reprint
           </button>
-          <button class="z-btn z-btn-sm z-btn-secondary" id="btn-modal-export-einvoice" type="button" style="font-size:11px; flex:1;" title="Export Statutory NIC E-Invoice JSON Payload (A003)">
+          <button class="z-btn z-btn-sm z-btn-secondary" id="btn-modal-export-einvoice" type="button" style="font-size:11px; flex:1;" title="Export Statutory NIC E-Invoice JSON Payload">
             📄 E-Invoice JSON (INV-01)
           </button>
-          <button class="z-btn z-btn-sm z-btn-secondary" id="btn-modal-export-ewaybill" type="button" style="font-size:11px; flex:1;" title="Generate Statutory NIC E-Way Bill JSON Payload (A003)">
+          <button class="z-btn z-btn-sm z-btn-secondary" id="btn-modal-export-ewaybill" type="button" style="font-size:11px; flex:1;" title="Generate Statutory NIC E-Way Bill JSON Payload">
             🚛 E-Way Bill (EWB-01)
           </button>
         </div>

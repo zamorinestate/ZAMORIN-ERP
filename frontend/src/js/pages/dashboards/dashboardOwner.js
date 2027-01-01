@@ -982,7 +982,7 @@ export function renderDashboardBodyHtml(data) {
           <span style="font-size:18px;">⚖️</span>
           <div>
             <h2 style="font-size:15px;font-weight:700;margin:0;color:var(--ink);">
-              Statutory Compliance &amp; Section 194-O TDS Oversight (A090)
+              Statutory Compliance &amp; Section 194-O TDS Oversight
             </h2>
             <p style="font-size:11.5px;color:var(--muted);margin:0;">
               E-Commerce Operator TDS liability (1.0%) across aggregators and menu catalogue GST HSN classification.

@@ -408,6 +408,9 @@ class AggregatorIntakeService {
       }
     }
 
+    // A full pause also stops the café's own web orders, which is the part this app controls
+    if (normProvider === 'ALL') config.set('directWeb.pausedUntil', pausedUntil || new Date('9999-12-31'));
+
     config.markModified('aggregators');
     await config.save();
 
@@ -468,6 +471,8 @@ class AggregatorIntakeService {
         config.aggregators[p].pauseReason = null;
       }
     }
+
+    if (normProvider === 'ALL') config.set('directWeb.pausedUntil', null);
 
     config.markModified('aggregators');
     await config.save();

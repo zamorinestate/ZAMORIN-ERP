@@ -5,6 +5,7 @@ const { UniversalQrRecord, QR_TYPES } = require('../models/UniversalQrRecord');
 const { generateQrSvg } = require('../utils/qrCodeGen');
 const { ApiError } = require('../utils/ApiError');
 const auditService = require('./auditService');
+const { getPublicAppOrigin } = require('./cafeAccessCryptoService');
 
 const QR_SECRET = process.env.QR_HMAC_SECRET || 'zamorin-universal-qr-secret-key-2026';
 
@@ -50,7 +51,8 @@ class UniversalQrService {
         payload = `https://zamorin.app/cafe/${encodeURIComponent(targetEntityId)}/login?t=${opaqueToken}`;
         break;
       case 'TABLE_ORDER':
-        payload = `https://zamorin.cafe/#/qr/${encodeURIComponent(cafeId || targetEntityId)}/${encodeURIComponent(metadata.tableNumber || '1')}?table=${encodeURIComponent(metadata.tableNumber || '1')}&t=${opaqueToken}`;
+        // The guest's phone opens the menu of this table, without signing in
+        payload = `${getPublicAppOrigin()}/#qr-order/${opaqueToken}`;
         break;
       case 'EMPLOYEE_BADGE':
         payload = `ZAMORIN:EMP:${encodeURIComponent(targetEntityId)}:${opaqueToken}`;

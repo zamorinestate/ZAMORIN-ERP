@@ -60,6 +60,7 @@ import {
   showGlassAlert,
   abortActivePasskeyRequests,
 } from "./pages/login2.js?v=3.5.0";
+import { mountGuestQrOrdering } from "./pages/frontdesk/guestQrOrdering.js";
 import { mountPublicCafeGateway } from "./pages/terminal/cafeGatewayPage.js";
 import "./responsiveAuditor.js";
 
@@ -1033,6 +1034,12 @@ async function boot() {
       ? new URLSearchParams(window.location.search)
       : null;
 
+  // A guest who scanned the code on a table: open that table's menu, without signing in
+  if (urlHash.startsWith("qr-order/")) {
+    await mountGuestQrOrdering(document.getElementById("app"), urlHash.slice("qr-order/".length));
+    return;
+  }
+
   // Direct Café Access QR / Link / PIN Gateway Routing (P0-02, P0-02B, REC-03)
   const pathname = typeof window !== "undefined" ? window.location.pathname : "";
   const isCShortPath = pathname.startsWith("/c/") || urlHash.startsWith("c/");
@@ -1243,7 +1250,9 @@ if (typeof window !== "undefined") {
   window.addEventListener("hashchange", () => {
     abortActivePasskeyRequests();
     const rawHash = window.location.hash.replace(/^#/, "");
-    if (rawHash === "login" || rawHash === "login2") {
+    if (rawHash.startsWith("qr-order/")) {
+      mountGuestQrOrdering(document.getElementById("app"), rawHash.slice("qr-order/".length));
+    } else if (rawHash === "login" || rawHash === "login2") {
       if (rawHash === "login2" && typeof window !== "undefined" && window.history && window.history.replaceState) {
         window.history.replaceState(null, "", "/login");
       }

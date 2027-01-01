@@ -663,7 +663,7 @@ function renderDirectoryTab(vendors, isMaster) {
                           <td>${statusBadge}</td>
                           <td style="text-align:right;white-space:nowrap;">
                             <button class="btn btn-sm btn-ghost vnd-view-360-btn" data-id="${v.vendorId}" type="button" title="View 360 Profile">360° Profile</button>
-                            <button class="btn btn-sm btn-ghost vnd-import-cat-btn" data-id="${v.vendorId}" type="button" title="Import Supplier Material Mappings (A093-A095)">📥 Catalog</button>
+                            <button class="btn btn-sm btn-ghost vnd-import-cat-btn" data-id="${v.vendorId}" type="button" title="Import Supplier Material Mappings">📥 Catalog</button>
                             ${
                               isMaster
                                 ? `
@@ -1078,7 +1078,7 @@ function renderBankGovernanceTab(vendors, isMaster) {
       <div style="margin-top:24px; padding-top:16px; border-top:1px solid var(--line);">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
           <div style="display:flex; align-items:center; gap:10px;">
-            <h2 style="font-size:15px; font-weight:800; margin:0; color:var(--ink); letter-spacing:-0.01em;">Custom Supplier Payment Types (F144)</h2>
+            <h2 style="font-size:15px; font-weight:800; margin:0; color:var(--ink); letter-spacing:-0.01em;">Custom Supplier Payment Types</h2>
             <span class="badge badge-neutral" style="font-family:var(--font-mono, monospace); font-weight:700; font-size:11.5px;">${customPaymentTypes.length}</span>
           </div>
           ${isMasterOrOwner ? `<button class="btn btn-sm btn-primary cp-add-btn" type="button">+ Add Payment Type</button>` : ''}
@@ -1200,7 +1200,7 @@ function renderContinuityRiskTab(vendors) {
       <div style="margin-top:24px; padding-top:16px; border-top:1px solid var(--line);">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
           <div style="display:flex; align-items:center; gap:10px;">
-            <h2 style="font-size:15px; font-weight:800; margin:0; color:var(--ink); letter-spacing:-0.01em;">Cross-Outlet Fallback Suppliers (F145)</h2>
+            <h2 style="font-size:15px; font-weight:800; margin:0; color:var(--ink); letter-spacing:-0.01em;">Cross-Outlet Fallback Suppliers</h2>
             <span class="badge badge-neutral" style="font-family:var(--font-mono, monospace); font-weight:700; font-size:11.5px;">${fallbackSuppliers.length}</span>
           </div>
           <button class="btn btn-sm btn-primary fs-add-btn" data-cafe-id="ZC-0001" type="button">+ Add Fallback</button>
@@ -2062,7 +2062,7 @@ export function wireVendors(container, subroute) {
             <div style="display:flex;justify-content:space-between;align-items:center;margin:0 0 8px;">
               <h4 style="font-size:14px;font-weight:700;margin:0;">Approved Item Catalogue (${vendor.itemCatalogue?.length || 0})</h4>
               <button class="btn btn-sm btn-secondary vnd-import-cat-modal-btn" data-id="${vendor.vendorId}" type="button">
-                📥 Import Mappings (A093)
+                📥 Import Mappings
               </button>
             </div>
             <div style="max-height:160px;overflow-y:auto;border:1px solid var(--border);border-radius:6px;">
@@ -3503,7 +3503,7 @@ export function wireVendors(container, subroute) {
 }
 
 function openImportMaterialMappingsModal(vendor) {
-  openModal(`Import Material Mappings: ${vendor.name} (A093-A095)`, `
+  openModal(`Import Material Mappings: ${vendor.name}`, `
     <div style="font-size:13px;padding:6px 0;">
       <p style="margin:0 0 12px;color:var(--muted);font-size:12px;">
         Bulk map supplier SKUs, negotiated unit prices, pack sizes, and GST tax classifications to internal inventory item IDs.

@@ -235,7 +235,7 @@ function renderTemplatesTab() {
       <!-- Outlet Settings Copy Tool (F192, F193, F194) -->
       <div style="background:var(--surface-raised,#242220);padding:20px;border-radius:8px;border:1px solid var(--line,#33302c);">
         <div style="font-size:13px;font-weight:800;color:var(--bronze-400);text-transform:uppercase;margin-bottom:12px;">
-          Multi-Outlet Settings Synchronization (F192)
+          Multi-Outlet Settings Synchronization
         </div>
 
         <!-- Prominent F193 Protection Alert -->
@@ -316,11 +316,11 @@ function renderMigrationTab() {
           <div>
             <label style="display:block;font-size:12px;font-weight:700;color:var(--muted);margin-bottom:4px;">Migration Domain Scope:</label>
             <select id="sel-migration-domain" style="width:100%;background:var(--surface,#1b1a18);color:var(--ink);border:1px solid var(--line,#33302c);padding:6px 10px;border-radius:6px;font-size:13px;">
-              <option value="SUPPLIER_MAPPING">Supplier &amp; Material Mappings (A093, A094, A095)</option>
-              <option value="OPENING_STOCK_BATCH">Opening Stock Batch Lots (F169)</option>
-              <option value="CUSTOMER_CRM">Customer Profiles, Loyalty &amp; Dues (F341)</option>
-              <option value="RECIPE_WORKBOOK">Recipe Workbook Bulk Editing (A101-A104)</option>
-              <option value="STARTER_INGREDIENTS">Suggested Starter Ingredients (A099, A100)</option>
+              <option value="SUPPLIER_MAPPING">Supplier &amp; Material Mappings</option>
+              <option value="OPENING_STOCK_BATCH">Opening Stock Batch Lots</option>
+              <option value="CUSTOMER_CRM">Customer Profiles, Loyalty &amp; Dues</option>
+              <option value="RECIPE_WORKBOOK">Recipe Workbook Bulk Editing</option>
+              <option value="STARTER_INGREDIENTS">Suggested Starter Ingredients</option>
             </select>
           </div>
           <div>

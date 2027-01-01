@@ -1843,7 +1843,7 @@ function renderConnected() {
         <div>
           <div style="display:flex;align-items:center;gap:8px;">
             <span style="font-size:18px;">🌐</span>
-            <h2 class="settings-card-title">Google Business Profile &amp; Location Hub (A005, A006)</h2>
+            <h2 class="settings-card-title">Google Business Profile &amp; Location Hub</h2>
           </div>
           <div class="settings-card-subtitle">Connect Google My Business locations, manage customer reviews, and monitor profile performance.</div>
         </div>
@@ -1887,7 +1887,7 @@ function renderConnected() {
         <div>
           <div style="display:flex;align-items:center;gap:8px;">
             <span style="font-size:18px;">⚖️</span>
-            <h2 class="settings-card-title">Weighing Scale &amp; Barcode Label Configurator (A043, A105, A106)</h2>
+            <h2 class="settings-card-title">Weighing Scale &amp; Barcode Label Configurator</h2>
           </div>
           <div class="settings-card-subtitle">Configure hardware weighing scale port protocols, barcode weight divisor math (C02), and label sizes.</div>
         </div>

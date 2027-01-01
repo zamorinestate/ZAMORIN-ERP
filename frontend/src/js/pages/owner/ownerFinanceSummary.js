@@ -252,7 +252,7 @@ function renderOwnerFinanceSummaryInner() {
       <!-- Interactive Subnav Tabs -->
       <div class="subnav-bar" style="display:flex; gap:6px; border-bottom:1px solid var(--border-subtle); margin-bottom:20px; overflow-x:auto; padding-bottom:4px;">
         <button class="subnav-btn ${activeTab === "overview" ? "active" : ""}" data-tab="overview">Executive Overview</button>
-        <button class="subnav-btn ${activeTab === "daily-payouts" ? "active" : ""}" data-tab="daily-payouts">Daily Payouts & Aggregators (A001)</button>
+        <button class="subnav-btn ${activeTab === "daily-payouts" ? "active" : ""}" data-tab="daily-payouts">Daily Payouts & Aggregators</button>
         <button class="subnav-btn ${activeTab === "matrix" ? "active" : ""}" data-tab="matrix">Multi-Café Matrix</button>
         <button class="subnav-btn ${activeTab === "revenue-bridge" ? "active" : ""}" data-tab="revenue-bridge">Revenue &amp; Tax Bridge</button>
         <button class="subnav-btn ${activeTab === "cost-leakage" ? "active" : ""}" data-tab="cost-leakage">Cost &amp; Leakage Control</button>
@@ -431,7 +431,7 @@ function renderDailyPayoutWidget(payouts) {
         <div style="display:flex; align-items:center; gap:10px;">
           <span style="font-size:20px;">💳</span>
           <div>
-            <div style="font-size:13px; font-weight:700; color:var(--ink);">Daily Financial Activity, Payouts &amp; Deductions (A001)</div>
+            <div style="font-size:13px; font-weight:700; color:var(--ink);">Daily Financial Activity, Payouts &amp; Deductions</div>
             <div style="font-size:11.5px; color:var(--muted);">Consolidates daily platform sales, commissions, EDC card batches, and estimated bank deposits.</div>
           </div>
         </div>
@@ -506,10 +506,10 @@ function renderDailyPayoutsTab(payouts) {
     <div class="z-card" style="padding:22px; margin-bottom:24px;">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; flex-wrap:wrap; gap:10px;">
         <div>
-          <h3 style="font-size:16px; font-weight:800; margin:0 0 4px; color:var(--ink);">Daily Financial Activity, Payouts &amp; Bank Remittances (A001)</h3>
+          <h3 style="font-size:16px; font-weight:800; margin:0 0 4px; color:var(--ink);">Daily Financial Activity, Payouts &amp; Bank Remittances</h3>
           <p style="font-size:12px; color:var(--muted); margin:0;">Authoritative consolidation of aggregator payouts, commission deductions, card terminals and bank accounts.</p>
         </div>
-        <span class="z-badge info" style="font-size:11px; font-weight:700;">AUDIT COMPLIANT (F001–F351)</span>
+        <span class="z-badge info" style="font-size:11px; font-weight:700;">AUDIT COMPLIANT</span>
       </div>
 
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:14px; margin-bottom:20px;">

@@ -20,6 +20,10 @@ const { SequenceCounter } = require('../src/models/SequenceCounter');
 SequenceCounter.generateId = async ({ prefix }) => `${prefix}-0001`;
 SequenceCounter.getNextNumber = async () => 1;
 
+const { User } = require('../src/models/User');
+// The overview shows employee names
+User.find = () => ({ select: () => ({ lean: async () => [] }) });
+
 // Global Mongoose save bypass
 mongoose.Model.prototype.save = async function () { return this; };
 Attendance.prototype.save = async function () { return this; };
