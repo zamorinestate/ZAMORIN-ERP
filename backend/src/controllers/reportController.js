@@ -3841,7 +3841,7 @@ const generateZurfExport = asyncHandler(async (request, response) => {
         manifest: {
           reportTitle,
           scope: resolvedScope,
-          period: periodLabel,
+          period: period || periodLabel,
           runId: xlsxResult.runId,
           rowCount: rows.length,
         },
