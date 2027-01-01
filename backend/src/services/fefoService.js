@@ -11,6 +11,8 @@
  * 4. Generates proactive expiry alerts (NEAR_EXPIRY, EXPIRED_STILL_AVAILABLE).
  */
 
+const mongoose = require('mongoose');
+const { CafeInventoryConfig } = require('../models/CafeInventoryConfig');
 const { InventoryLot } = require('../models/InventoryLot');
 const { StockMovement } = require('../models/StockMovement');
 const { ApiError } = require('../utils/ApiError');
@@ -106,6 +108,49 @@ class FefoService {
   }
 
   /**
+   * Keeps the café's stock figure in step with its batches. Returns the new amount on hand.
+   */
+  static async changeOnHand({ organisationId, cafeId, itemId, delta, session = null }) {
+    if (mongoose.connection?.readyState !== 1) return null;
+    const moved = (field) => ({ $max: [0, { $round: [{ $add: [{ $ifNull: [field, 0] }, delta] }, 6] }] });
+    const config = await CafeInventoryConfig.findOneAndUpdate(
+      { organisationId, cafeId, itemId },
+      [{
+        $set: {
+          currentQuantityBase: moved('$currentQuantityBase'),
+          availableQuantityBase: moved('$availableQuantityBase'),
+          lastMovementAt: new Date(),
+        },
+      }],
+      { updatePipeline: true, returnDocument: 'after', ...(session ? { session } : {}) }
+    );
+    return config ? config.currentQuantityBase : null;
+  }
+
+  /**
+   * Takes a quantity out of the batches after the stock figure was already lowered by hand
+   * (wastage, a count correction). Batches may hold less than the figure, which is fine.
+   */
+  static async drainLots({ organisationId, cafeId, itemId, quantity, lotId = null }) {
+    if (mongoose.connection?.readyState !== 1) return;
+    let left = Number(quantity) || 0;
+    const lots = await InventoryLot.find({
+      organisationId, cafeId, itemId, quantityBase: { $gt: 0 },
+      ...(lotId ? { lotId } : { status: 'AVAILABLE' }),
+    }).sort({ expiryDate: 1, createdAt: 1 }).limit(200).lean();
+    for (const lot of lots) {
+      if (left <= 0) break;
+      const take = Math.min(left, lot.quantityBase);
+      const rest = Number((lot.quantityBase - take).toFixed(6));
+      await InventoryLot.updateOne(
+        { _id: lot._id, quantityBase: lot.quantityBase },
+        { $set: { quantityBase: rest, ...(rest === 0 && lot.status === 'AVAILABLE' ? { status: 'DEPLETED' } : {}) } }
+      );
+      left = Number((left - take).toFixed(6));
+    }
+  }
+
+  /**
    * Executes FEFO deduction atomically across multiple lots with concurrency guard.
    */
   static async executeFefoDeduction({
@@ -119,6 +164,7 @@ class FefoService {
     referenceId = '',
     referenceType = 'BILL',
     userId = 'SYSTEM',
+    allowShortage = false,
   }) {
     if (!organisationId || !cafeId || !itemId || requiredQuantity <= 0) {
       throw new ApiError(400, 'INVALID_FEFO_PARAMS', 'Valid organisationId, cafeId, itemId, and positive requiredQuantity are required.');
@@ -144,7 +190,7 @@ class FefoService {
 
     const lots = await lotQuery.lean();
 
-    if (!lots || lots.length === 0) {
+    if ((!lots || lots.length === 0) && !allowShortage) {
       throw new ApiError(400, 'NO_AVAILABLE_LOTS', `No available lots found for item ${itemId} at café ${cafeId}.`);
     }
 
@@ -152,7 +198,7 @@ class FefoService {
     const validLots = [];
     const expiredLots = [];
 
-    for (const lot of lots) {
+    for (const lot of lots || []) {
       if (lot.expiryDate && lot.expiryDate < todayStr) {
         expiredLots.push(lot);
       } else {
@@ -195,10 +241,12 @@ class FefoService {
         );
 
         if (updated) {
-          if (updated.quantityBase === 0) {
+          // Less than a thousandth of a gram left is rounding, not stock
+          if (Math.abs(updated.quantityBase) < 1e-6) {
+            updated.quantityBase = 0;
             await InventoryLot.updateOne(
               { _id: updated._id },
-              { $set: { status: 'DEPLETED' } },
+              { $set: { status: 'DEPLETED', quantityBase: 0, remainingQuantity: 0 } },
               session ? { session } : {}
             ).catch(() => {});
           }
@@ -252,6 +300,53 @@ class FefoService {
       }
     }
 
+    if (remainingNeeded > 0 && allowShortage) {
+      // A sale has already happened. Use stock that was entered without a batch, and never go below zero.
+      const onHand = await this.changeOnHand({
+        organisationId, cafeId, itemId, session,
+        delta: -(Number(requiredQuantity) - remainingNeeded),
+      });
+      const untracked = Math.min(remainingNeeded, Math.max(0, onHand ?? 0));
+      if (untracked > 0) {
+        await this.changeOnHand({ organisationId, cafeId, itemId, session, delta: -untracked });
+        const movementId = `SM-${Date.now()}-${Math.random().toString(36).substring(2, 7).toUpperCase()}`;
+        await StockMovement.create(
+          [{
+            organisationId, movementId, cafeId, itemId,
+            movementType: 'CONSUMPTION',
+            quantityBase: -untracked,
+            balanceBeforeBase: onHand,
+            balanceAfterBase: Number((onHand - untracked).toFixed(6)),
+            referenceId: sourceTx,
+            referenceType: referenceType || 'BILL',
+            performedByUserId: userId || 'SYSTEM',
+            reason: `Used for ${sourceTx || itemId}, from stock without a batch`,
+          }],
+          session ? { session } : {}
+        );
+        deductions.push({ lotId: null, deductedQuantity: untracked, newBalance: Number((onHand - untracked).toFixed(6)), movementId, sourceTransaction: sourceTx });
+        remainingNeeded = Number((remainingNeeded - untracked).toFixed(6));
+      }
+      if (deductions.length > 0) {
+        return {
+          success: true,
+          itemId,
+          totalDeducted: Number((requiredQuantity - remainingNeeded).toFixed(6)),
+          shortage: remainingNeeded,
+          deductions,
+          allocatedLots: deductions.filter((d) => d.lotId).map((d) => ({
+            lotId: d.lotId,
+            quantityConsumed: d.deductedQuantity,
+            movementId: d.movementId,
+            sourceTransaction: d.sourceTransaction,
+          })),
+        };
+      }
+      if (!lots || lots.length === 0) {
+        throw new ApiError(400, 'NO_AVAILABLE_LOTS', `No available lots found for item ${itemId} at café ${cafeId}.`);
+      }
+    }
+
     if (remainingNeeded > 0) {
       if (!session && deductions.length > 0) {
         // Rollback partial deductions made in this standalone call to maintain atomicity
@@ -275,6 +370,8 @@ class FefoService {
         `Insufficient non-expired stock for item ${itemId}. Required: ${requiredQuantity}, Unfulfilled: ${remainingNeeded}.`
       );
     }
+
+    await this.changeOnHand({ organisationId, cafeId, itemId, session, delta: -Number(requiredQuantity) });
 
     return {
       success: true,

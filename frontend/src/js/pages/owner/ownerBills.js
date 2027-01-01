@@ -1900,13 +1900,13 @@ async function openReceiptModal(billId) {
   const thermalMarkup = renderPosThermalReceiptHtml(bill, {
     tradeName: CAFE_NAMES[bill.cafeId] || bill.cafeName || 'Zamorin Café',
     gstin: bill.gstRegistrationNumber || '',
-    address: bill.cafeAddress || '123, Koramangala 5th Block, Bengaluru',
+    address: bill.cafeAddress || '',
     paperWidth: '80',
   });
 
   const corporateMarkup = renderCorporateInvoiceHtml(bill, {
     tradeName: CAFE_NAMES[bill.cafeId] || bill.cafeName || 'Zamorin Café',
-    legalName: 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.',
+    legalName: bill.cafeLegalName || '',
     gstin: bill.gstRegistrationNumber || '',
   });
 
@@ -1979,7 +1979,7 @@ async function openReceiptModal(billId) {
       try {
         const { blob, filename } = generateInvoicePdf(bill, {
           tradeName: CAFE_NAMES[bill.cafeId] || bill.cafeName || 'Zamorin Café',
-          legalName: 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.',
+          legalName: bill.cafeLegalName || '',
         });
         const url = URL.createObjectURL(blob);
         const a = document.createElement("a");

@@ -1,4 +1,5 @@
 // PAGE: My Payslips (SCR-015) — Comprehensive 364-Stage Employee Payroll Self-Service, Statutory Form V Wage Slips, Form No. 130 Tax Documents, Retroactive Difference Engine & Financial Integrity Platform
+import { state as appState } from "../../state.js";
 import {
   ApiClientError,
   apiGet,
@@ -642,8 +643,8 @@ function renderFormVTab(payslips) {
       <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin-bottom:18px;">
         <div class="z-card" style="padding:14px;">
           <div style="color:#38bdf8;font-size:11px;font-weight:700;text-transform:uppercase;margin-bottom:8px;">Establishment & Workman</div>
-          ${detailRow("Establishment", "Zamorin Speciality Coffee & Kitchens Pvt Ltd")}
-          ${detailRow("Outlet / Branch", p.cafeId ? `${p.cafeName || p.cafeId} (${p.cafeId})` : (state.currentCafeId || "Assigned Outlet"))}
+          ${detailRow("Establishment", "Zamorin Estate Pvt. Ltd.")}
+          ${detailRow("Outlet / Branch", p.cafeId ? `${p.cafeName || p.cafeId} (${p.cafeId})` : (appState.currentCafeId || "Assigned Outlet"))}
           ${detailRow("Workman Name", p.employeeName, { strong: true })}
           ${detailRow("Employee ID / Token", p.employeeUserId)}
           ${detailRow("Designation", p.jobTitle || "Barista")}
@@ -1014,9 +1015,8 @@ function renderPrintablePayslip(payslip) {
 </head>
 <body>
   <div class="header">
-    <div class="company">Zamorin Speciality Coffee & Kitchens Pvt. Ltd.</div>
+    <div class="company">Zamorin Estate Pvt. Ltd.</div>
     <div class="title">Salary Slip for the Month of ${escapeHtml(formatPeriod(payslip.periodKey))}</div>
-    <div style="font-size: 11px; color: #64748b; margin-top: 2px;">Regd. Office: Calicut, Kerala · CIN: U55101KA2024PTC189201</div>
   </div>
 
   <table>
@@ -1482,7 +1482,7 @@ function showForm130Modal(root) {
       <div style="display:flex;justify-content:space-between;align-items:flex-start;border-bottom:1px solid #e2e8f0;padding-bottom:12px;margin-bottom:16px;">
         <div>
           <h3 style="margin:0;font-size:16px;font-weight:800;color:#0f172a;">Form No. 130 TDS Certificate (FY 2026-27 Framework)</h3>
-          <div style="font-size:11.5px;color:#64748b;">Statutory Deductor: Zamorin Speciality Coffee & Kitchens Pvt Ltd (TAN: BLRZ12991A)</div>
+          <div style="font-size:11.5px;color:#64748b;">Statutory Deductor: Zamorin Estate Pvt. Ltd.</div>
         </div>
         <button class="z-btn z-btn-sm z-btn-ghost" data-close-doc style="font-size:16px;">✕</button>
       </div>

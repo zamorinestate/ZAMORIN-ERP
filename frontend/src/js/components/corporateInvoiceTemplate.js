@@ -15,6 +15,7 @@
 // =============================================================================
 
 import { generateQrSvg } from '../utils/qrCodeGen.js';
+import { publicInvoiceUrl } from '../utils/publicInvoiceUrl.js';
 
 function escapeHtml(str) {
   if (!str) return '';
@@ -31,10 +32,12 @@ export function renderCorporateInvoiceHtml(bill, cafeBranding = {}) {
   const dateStr = bill.businessDate || new Date().toISOString().slice(0, 10);
   const dueDateStr = bill.dueDate || dateStr;
   const cafeName = cafeBranding.tradeName || bill.cafeName || 'Zamorin Café';
-  const legalName = cafeBranding.legalName || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.';
+  const legalName = cafeBranding.legalName || bill.cafeLegalName || cafeName;
   const gstin = cafeBranding.gstin || bill.gstRegistrationNumber || bill.sellerGstin || '';
-  const address = cafeBranding.address || '6128 West Media Spencer, BLR-560095';
-  const customerName = bill.customerName || (bill.tableNumber ? `Guest (${bill.tableNumber})` : 'Johnson Doe');
+  const address = cafeBranding.address || bill.cafeAddress || '';
+  const phone = cafeBranding.phone || bill.cafePhone || '';
+  const email = cafeBranding.email || bill.cafeEmail || '';
+  const customerName = bill.customerName || (bill.tableNumber ? `Guest (${bill.tableNumber})` : 'Guest');
   const customerSub = bill.customerTagline || legalName;
   const paymentMethod = bill.paymentMethod || 'UPI / Online';
 
@@ -68,17 +71,11 @@ export function renderCorporateInvoiceHtml(bill, cafeBranding = {}) {
     ? bill.lineItems
     : ((Array.isArray(bill.items) && bill.items.length > 0) ? bill.items : null);
 
-  const items = rawItems || [
-    { itemNameSnapshot: 'Product One Goes Here', quantity: 2, unitPricePaisa: 4000 },
-    { itemNameSnapshot: 'Product Two Goes Here', quantity: 1, unitPricePaisa: 8000 },
-    { itemNameSnapshot: 'Product Three Goes Here', quantity: 3, unitPricePaisa: 1000 },
-    { itemNameSnapshot: 'Product Four Goes Here', quantity: 1, unitPricePaisa: 5000 },
-    { itemNameSnapshot: 'Product Five Goes Here', quantity: 2, unitPricePaisa: 20000 },
-  ];
+  const items = rawItems || [];
 
-  const qrUrl = bill.softCopyUrl || bill.invoiceUrl || `https://zamorin.cafe/qr/v1/inv/${encodeURIComponent(invoiceNum)}`;
+  const qrUrl = publicInvoiceUrl(bill);
   let qrSvgMarkup = '';
-  try {
+  if (qrUrl) try {
     const rawSvg = generateQrSvg(qrUrl, { size: 104, margin: 1, includeLogo: false });
     qrSvgMarkup = rawSvg.replace(
       '<svg ',
@@ -154,11 +151,11 @@ export function renderCorporateInvoiceHtml(bill, cafeBranding = {}) {
             </div>
             <div style="display:flex;align-items:center;gap:12px;">
               <span style="font-weight:900;font-size:12px;color:#000000;min-width:14px;">W</span>
-              <span style="color:#0f172a;font-weight:600;">contact@zamorincafe.com, www.zamorincafe.com</span>
+              <span style="color:#0f172a;font-weight:600;">${escapeHtml(email)}</span>
             </div>
             <div style="display:flex;align-items:center;gap:12px;">
               <span style="font-weight:900;font-size:12px;color:#000000;min-width:14px;">P</span>
-              <span style="color:#0f172a;font-weight:600;">+91 80 4123 4567, +91 98765 43210</span>
+              <span style="color:#0f172a;font-weight:600;">${escapeHtml(phone)}</span>
             </div>
           </div>
         </div>
@@ -200,7 +197,7 @@ export function renderCorporateInvoiceHtml(bill, cafeBranding = {}) {
 
           <!-- "Total Due:" High-Contrast Card -->
           <div style="background:#f8fafc;border:1.5px solid #cbd5e1;border-radius:12px;padding:9px 24px;text-align:right;box-shadow:0 2px 6px rgba(0,0,0,0.04);box-sizing:border-box;">
-            <div style="font-size:10.5px;font-weight:800;color:#475569;text-transform:uppercase;letter-spacing:0.04em;">Total Due:</div>
+            <div style="font-size:10.5px;font-weight:800;color:#475569;text-transform:uppercase;letter-spacing:0.04em;">Total:</div>
             <div style="font-size:22px;font-weight:900;color:#000000;letter-spacing:0.01em;margin-top:1px;">
               ₹${grandTotal.toFixed(2)}
             </div>
@@ -237,7 +234,7 @@ export function renderCorporateInvoiceHtml(bill, cafeBranding = {}) {
             const unitPrice = it.unitPricePaisa !== undefined
               ? (it.unitPricePaisa / 100)
               : (it.unitPrice !== undefined ? Number(it.unitPrice) : (it.price !== undefined ? Number(it.price) : 0));
-            const lineTot = it.lineTotalPaisa !== undefined
+            const lineTot = it.unitPricePaisa === undefined && it.lineTotalPaisa !== undefined
               ? (it.lineTotalPaisa / 100)
               : (it.lineTotal !== undefined ? Number(it.lineTotal) : (unitPrice * qty));
             const price = unitPrice.toFixed(2);
@@ -280,17 +277,8 @@ export function renderCorporateInvoiceHtml(bill, cafeBranding = {}) {
             <div style="background:#0a0f1d;border:1px solid #000000;border-radius:6px;padding:5px 12px;font-weight:900;font-size:11px;color:#ffffff;letter-spacing:0.04em;">
               ${escapeHtml(paymentMethod.toUpperCase())}
             </div>
-            <div style="font-size:11px;font-weight:700;color:#0062ea;">
-              billing@zamorincafe.com
-            </div>
           </div>
 
-          <div style="font-size:11.5px;font-weight:900;color:#000000;margin-bottom:4px;">
-            Terms &amp; Conditions
-          </div>
-          <div style="font-size:10px;font-weight:600;line-height:1.5;color:#334155;max-width:330px;">
-            Goods once sold are non-refundable. All prices inclusive of applicable statutory taxes. This document serves as an official electronic retained tax invoice under GST statutory provisions.
-          </div>
         </div>
 
         <!-- Right: Totals Breakdown & Vibrant Grand Total Banner -->
@@ -328,7 +316,7 @@ export function renderCorporateInvoiceHtml(bill, cafeBranding = {}) {
         <div style="display:flex;align-items:center;justify-content:space-between;">
           
           <!-- Signature Bottom-Left Vibrant Blue QR Tab with Soft Copy Indication -->
-          <div style="display:flex;align-items:flex-end;margin-left:-44px;margin-bottom:-28px;">
+          ${qrUrl ? `<div style="display:flex;align-items:flex-end;margin-left:-44px;margin-bottom:-28px;">
             <div style="background:linear-gradient(135deg, #0062ea 0%, #004ec4 100%);padding:14px 20px 16px 24px;border-top-right-radius:36px;display:inline-flex;flex-direction:column;align-items:center;justify-content:center;box-shadow:0 8px 24px rgba(0,98,234,0.35);">
               <div class="zamorin-qr-card" style="background:#ffffff;padding:8px;border-radius:12px;box-shadow:0 4px 14px rgba(0,0,0,0.18);display:inline-flex;align-items:center;justify-content:center;width:120px;height:120px;box-sizing:border-box;">
                 ${qrSvgMarkup}
@@ -342,50 +330,15 @@ export function renderCorporateInvoiceHtml(bill, cafeBranding = {}) {
                 </div>
               </div>
             </div>
-          </div>
+          </div>` : '<div></div>'}
 
-          <!-- Signature Bottom-Right 3 Contact Badges with Razor-Sharp Inline Vector SVGs -->
+          <!-- Café details -->
           <div style="display:flex;align-items:center;gap:22px;font-size:10.5px;color:#090d16;">
             
-            <!-- Phone Badge -->
-            <div style="display:flex;align-items:center;gap:10px;">
-              <div style="width:34px;height:34px;border-radius:50%;border:1.5px solid #94a3b8;display:flex;align-items:center;justify-content:center;background:#ffffff;box-shadow:0 2px 5px rgba(0,0,0,0.05);flex-shrink:0;">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0062ea" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:15px !important;height:15px !important;display:block;">
-                  <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>
-                </svg>
-              </div>
-              <div style="line-height:1.3;">
-                <div style="font-weight:900;color:#000000;">+91 80 4123 4567</div>
-                <div style="font-weight:700;color:#334155;">+91 98765 43210</div>
-              </div>
-            </div>
-
-            <!-- Email / Web Badge -->
-            <div style="display:flex;align-items:center;gap:10px;">
-              <div style="width:34px;height:34px;border-radius:50%;border:1.5px solid #94a3b8;display:flex;align-items:center;justify-content:center;background:#ffffff;box-shadow:0 2px 5px rgba(0,0,0,0.05);flex-shrink:0;">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0062ea" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:15px !important;height:15px !important;display:block;">
-                  <rect x="2" y="4" width="20" height="16" rx="2"/>
-                  <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>
-                </svg>
-              </div>
-              <div style="line-height:1.3;">
-                <div style="font-weight:900;color:#000000;">contact@zamorincafe.com</div>
-                <div style="font-weight:700;color:#334155;">www.zamorincafe.com</div>
-              </div>
-            </div>
-
-            <!-- Location Badge -->
-            <div style="display:flex;align-items:center;gap:10px;">
-              <div style="width:34px;height:34px;border-radius:50%;border:1.5px solid #94a3b8;display:flex;align-items:center;justify-content:center;background:#ffffff;box-shadow:0 2px 5px rgba(0,0,0,0.05);flex-shrink:0;">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#0062ea" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" style="width:15px !important;height:15px !important;display:block;">
-                  <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/>
-                  <circle cx="12" cy="10" r="3"/>
-                </svg>
-              </div>
-              <div style="line-height:1.3;">
-                <div style="font-weight:900;color:#000000;">123, Koramangala 5th Block</div>
-                <div style="font-weight:700;color:#334155;">Bengaluru, KA 560095</div>
-              </div>
+            <div style="line-height:1.5;text-align:right;max-width:340px;">
+              <div style="font-weight:900;color:#000000;">${escapeHtml(cafeName)}</div>
+              ${address ? `<div style="font-weight:600;color:#334155;">${escapeHtml(address)}</div>` : ''}
+              ${phone || email ? `<div style="font-weight:600;color:#334155;">${escapeHtml([phone, email].filter(Boolean).join(' · '))}</div>` : ''}
             </div>
 
           </div>

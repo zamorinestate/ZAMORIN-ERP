@@ -49,7 +49,7 @@ const trustedDeviceSchema = new mongoose.Schema(
     roleSnapshot: {
       type: String,
       required: true,
-      enum: ['MASTER', 'OWNER', 'CAFE_ADMIN', 'STAFF'],
+      enum: ['MASTER', 'OWNER', 'CAFE_ADMIN', 'STAFF', 'VENDOR'],
     },
 
     sessionVersionSnapshot: {

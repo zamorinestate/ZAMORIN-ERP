@@ -8,7 +8,7 @@ import { askText } from "../../utils/dialogs.js";
 //     no void authority, fixed device context)
 // =============================================================================
 import { apiGet, apiPost } from "../../apiClient.js";
-import { showToast, openModal, closeModal, confirmAction } from "../../components.js";
+import { showToast, openModal, closeModal, confirmAction, openApplicationLockModal } from "../../components.js";
 import { state } from "../../state.js";
 import { ROLES } from "../../navigation.js";
 import { generateInvoicePdf } from "../../utils/invoicePdfGenerator.js";
@@ -42,14 +42,52 @@ function resolvePosCafeId() {
   return user.assignedCafeIds?.[0] || user.primaryCafeId || "";
 }
 
-/** GST in rupees. A café without a GST number may not charge GST. */
-function gstOn(amount) {
+/** A café without a GST number may not charge GST. */
+function chargesGst() {
   const cafeId = resolvePosCafeId();
   const cafe = (state.cafes || []).find((c) => (c.cafeId || c.id) === cafeId);
   const registrations = cafe?.registrations;
-  if (registrations && !registrations.gstin && !registrations.gstDetails?.gstin) return 0;
-  return Math.round(amount * 0.05);
+  return !(registrations && !registrations.gstin && !registrations.gstDetails?.gstin);
 }
+
+const isZeroCollect = (tender = activeTender) =>
+  ["STAFF_MEAL", "COMPLIMENTARY"].includes(activeServiceMode) || ["STAFF_MEAL", "COMPLIMENTARY"].includes(tender);
+
+/** Totals in rupees. Same rules as the server, so the till asks for exactly what the bill says. */
+function cartTotals(entries = cart, { discount = discountPaisa, tender = activeTender } = {}) {
+  const lines = entries.map((l) => ({
+    amount: Math.round((Math.round(Math.round(l.item.price * 100)) + (Number(l.modifiers?.modifierPricePaisa) || 0)) * l.qty),
+    rate: Number(l.item.taxRatePercent ?? 5),
+  }));
+  const subtotal = lines.reduce((sum, line) => sum + line.amount, 0);
+  const discountTotal = isZeroCollect(tender) ? subtotal : Math.min(subtotal, Math.round(discount || 0));
+  const withGst = chargesGst();
+  let discountLeft = discountTotal;
+  let gst = 0;
+  lines.forEach((line, index) => {
+    const share = index === lines.length - 1
+      ? discountLeft
+      : Math.min(discountLeft, Math.round((discountTotal * line.amount) / (subtotal || 1)));
+    discountLeft -= share;
+    if (withGst) gst += 2 * Math.round(((line.amount - share) * (line.rate / 2)) / 100);
+  });
+  const exact = subtotal - discountTotal + gst;
+  const over = exact % 100;
+  const payable = exact - over + (over <= 25 ? 0 : over <= 75 ? 50 : 100); // nearest 50 paise
+  const surchargePercent = tender === "CARD" && payable > 0 ? CARD_SURCHARGE_PERCENT[activeCardType] || 0 : 0;
+  const surcharge = Math.round((payable * surchargePercent) / 100);
+  return {
+    subtotal: subtotal / 100,
+    discount: discountTotal / 100,
+    taxable: (subtotal - discountTotal) / 100,
+    gst: gst / 100,
+    surchargePercent,
+    surcharge: surcharge / 100,
+    grandTotal: (payable + surcharge) / 100,
+  };
+}
+
+const money = (rupees) => (Number(rupees) || 0).toLocaleString("en-IN", { minimumFractionDigits: Number.isInteger(Number(rupees)) ? 0 : 2, maximumFractionDigits: 2 });
 
 function getOperatorSession() {
   const user = state.auth?.user || state.user || {};
@@ -178,18 +216,11 @@ let activeCategory = "ALL";
 // The API stores category codes (BAKERY, COFFEE, MAIN_COURSE, OTHER)
 // while the POS displays human-readable labels. This map bridges them.
 const CATEGORY_LABELS = {
-  "COFFEE": "☕ Hot Coffees",
-  "BAKERY": "🥐 Bakery & Viennoiserie",
-  "MAIN_COURSE": "🍝 Savouries & Mains",
-  "OTHER": "🍰 Desserts & Other",
+  COFFEE: "☕ Coffee", TEA: "🍵 Tea", BEVERAGES_OTHER: "🥤 Other drinks", BAKERY: "🥐 Bakery", SNACKS: "🍟 Snacks",
+  STARTERS: "🥗 Starters", SOUPS: "🍲 Soups", SALADS: "🥬 Salads", MAIN_COURSE: "🍝 Main course", SIDES: "🍚 Sides",
+  DESSERTS: "🍰 Desserts", MERCHANDISE: "🛍️ Merchandise", OTHER: "⭐ Other", COMBO: "🍱 Combos",
 };
-const CATEGORY_CODES = {
-  "ALL": null,
-  "☕ Hot Coffees": "COFFEE",
-  "🥐 Bakery & Viennoiserie": "BAKERY",
-  "🍝 Savouries & Mains": "MAIN_COURSE",
-  "🍰 Desserts & Other": "OTHER",
-};
+const CATEGORY_CODES = Object.fromEntries(Object.entries(CATEGORY_LABELS).map(([code, label]) => [label, code]));
 
 let activeTender = "UPI"; // UPI | CASH | CARD | COMPLIMENTARY | SPLIT
 let searchQuery = "";
@@ -220,11 +251,7 @@ let numpadBuffer = "";
 let activeCardType = "DOMESTIC"; // DOMESTIC | CREDIT | INTERNATIONAL (A119)
 let soundboxLanguage = "en"; // en | hi | ml | ta (A057)
 
-function getCardSurchargePaisa(baseAmountPaisa, cardType) {
-  if (cardType === "INTERNATIONAL") return Math.round(baseAmountPaisa * 0.025);
-  if (cardType === "CREDIT") return Math.round(baseAmountPaisa * 0.01);
-  return 0;
-}
+const CARD_SURCHARGE_PERCENT = { CREDIT: 1, INTERNATIONAL: 2.5 };
 
 // Subview state
 let activeMainView = "POS"; // POS | PAST_ORDERS | REGISTER | DAILY_CLOSE
@@ -302,9 +329,9 @@ function broadcastToCustomerDualScreen(cartEntries = [], subtotal = 0, tax = 0, 
     const ch = new BroadcastChannel("zamorin_pos_dualscreen");
     ch.postMessage({
       items: cartEntries.map((l) => ({ name: l.item?.name || "Item", qty: l.qty, pricePaisa: Math.round((l.item?.price || 0) * 100) })),
-      subtotalPaisa: Math.round(subtotal * 100),
+      subtotalPaisa: Math.round(Math.round(subtotal * 100)),
       taxPaisa: Math.round(tax * 100),
-      totalPaisa: Math.round(grandTotal * 100),
+      totalPaisa: Math.round(Math.round(grandTotal * 100)),
     });
     ch.close();
   } catch (_) {}
@@ -341,20 +368,8 @@ function renderTerminalView() {
     return matchesCat && matchesSearch;
   });
 
-  const subtotal = cart.reduce((acc, line) => {
-    const modPrice = line.modifiers?.modifierPricePaisa ? line.modifiers.modifierPricePaisa / 100 : 0;
-    return acc + (line.item.price + modPrice) * line.qty;
-  }, 0);
-
-  const isZeroCollectMode = (activeServiceMode === "STAFF_MEAL" || activeServiceMode === "COMPLIMENTARY" || activeTender === "COMPLIMENTARY" || activeTender === "STAFF_MEAL");
-  const discount = isZeroCollectMode ? subtotal : Math.round(discountPaisa / 100);
-  const taxableAmount = Math.max(0, subtotal - discount);
-  const gst = isZeroCollectMode ? 0 : gstOn(taxableAmount);
-  const baseGrandTotal = isZeroCollectMode ? 0 : (taxableAmount + gst);
-  const cardSurchargePaisa = (activeTender === "CARD" && !isZeroCollectMode) ? getCardSurchargePaisa(baseGrandTotal * 100, activeCardType) : 0;
-  const cardSurchargeRupees = Math.round(cardSurchargePaisa / 100);
-  const grandTotal = baseGrandTotal + cardSurchargeRupees;
-
+  const isZeroCollectMode = isZeroCollect();
+  const { subtotal, discount, taxable: taxableAmount, gst, surcharge: cardSurchargeRupees, grandTotal } = cartTotals();
   // A060: Mirror live cart to Customer Dual-Screen
   broadcastToCustomerDualScreen(cart, taxableAmount, gst, grandTotal);
 
@@ -602,7 +617,7 @@ function renderTerminalView() {
           <!-- Product Cards Responsive Grid (§28–§31) -->
           <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(${isCompactMode ? "140px" : "175px"},1fr));gap:10px;overflow-y:auto;max-height:calc(100vh - 255px);padding-right:2px;">
             ${filteredItems.length ? filteredItems.map((item) => `
-              <div class="z-card z-card-pad interactive pos-item-card" data-select-product="${item.id}" style="padding:${isCompactMode ? "8px" : "12px"};cursor:pointer;display:flex;flex-direction:column;justify-content:space-between;border:1.5px solid var(--line);background:var(--surface);transition:all 0.12s ease;border-radius:8px;min-height:96px;box-shadow:var(--shadow-xs);">
+              <div class="z-card z-card-pad interactive pos-item-card" data-select-product="${item.id}" style="${item.isAvailable === false ? "opacity:0.5;" : ""}padding:${isCompactMode ? "8px" : "12px"};cursor:pointer;display:flex;flex-direction:column;justify-content:space-between;border:1.5px solid var(--line);background:var(--surface);transition:all 0.12s ease;border-radius:8px;min-height:96px;box-shadow:var(--shadow-xs);">
                 <div>
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
                     <span class="z-badge ${item.foodType === "Non-Veg" ? "danger" : "success"}" style="font-size:9px;padding:1px 4px;font-weight:800;border-radius:3px;">
@@ -610,12 +625,12 @@ function renderTerminalView() {
                     </span>
                     <span style="font-family:var(--font-mono);font-size:10px;color:var(--muted);">${item.code}</span>
                   </div>
-                  <strong style="font-size:13px;color:var(--ink);display:block;margin-bottom:2px;line-height:1.25;">${item.name}</strong>
+                  <strong style="font-size:13px;color:var(--ink);display:block;margin-bottom:2px;line-height:1.25;">${escapeHtml(item.name)}</strong>
                   ${item.hasModifiers ? `<span style="font-size:10px;color:var(--bronze-600);font-weight:700;">✦ Customisable</span>` : ""}
                 </div>
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;border-top:1px dashed var(--line);padding-top:5px;">
-                  <span style="font-family:var(--font-mono);font-weight:800;font-size:14px;color:var(--ink);">₹${item.price}</span>
-                  <span class="z-btn z-btn-sm z-btn-primary" style="padding:2px 8px;font-size:10.5px;font-weight:700;border-radius:6px;">+ Add</span>
+                  <span style="font-family:var(--font-mono);font-weight:800;font-size:14px;color:var(--ink);">₹${money(item.price)}</span>
+                  <span class="z-btn z-btn-sm z-btn-primary" style="padding:2px 8px;font-size:10.5px;font-weight:700;border-radius:6px;">${item.isAvailable === false ? "Sold out" : "+ Add"}</span>
                 </div>
               </div>
             `).join("") : `
@@ -706,22 +721,16 @@ function renderTerminalView() {
             <!-- Cart Line Items (§42–§47) -->
             <div id="pos-ticket-items" style="max-height:calc(100vh - 430px);overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding-right:2px;">
               ${cart.length ? cart.map((line) => {
-                const modPrice = line.modifiers?.modifierPricePaisa ? line.modifiers.modifierPricePaisa / 100 : 0;
+                const modPrice = (Number(line.modifiers?.modifierPricePaisa) || 0) / 100;
                 const unitTotal = line.item.price + modPrice;
                 const lineTotal = unitTotal * line.qty;
-                const modSummary = line.modifiers ? [
-                  line.modifiers.size !== "Regular" ? line.modifiers.size : null,
-                  line.modifiers.milk !== "Standard" ? line.modifiers.milk : null,
-                  line.modifiers.temperature !== "Hot" ? line.modifiers.temperature : null,
-                  line.modifiers.sweetness !== "Regular" ? line.modifiers.sweetness : null,
-                  ...(line.modifiers.addOns || []),
-                ].filter(Boolean).join(", ") : "";
+                const modSummary = escapeHtml(describeChoices(line.modifiers));
 
                 return `
                   <div style="display:flex;justify-content:space-between;align-items:flex-start;padding:6px 0;border-bottom:1px solid var(--line);">
                     <div style="flex:1;padding-right:6px;">
                       <div style="display:flex;align-items:center;gap:6px;">
-                        <strong style="font-size:13px;color:var(--ink);">${line.item.name}</strong>
+                        <strong style="font-size:13px;color:var(--ink);">${escapeHtml(line.item.name)}</strong>
                         ${line.isOpenItem || line.item?.isOpenItem ? `
                           <span style="font-size:9.5px;padding:1px 5px;background:rgba(217,119,6,0.15);color:#d97706;font-weight:700;border-radius:4px;">Open</span>
                         ` : ""}
@@ -731,14 +740,14 @@ function renderTerminalView() {
                       </div>
                       ${modSummary ? `<div style="font-size:10.5px;color:var(--bronze-600);font-weight:600;line-height:1.2;">↳ ${modSummary}</div>` : ""}
                       ${line.notes ? `<div style="font-size:10px;color:var(--muted);font-style:italic;">Note: ${escapeHtml(line.notes)}</div>` : ""}
-                      <div style="font-size:11px;color:var(--muted);font-family:var(--font-mono);margin-top:2px;">₹${unitTotal} × ${line.qty}</div>
+                      <div style="font-size:11px;color:var(--muted);font-family:var(--font-mono);margin-top:2px;">₹${money(unitTotal)} × ${line.qty}</div>
                     </div>
                     <div style="display:flex;align-items:center;gap:3px;">
                       <button class="z-btn z-btn-sm z-btn-ghost" data-dec-line="${line.lineId}" style="padding:1px 6px;font-size:11px;min-height:26px;" type="button">−</button>
                       <span data-qty-line="${line.lineId}" title="Click to enter decimal qty/weight (F050)" style="font-family:var(--font-mono);font-weight:800;font-size:12.5px;min-width:14px;text-align:center;cursor:pointer;text-decoration:underline dotted;">${line.qty}</span>
                       <button class="z-btn z-btn-sm z-btn-ghost" data-inc-line="${line.lineId}" style="padding:1px 6px;font-size:11px;min-height:26px;" type="button">+</button>
 
-                      <span style="font-family:var(--font-mono);font-weight:800;font-size:13.5px;min-width:55px;text-align:right;color:var(--ink);">₹${lineTotal}</span>
+                      <span style="font-family:var(--font-mono);font-weight:800;font-size:13.5px;min-width:55px;text-align:right;color:var(--ink);">₹${money(lineTotal)}</span>
                       <button class="z-btn z-btn-sm z-btn-ghost" data-edit-line-shortcut="${line.lineId}" title="Edit order line shortcut (A123)" style="padding:1px 4px;font-size:11px;min-height:24px;color:var(--bronze-600);cursor:pointer;" type="button">✏️</button>
                     </div>
                   </div>
@@ -757,34 +766,34 @@ function renderTerminalView() {
           <div style="margin-top:10px;border-top:2px solid var(--line);padding-top:10px;">
             <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:2px;">
               <span>Subtotal (${totalItemCount} items)</span>
-              <span style="font-family:var(--font-mono);">₹${subtotal.toLocaleString("en-IN")}</span>
+              <span style="font-family:var(--font-mono);">₹${money(subtotal)}</span>
             </div>
 
             ${discount > 0 ? `
               <div style="display:flex;justify-content:space-between;align-items:center;font-size:12px;color:var(--danger);margin-bottom:2px;">
                 <span>Discount (${escapeHtml(discountReason || "Applied")})</span>
                 <div style="display:flex;align-items:center;gap:4px;">
-                  <span style="font-family:var(--font-mono);">-₹${discount.toLocaleString("en-IN")}</span>
+                  <span style="font-family:var(--font-mono);">-₹${money(discount)}</span>
                   <button class="z-btn z-btn-sm z-btn-ghost" id="remove-discount-btn" style="padding:0 4px;font-size:10px;color:var(--danger);height:16px;" title="Remove discount" type="button">✕</button>
                 </div>
               </div>
             ` : ""}
 
             ${gst > 0 ? `<div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:6px;">
-              <span>GST (CGST 2.5% + SGST 2.5%)</span>
-              <span style="font-family:var(--font-mono);">₹${gst.toLocaleString("en-IN")}</span>
+              <span>GST (CGST + SGST)</span>
+              <span style="font-family:var(--font-mono);">₹${money(gst)}</span>
             </div>` : ""}
 
             ${cardSurchargeRupees > 0 ? `
               <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:6px;">
-                <span>Card Surcharge (${activeCardType === "INTERNATIONAL" ? "2.5% Intl" : "1.0% Credit"}) (A119)</span>
-                <span style="font-family:var(--font-mono);color:var(--bronze-600);">+₹${cardSurchargeRupees.toLocaleString("en-IN")}</span>
+                <span>Card Surcharge (${activeCardType === "INTERNATIONAL" ? "2.5% Intl" : "1.0% Credit"})</span>
+                <span style="font-family:var(--font-mono);color:var(--bronze-600);">+₹${money(cardSurchargeRupees)}</span>
               </div>
             ` : ""}
 
             <div style="display:flex;justify-content:space-between;align-items:center;font-size:16px;font-weight:900;color:var(--ink);margin-bottom:10px;padding-top:4px;border-top:1px dashed var(--line);">
               <span>Total Payable</span>
-              <span style="font-family:var(--font-mono);color:var(--bronze-600);font-size:19px;">₹${grandTotal.toLocaleString("en-IN")}</span>
+              <span style="font-family:var(--font-mono);color:var(--bronze-600);font-size:19px;">₹${money(grandTotal)}</span>
             </div>
 
             <!-- Tenders Grid (§71–§85) -->
@@ -842,30 +851,16 @@ function renderTerminalView() {
               </div>
             ` : ""}
 
-            <!-- EDC Card Machine Assistant Row (F070, A054-A056, A119) -->
+            <!-- Card type decides the surcharge -->
             ${activeTender === "CARD" && grandTotal > 0 ? `
               <div style="background:var(--surface-sunken);padding:8px 10px;border-radius:8px;margin-bottom:8px;border:1px solid var(--line);">
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                  <span style="font-size:11.5px;font-weight:700;color:var(--ink);">💳 Push to Card Machine:</span>
-                  <span style="font-size:10.5px;color:var(--muted);">PineLabs · MSwipe · Paytm</span>
-                </div>
-                <div style="margin-bottom:6px;">
-                  <label style="font-size:11px;font-weight:700;display:block;margin-bottom:2px;color:var(--ink);">Card Tender Type (A119 Surcharge):</label>
-                  <select id="pos-card-type-select" class="z-input z-select" style="width:100%;font-size:11.5px;padding:4px 8px;">
-                    <option value="DOMESTIC" ${activeCardType === "DOMESTIC" ? "selected" : ""}>Domestic Debit Card (0% Surcharge)</option>
-                    <option value="CREDIT" ${activeCardType === "CREDIT" ? "selected" : ""}>Domestic Credit Card (+1.0% Surcharge)</option>
-                    <option value="INTERNATIONAL" ${activeCardType === "INTERNATIONAL" ? "selected" : ""}>International Card (+2.5% Surcharge)</option>
-                  </select>
-                </div>
-                <div style="display:flex;gap:6px;">
-                  <button class="z-btn z-btn-secondary z-btn-sm" id="pos-edc-push-btn" style="flex:1;font-size:11.5px;padding:6px;font-weight:700;" type="button">
-                    📲 Push ₹${grandTotal} to EDC
-                  </button>
-                  <button class="z-btn z-btn-secondary z-btn-sm" id="pos-edc-status-btn" style="font-size:11.5px;padding:6px;display:none;" type="button">
-                    ⏳ Check Status
-                  </button>
-                </div>
-                <div id="pos-edc-msg" style="font-size:11px;color:var(--muted);margin-top:4px;">Tap button to push sale to connected card terminal.</div>
+                <label for="pos-card-type-select" style="font-size:11px;font-weight:700;display:block;margin-bottom:2px;color:var(--ink);">Card type</label>
+                <select id="pos-card-type-select" class="z-input z-select" style="width:100%;font-size:11.5px;padding:4px 8px;">
+                  <option value="DOMESTIC" ${activeCardType === "DOMESTIC" ? "selected" : ""}>Debit card (no surcharge)</option>
+                  <option value="CREDIT" ${activeCardType === "CREDIT" ? "selected" : ""}>Credit card (+1% surcharge)</option>
+                  <option value="INTERNATIONAL" ${activeCardType === "INTERNATIONAL" ? "selected" : ""}>International card (+2.5% surcharge)</option>
+                </select>
+                <div style="font-size:11px;color:var(--muted);margin-top:4px;">Charge ₹${money(grandTotal)} on your card machine, then complete the sale.</div>
               </div>
             ` : ""}
 
@@ -915,7 +910,7 @@ function renderTerminalView() {
                 💾 Save
               </button>
               <button class="z-btn z-btn-primary" id="process-charge-btn" ${!cart.length || (grandTotal <= 0 && !isZeroCollectMode) || isPaymentInProgress ? "disabled" : ""} style="padding:10px 6px;font-size:12.5px;font-weight:800;min-height:46px;border-radius:8px;box-shadow:0 2px 6px rgba(0,0,0,0.15);" type="button">
-                ${isPaymentInProgress ? "Finalizing…" : (isZeroCollectMode ? `🎁 Finalize ${activeServiceMode === 'STAFF_MEAL' ? 'Staff Meal' : 'Complimentary'}` : `⚡ Save & Print ₹${grandTotal.toLocaleString("en-IN")}`)}
+                ${isPaymentInProgress ? "Finalizing…" : (isZeroCollectMode ? `🎁 Finalize ${activeServiceMode === 'STAFF_MEAL' ? 'Staff Meal' : 'Complimentary'}` : `⚡ Save & Print ₹${money(grandTotal)}`)}
               </button>
             </div>
           </div>
@@ -926,7 +921,7 @@ function renderTerminalView() {
       <!-- Mobile Sticky Ticket Summary Bar (§107, §108) -->
       <div id="pos-mobile-ticket-bar" style="display:none;position:fixed;bottom:0;left:0;right:0;background:var(--surface);border-top:2px solid var(--bronze-500);padding:10px 16px;z-index:90;box-shadow:0 -4px 16px rgba(0,0,0,0.15);justify-content:space-between;align-items:center;">
         <div>
-          <strong style="font-size:14px;color:var(--ink);display:block;">${totalItemCount} items · ₹${grandTotal.toLocaleString("en-IN")}</strong>
+          <strong style="font-size:14px;color:var(--ink);display:block;">${totalItemCount} items · ₹${money(grandTotal)}</strong>
           <span style="font-size:11px;color:var(--muted);">${activeServiceMode}</span>
         </div>
         <button class="z-btn z-btn-sm z-btn-primary" id="mobile-view-ticket-btn" style="padding:6px 14px;font-weight:800;font-size:13px;" type="button">
@@ -1395,22 +1390,27 @@ export async function wirePOS(root) {
  */
 async function loadMenuCatalogue() {
   try {
-    const res = await apiGet("/api/v1/menu/items?limit=200");
+    const cafeId = resolvePosCafeId();
+    const res = await apiGet(`/menu/items?limit=500&status=ACTIVE${cafeId ? `&cafeId=${encodeURIComponent(cafeId)}` : ""}`, { bypassCache: true });
     const items = res?.items || res?.data?.items || res?.data || [];
     if (!Array.isArray(items)) return;
 
-    _menuCatalogue = items.map((it) => {
-      const pricePaisa = Number(it.currentPricePaisa ?? it.price * 100 ?? 0);
-      return {
-        id: it.menuItemId || it.id || it.itemCode || "",
-        name: it.name || "",
-        category: it.category || "",
-        code: it.itemCode || it.plu || it.id || "",
-        price: Math.round(pricePaisa / 100),
-        foodType: it.foodType || "Veg",
-        hasModifiers: Boolean(it.hasModifiers || it.modifierGroups?.length),
-      };
-    });
+    _menuCatalogue = items.map((it) => ({
+      id: it.menuItemId || it.id || it.itemCode || "",
+      name: it.name || "",
+      category: it.subcategory === "COMBO" ? "COMBO" : it.category || "",
+      code: it.plu || it.itemCode || it.menuItemId || "",
+      price: Number(it.currentPricePaisa ?? it.price * 100 ?? 0) / 100,
+      taxRatePercent: it.taxRatePercent ?? 5,
+      foodType: it.foodType || "Veg",
+      isAvailable: it.isAvailable !== false,
+      soldOutReason: it.soldOutReason || "",
+      allowDecimalQuantity: Boolean(it.allowDecimalQuantity),
+      variants: (it.variants || []).filter((v) => v.isAvailable !== false),
+      modifierGroups: it.modifierGroups || [],
+      comboGroups: it.comboGroups || [],
+      hasModifiers: Boolean(it.hasModifiers),
+    }));
 
     if (_menuCatalogue.length > 0) {
       console.log(`[POS] Loaded ${_menuCatalogue.length} menu items from database`);
@@ -1650,6 +1650,8 @@ function wirePOSEventListeners(root) {
     searchInput.addEventListener("keydown", async (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
+        const code = searchInput.value.trim();
+        if (!code) return;
         // Benchmark A019, A020, A034: Billing header search for KOT#, Advance slip#, or Bill barcode
         if (/^(KOT|ADV|BILL|ZAM)/i.test(code)) {
           try {
@@ -1774,48 +1776,15 @@ function wirePOSEventListeners(root) {
     });
   }
 
-  // Push to EDC Card Terminal (F070, A054-A056)
-  const edcPushBtn = root.querySelector("#pos-edc-push-btn");
-  if (edcPushBtn) {
-    edcPushBtn.addEventListener("click", async () => {
-      const sub = cart.reduce((acc, line) => {
-        const modPrice = line.modifiers?.modifierPricePaisa ? line.modifiers.modifierPricePaisa / 100 : 0;
-        return acc + (line.item.price + modPrice) * line.qty;
-      }, 0);
-      const disc = Math.round(discountPaisa / 100);
-      const grandTotalAmt = Math.max(1, Math.round(Math.max(0, sub - disc) * 1.05));
-      if (!cart.length || grandTotalAmt <= 0) return;
-      edcPushBtn.disabled = true;
-      const msgEl = root.querySelector("#pos-edc-msg");
-      if (msgEl) msgEl.textContent = "Dispatched push sale to EDC machine... Customer to tap/swipe.";
-      try {
-        const res = await apiPost("/hardware/edc/push-sale", {
-          terminalId: "EDC-TERM-01",
-          amountPaisa: grandTotalAmt * 100,
-          provider: "PINELABS",
-        });
-        showToast(`💳 Dispatched ₹${grandTotalAmt} to EDC card machine! (Ref: ${res?.data?.transactionRef || "TXN-EDC"})`, "success");
-
-        if (msgEl) msgEl.innerHTML = `<span style="color:var(--success);font-weight:700;">✅ Approved: Auth ${res?.data?.authCode || "AUTH-991283"} (${res?.data?.cardType || "VISA"})</span>`;
-        const statusBtn = root.querySelector("#pos-edc-status-btn");
-        if (statusBtn) statusBtn.style.display = "inline-flex";
-      } catch (err) {
-        showToast(err.message || "Failed to push to EDC terminal.", "error");
-        if (msgEl) msgEl.textContent = "Failed to communicate with EDC terminal.";
-      } finally {
-        edcPushBtn.disabled = false;
-      }
-    });
-  }
-
   // Fractional Decimal Quantity Editor (F050)
   root.querySelectorAll("[data-qty-line]").forEach((span) => {
     span.addEventListener("click", () => {
       const lineId = span.dataset.qtyLine;
       const line = cart.find((l) => l.lineId === lineId);
       if (line) {
-        askText({ title: "Quantity or weight", label: `${line.item.name} (decimals allowed, e.g. 0.450)`, value: String(line.qty), type: "number", min: "0.001", step: "any", okLabel: "Set",
-          validate: (v) => (parseFloat(v) > 0 ? "" : "Enter a number above zero.") }).then((input) => {
+        const byWeight = Boolean(line.item.allowDecimalQuantity);
+        askText({ title: byWeight ? "Weight or quantity" : "Quantity", label: byWeight ? `${line.item.name} (for example 0.450)` : line.item.name, value: String(line.qty), type: "number", min: byWeight ? "0.001" : "1", step: byWeight ? "any" : "1", okLabel: "Set",
+          validate: (v) => (!(parseFloat(v) > 0) ? "Enter a number above zero." : !byWeight && !Number.isInteger(Number(v)) ? "This item is sold in whole numbers." : "") }).then((input) => {
           if (input == null) return;
           line.qty = parseFloat(input);
           refreshPOSView(root);
@@ -1832,6 +1801,10 @@ function wirePOSEventListeners(root) {
       const productId = card.dataset.selectProduct;
       const product = _menuCatalogue.find((p) => p.id === productId);
       if (!product) return;
+      if (product.isAvailable === false) {
+        showToast(`${product.name} is sold out${product.soldOutReason && product.soldOutReason !== "Sold out" ? `: ${product.soldOutReason}` : ""}.`, "warning");
+        return;
+      }
 
       if (product.hasModifiers) {
         openModifierModal(product, null, root);
@@ -1976,10 +1949,7 @@ function wirePOSEventListeners(root) {
   if (walletOtpChallengeBtn) {
     walletOtpChallengeBtn.addEventListener("click", () => {
       if (activeCustomer) {
-        const grandTotal = cart.reduce((acc, l) => {
-          const modPrice = l.modifiers?.modifierPricePaisa ? l.modifiers.modifierPricePaisa / 100 : 0;
-          return acc + (l.item.price + modPrice) * l.qty;
-        }, 0) - (discountPaisa / 100);
+        const grandTotal = cartTotals().subtotal - (discountPaisa / 100);
         openWalletOtpChallengeModal(activeCustomer, root, Math.max(0, grandTotal), () => {
           refreshPOSView(root);
         });
@@ -2051,14 +2021,7 @@ function wirePOSEventListeners(root) {
         
         // A014: Persist in local held carts queue
         const existingHeld = getLocalHeldCarts(cafeId);
-        const subtotalVal = cart.reduce((acc, l) => {
-          const modPrice = l.modifiers?.modifierPricePaisa ? l.modifiers.modifierPricePaisa / 100 : 0;
-          return acc + (l.item.price + modPrice) * l.qty;
-        }, 0);
-        const discountVal = Math.round(discountPaisa / 100);
-        const taxableVal = Math.max(0, subtotalVal - discountVal);
-        const gstVal = gstOn(taxableVal);
-        const grandTotalVal = taxableVal + gstVal;
+        const { subtotal: subtotalVal, discount: discountVal, gst: gstVal, grandTotal: grandTotalVal } = cartTotals();
 
         existingHeld.unshift({
           id: `HOLD-${Date.now()}`,
@@ -2084,8 +2047,8 @@ function wirePOSEventListeners(root) {
           guestCovers,
           lineItems: cart.map((l) => ({
             menuItemId: l.item.id,
-            itemNameSnapshot: l.item.name,
-            unitPricePaisa: Math.round(l.item.price * 100),
+            itemNameSnapshot: lineName(l),
+            unitPricePaisa: Math.round(Math.round(l.item.price * 100)),
             quantity: l.qty,
             modifiers: l.modifiers || {},
             itemNotes: l.notes || "",
@@ -2187,28 +2150,21 @@ function wirePOSEventListeners(root) {
     previewBtn.addEventListener("click", () => {
       if (!cart.length) return;
 
-      const subtotal = cart.reduce((acc, l) => {
-        const modPrice = l.modifiers?.modifierPricePaisa ? l.modifiers.modifierPricePaisa / 100 : 0;
-        return acc + (l.item.price + modPrice) * l.qty;
-      }, 0);
-      const discount = Math.round(discountPaisa / 100);
-      const taxable = Math.max(0, subtotal - discount);
-      const gst = gstOn(taxable);
-      const grandTotal = taxable + gst;
+      const { subtotal, discount, gst, grandTotal } = cartTotals();
 
       const previewBill = {
         billId: `PREVIEW-${Date.now()}`,
         invoiceNumber: `PREVIEW (NOT ISSUED)`,
-        subtotalPaisa: subtotal * 100,
-        taxPaisa: gst * 100,
-        totalPaisa: grandTotal * 100,
+        subtotalPaisa: Math.round(subtotal * 100),
+        taxPaisa: Math.round(gst * 100),
+        totalPaisa: Math.round(grandTotal * 100),
         paymentMethod: activeTender,
         businessDate: new Date().toISOString().substring(0, 10),
         status: "PREVIEW",
         lineItems: cart.map((l) => ({
-          itemNameSnapshot: l.item.name,
+          itemNameSnapshot: lineName(l),
           quantity: l.qty,
-          unitPricePaisa: (l.item.price + (l.modifiers?.modifierPricePaisa ? l.modifiers.modifierPricePaisa / 100 : 0)) * 100,
+          unitPricePaisa: Math.round(l.item.price * 100) + (Number(l.modifiers?.modifierPricePaisa) || 0),
           modifiers: l.modifiers,
         })),
       };
@@ -2230,14 +2186,7 @@ function wirePOSEventListeners(root) {
         return;
       }
 
-      const subtotal = cart.reduce((acc, l) => {
-        const modPrice = l.modifiers?.modifierPricePaisa ? l.modifiers.modifierPricePaisa / 100 : 0;
-        return acc + (l.item.price + modPrice) * l.qty;
-      }, 0);
-      const discount = Math.round(discountPaisa / 100);
-      const taxable = Math.max(0, subtotal - discount);
-      const gst = gstOn(taxable);
-      const grandTotal = taxable + gst;
+      const { subtotal, discount, gst, grandTotal } = cartTotals();
 
       if (activeTender === "UPI") {
         openUpiQrAssistantModal(grandTotal, root, "SAVE");
@@ -2264,14 +2213,7 @@ function wirePOSEventListeners(root) {
         return;
       }
 
-      const subtotal = cart.reduce((acc, l) => {
-        const modPrice = l.modifiers?.modifierPricePaisa ? l.modifiers.modifierPricePaisa / 100 : 0;
-        return acc + (l.item.price + modPrice) * l.qty;
-      }, 0);
-      const discount = Math.round(discountPaisa / 100);
-      const taxable = Math.max(0, subtotal - discount);
-      const gst = gstOn(taxable);
-      const grandTotal = taxable + gst;
+      const { subtotal, discount, gst, grandTotal } = cartTotals();
 
       if (activeTender === "UPI") {
         openUpiQrAssistantModal(grandTotal, root, "SAVE_AND_PRINT");
@@ -2491,7 +2433,7 @@ function openPartnerVoucherModal(root) {
       const code = document.querySelector("#voucher-code-input")?.value?.trim();
       if (!code) {
         showToast("Please enter customer voucher code.", "warning");
-        return;
+        return false;
       }
       const sub = cart.reduce((acc, l) => acc + (l.item?.price || 0) * l.qty, 0);
       discountPaisa = Math.round(sub * 0.15 * 100);
@@ -2542,31 +2484,18 @@ function openHardwareDiagnosticsModal(root) {
   });
 }
 
-function lockTerminalScreen(root) {
-  openModal({
-    title: "🔒 Terminal Locked — Cashier Inactive (A009)",
-    maxWidth: "380px",
-    body: `
-      <div style="display:flex;flex-direction:column;gap:12px;text-align:center;padding:8px;">
-        <div style="font-size:36px;">🛡️</div>
-        <div style="font-size:13px;color:var(--muted);">Terminal locked due to cashier inactivity or lock command. Active cart ticket is preserved safely in memory.</div>
-        <div>
-          <label style="display:block;font-weight:700;margin-bottom:4px;font-size:12px;text-align:left;">Cashier PIN to Unlock *</label>
-          <input type="password" id="pos-unlock-pin" class="z-input" placeholder="Enter PIN" style="text-align:center;font-size:18px;letter-spacing:6px;font-weight:800;" />
-        </div>
-      </div>
-    `,
-    saveLabel: "Unlock Terminal",
-    onSave: () => {
-      const pin = document.querySelector("#pos-unlock-pin")?.value?.trim();
-      if (!pin) {
-        showToast("Enter your cashier PIN to resume.", "warning");
-        return;
-      }
-      closeModal();
-      showToast("Terminal unlocked. Active ticket resumed.", "mint");
-    },
-  });
+async function lockTerminalScreen() {
+  try {
+    const res = await apiGet("/auth/app-pin/status");
+    if (!res?.data?.appPinEnabled) {
+      showToast("Set your 6-digit app PIN in Settings first. The till needs it to unlock.", "warning");
+      return;
+    }
+  } catch (err) {
+    showToast(err.message || "The till could not be locked.", "error");
+    return;
+  }
+  openApplicationLockModal();
 }
 
 function addLineToCart(product, modifiers, notes, qty = 1) {
@@ -2575,152 +2504,117 @@ function addLineToCart(product, modifiers, notes, qty = 1) {
     lineId,
     item: product,
     qty,
-    modifiers: modifiers || { size: "Regular", milk: "Standard", temperature: "Hot", sweetness: "Regular", addOns: [], modifierPricePaisa: 0 },
+    modifiers: modifiers || {},
     notes: notes || "",
   });
   saveCartDraft();
 }
 
+/** Item name as printed: "Latte (Large, Oat milk)". */
+function lineName(line) {
+  const choices = describeChoices(line.modifiers);
+  return choices ? `${line.item.name} (${choices})` : line.item.name;
+}
+
+/** "Large, Oat milk, Extra shot" for a ticket line. */
+function describeChoices(modifiers) {
+  if (!modifiers) return "";
+  return [
+    modifiers.variantName,
+    ...(modifiers.options || []).map((option) => option.name),
+    ...(modifiers.comboSelections || []).map((choice) => choice.name),
+  ].filter(Boolean).join(", ");
+}
+
+/** Sizes, options and combo choices, exactly as set up in Menu & Recipes. */
 function openModifierModal(product, existingLine = null, root) {
-  let selectedSize = existingLine?.modifiers?.size || "Regular";
-  let selectedMilk = existingLine?.modifiers?.milk || "Standard";
-  let selectedTemp = existingLine?.modifiers?.temperature || "Hot";
-  let selectedSweet = existingLine?.modifiers?.sweetness || "Regular";
-  let selectedAddOns = existingLine?.modifiers?.addOns ? [...existingLine.modifiers.addOns] : [];
-  let itemNotes = existingLine?.notes || "";
+  const chosen = existingLine?.modifiers || {};
+  const variants = product.variants || [];
+  const extra = (paisa) => (paisa ? ` (${paisa > 0 ? "+" : "−"}₹${money(Math.abs(paisa) / 100)})` : "");
+  const choice = (type, name, value, label, checked) => `
+    <label style="display:flex;align-items:center;gap:6px;background:var(--surface-sunken);padding:7px 10px;border-radius:6px;cursor:pointer;">
+      <input type="${type}" name="${escapeHtml(name)}" value="${escapeHtml(value)}" ${checked ? "checked" : ""} /> ${escapeHtml(label)}
+    </label>`;
+  const section = (title, hint, options) => `
+    <div>
+      <div style="font-weight:700;color:var(--ink);margin-bottom:5px;">${escapeHtml(title)} ${hint ? `<span style="font-weight:500;color:var(--muted);">${escapeHtml(hint)}</span>` : ""}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">${options}</div>
+    </div>`;
+  const limits = (group) => {
+    const max = group.isMultiSelect ? Math.max(1, group.maxSelections || 1) : 1;
+    return { min: Math.min(max, Math.max(group.minSelections || 0, group.isRequired ? 1 : 0)), max };
+  };
 
-  openModal({
-    title: `Customise · ${product.name}`,
-    maxWidth: "480px",
+  const dialog = openModal({
+    title: `${product.name}`,
+    maxWidth: "520px",
     body: `
-      <div style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;">
-        <!-- Size -->
+      <div style="display:flex;flex-direction:column;gap:14px;font-size:13px;">
+        ${variants.length ? section("Size", "", variants.map((v, i) =>
+          choice("radio", "variant", v.variantId, `${v.name} ₹${money(v.pricePaisa / 100)}`, chosen.variantId ? chosen.variantId === v.variantId : i === 0)).join("")) : ""}
+        ${product.modifierGroups.map((group, g) => {
+          const { min, max } = limits(group);
+          return section(group.name, max === 1 ? (min ? "Choose one" : "Optional") : `Choose ${min ? `${min} to ` : "up to "}${max}`,
+            (min === 0 && max === 1 ? choice("radio", `group-${g}`, "", "None", !(chosen.options || []).some((o) => o.modifierGroupId === group.modifierGroupId)) : "") +
+            (group.modifiers || []).filter((o) => o.isAvailable !== false).map((option) =>
+              choice(max === 1 ? "radio" : "checkbox", `group-${g}`, option.modifierId, `${option.name}${extra(option.pricePaisaDelta)}`,
+                existingLine ? (chosen.options || []).some((o) => o.modifierId === option.modifierId) : option.isDefault)).join(""));
+        }).join("")}
+        ${product.comboGroups.map((group, g) => section(group.groupName, `Choose ${group.requiredCount}`,
+          group.choices.map((c) => choice(group.requiredCount === 1 ? "radio" : "checkbox", `combo-${g}`, c.menuItemId, `${c.choiceName}${extra(c.surchargePaisa)}`,
+            existingLine ? (chosen.comboSelections || []).some((s) => s.groupName === group.groupName && s.menuItemId === c.menuItemId) : c.isDefault)).join(""))).join("")}
         <div>
-          <label style="font-weight:700;color:var(--ink);display:block;margin-bottom:4px;">Size</label>
-          <div style="display:flex;gap:6px;">
-            <button class="z-btn z-btn-sm ${selectedSize === "Regular" ? "z-btn-primary" : "z-btn-ghost"} mod-opt" data-group="size" data-val="Regular" data-price="0" type="button">Regular (₹0)</button>
-            <button class="z-btn z-btn-sm ${selectedSize === "Large" ? "z-btn-primary" : "z-btn-ghost"} mod-opt" data-group="size" data-val="Large" data-price="40" type="button">Large (+₹40)</button>
-          </div>
-        </div>
-
-        <!-- Milk Choice -->
-        <div>
-          <label style="font-weight:700;color:var(--ink);display:block;margin-bottom:4px;">Milk Choice</label>
-          <div style="display:flex;gap:5px;flex-wrap:wrap;">
-            <button class="z-btn z-btn-sm ${selectedMilk === "Standard" ? "z-btn-primary" : "z-btn-ghost"} mod-opt" data-group="milk" data-val="Standard" data-price="0" type="button">Standard Dairy</button>
-            <button class="z-btn z-btn-sm ${selectedMilk === "Oat Milk" ? "z-btn-primary" : "z-btn-ghost"} mod-opt" data-group="milk" data-val="Oat Milk" data-price="50" type="button">Oat Milk (+₹50)</button>
-            <button class="z-btn z-btn-sm ${selectedMilk === "Almond Milk" ? "z-btn-primary" : "z-btn-ghost"} mod-opt" data-group="milk" data-val="Almond Milk" data-price="50" type="button">Almond (+₹50)</button>
-            <button class="z-btn z-btn-sm ${selectedMilk === "Soy Milk" ? "z-btn-primary" : "z-btn-ghost"} mod-opt" data-group="milk" data-val="Soy Milk" data-price="40" type="button">Soy (+₹40)</button>
-          </div>
-        </div>
-
-        <!-- Temperature -->
-        <div>
-          <label style="font-weight:700;color:var(--ink);display:block;margin-bottom:4px;">Temperature</label>
-          <div style="display:flex;gap:6px;">
-            <button class="z-btn z-btn-sm ${selectedTemp === "Hot" ? "z-btn-primary" : "z-btn-ghost"} mod-opt" data-group="temp" data-val="Hot" data-price="0" type="button">Hot</button>
-            <button class="z-btn z-btn-sm ${selectedTemp === "Iced" ? "z-btn-primary" : "z-btn-ghost"} mod-opt" data-group="temp" data-val="Iced" data-price="20" type="button">Iced (+₹20)</button>
-          </div>
-        </div>
-
-        <!-- Sweetness -->
-        <div>
-          <label style="font-weight:700;color:var(--ink);display:block;margin-bottom:4px;">Sweetness</label>
-          <div style="display:flex;gap:5px;flex-wrap:wrap;">
-            <button class="z-btn z-btn-sm ${selectedSweet === "No Sugar" ? "z-btn-primary" : "z-btn-ghost"} mod-opt" data-group="sweet" data-val="No Sugar" type="button">No Sugar</button>
-            <button class="z-btn z-btn-sm ${selectedSweet === "Less Sugar" ? "z-btn-primary" : "z-btn-ghost"} mod-opt" data-group="sweet" data-val="Less Sugar" type="button">Less Sugar</button>
-            <button class="z-btn z-btn-sm ${selectedSweet === "Regular" ? "z-btn-primary" : "z-btn-ghost"} mod-opt" data-group="sweet" data-val="Regular" type="button">Regular</button>
-          </div>
-        </div>
-
-        <!-- Add-ons -->
-        <div>
-          <label style="font-weight:700;color:var(--ink);display:block;margin-bottom:4px;">Add-ons</label>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <label style="display:flex;align-items:center;gap:4px;font-size:11.5px;background:var(--surface-sunken);padding:4px 8px;border-radius:4px;cursor:pointer;">
-              <input type="checkbox" id="addon-extra-shot" value="Extra Espresso Shot" ${selectedAddOns.includes("Extra Espresso Shot") ? "checked" : ""} /> Extra Shot (+₹45)
-            </label>
-            <label style="display:flex;align-items:center;gap:4px;font-size:11.5px;background:var(--surface-sunken);padding:4px 8px;border-radius:4px;cursor:pointer;">
-              <input type="checkbox" id="addon-vanilla" value="Vanilla Syrup" ${selectedAddOns.includes("Vanilla Syrup") ? "checked" : ""} /> Vanilla (+₹35)
-            </label>
-            <label style="display:flex;align-items:center;gap:4px;font-size:11.5px;background:var(--surface-sunken);padding:4px 8px;border-radius:4px;cursor:pointer;">
-              <input type="checkbox" id="addon-caramel" value="Caramel Drizzle" ${selectedAddOns.includes("Caramel Drizzle") ? "checked" : ""} /> Caramel (+₹30)
-            </label>
-          </div>
-        </div>
-
-        <!-- Special Notes -->
-        <div>
-          <label style="font-weight:700;color:var(--ink);display:block;margin-bottom:4px;">Special Note</label>
-          <input type="text" id="mod-notes-input" class="z-input" placeholder="e.g. Extra hot, oat milk froth..." value="${escapeHtml(itemNotes)}" style="font-size:12px;padding:5px 8px;" />
+          <label style="font-weight:700;color:var(--ink);display:block;margin-bottom:4px;" for="mod-notes-input">Note for the kitchen</label>
+          <input type="text" id="mod-notes-input" class="z-input" placeholder="e.g. Extra hot" value="${escapeHtml(existingLine?.notes || "")}" />
         </div>
       </div>
     `,
-    saveLabel: existingLine ? "Update Line Item" : "Add to Ticket",
+    saveLabel: existingLine ? "Update" : "Add to order",
     cancelLabel: "Cancel",
     onSave: () => {
-      let modPricePaisa = 0;
-      if (selectedSize === "Large") modPricePaisa += 4000;
-      if (selectedMilk === "Oat Milk" || selectedMilk === "Almond Milk") modPricePaisa += 5000;
-      if (selectedMilk === "Soy Milk") modPricePaisa += 4000;
-      if (selectedTemp === "Iced") modPricePaisa += 2000;
-
-      const addOns = [];
-      if (document.querySelector("#addon-extra-shot")?.checked) {
-        addOns.push("Extra Espresso Shot");
-        modPricePaisa += 4500;
+      const host = dialog || document;
+      const picked = (name) => [...host.querySelectorAll(`input[name="${name}"]:checked`)].map((el) => el.value).filter(Boolean);
+      const variant = variants.find((v) => v.variantId === picked("variant")[0]) || null;
+      const options = [];
+      for (const [g, group] of product.modifierGroups.entries()) {
+        const ids = picked(`group-${g}`);
+        const { min, max } = limits(group);
+        if (ids.length < min || ids.length > max) {
+          showToast(ids.length < min ? `Choose ${min} for "${group.name}".` : `Choose at most ${max} for "${group.name}".`, "warning");
+          return false;
+        }
+        ids.forEach((id) => {
+          const option = group.modifiers.find((o) => o.modifierId === id);
+          options.push({ modifierGroupId: group.modifierGroupId, modifierId: id, name: option.name, pricePaisaDelta: option.pricePaisaDelta || 0 });
+        });
       }
-      if (document.querySelector("#addon-vanilla")?.checked) {
-        addOns.push("Vanilla Syrup");
-        modPricePaisa += 3500;
+      const comboSelections = [];
+      for (const [g, group] of product.comboGroups.entries()) {
+        const ids = picked(`combo-${g}`);
+        if (ids.length !== group.requiredCount) {
+          showToast(`Choose ${group.requiredCount} for "${group.groupName}".`, "warning");
+          return false;
+        }
+        ids.forEach((id) => {
+          const item = group.choices.find((c) => c.menuItemId === id);
+          comboSelections.push({ groupName: group.groupName, menuItemId: id, name: item.choiceName, surchargePaisa: item.surchargePaisa || 0 });
+        });
       }
-      if (document.querySelector("#addon-caramel")?.checked) {
-        addOns.push("Caramel Drizzle");
-        modPricePaisa += 3000;
-      }
-
-      itemNotes = document.querySelector("#mod-notes-input")?.value || "";
-
-      if (existingLine) {
-        existingLine.modifiers = {
-          size: selectedSize,
-          milk: selectedMilk,
-          temperature: selectedTemp,
-          sweetness: selectedSweet,
-          addOns,
-          modifierPricePaisa: modPricePaisa,
-        };
-        existingLine.notes = itemNotes;
-      } else {
-        addLineToCart(product, {
-          size: selectedSize,
-          milk: selectedMilk,
-          temperature: selectedTemp,
-          sweetness: selectedSweet,
-          addOns,
-          modifierPricePaisa: modPricePaisa,
-        }, itemNotes, 1);
-      }
-
+      const basePaisa = Math.round(product.price * 100);
+      const modifiers = {
+        ...(variant ? { variantId: variant.variantId, variantName: variant.name } : {}),
+        options,
+        ...(comboSelections.length ? { comboSelections } : {}),
+        modifierPricePaisa: (variant ? variant.pricePaisa - basePaisa : 0) +
+          options.reduce((sum, o) => sum + o.pricePaisaDelta, 0) +
+          comboSelections.reduce((sum, c) => sum + c.surchargePaisa, 0),
+      };
+      const notes = host.querySelector("#mod-notes-input")?.value || "";
+      if (existingLine) Object.assign(existingLine, { modifiers, notes });
+      else addLineToCart(product, modifiers, notes, 1);
       refreshPOSView(root);
       saveCartDraft();
     },
-  });
-
-  // Wire modal option buttons
-  document.querySelectorAll(".mod-opt").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const group = btn.dataset.group;
-      const val = btn.dataset.val;
-      if (group === "size") selectedSize = val;
-      if (group === "milk") selectedMilk = val;
-      if (group === "temp") selectedTemp = val;
-      if (group === "sweet") selectedSweet = val;
-
-      document.querySelectorAll(`[data-group="${group}"]`).forEach((b) => {
-        b.className = b.dataset.val === val ? "z-btn z-btn-sm z-btn-primary mod-opt" : "z-btn z-btn-sm z-btn-ghost mod-opt";
-      });
-    });
   });
 }
 
@@ -2732,13 +2626,13 @@ function openUpiQrAssistantModal(grandTotal, root, posAction = "SAVE_AND_PRINT")
   const upiConfigured = Boolean(upiId && upiId.trim());
 
   openModal({
-    title: `Dynamic UPI Payment · ₹${grandTotal.toLocaleString("en-IN")}`,
+    title: `Dynamic UPI Payment · ₹${money(grandTotal)}`,
     maxWidth: "520px",
     body: `
       <div style="text-align:center;padding:12px 4px 8px;">
         <div style="font-size:13px;color:var(--muted);margin-bottom:10px;">Scan with Google Pay, PhonePe, Paytm or BHIM UPI</div>
 
-        <div style="font-size:15px;font-weight:800;color:var(--ink);margin-bottom:14px;">Amount to pay: ₹${grandTotal.toLocaleString("en-IN")}</div>
+        <div style="font-size:15px;font-weight:800;color:var(--ink);margin-bottom:14px;">Amount to pay: ₹${money(grandTotal)}</div>
 
         <div style="background:var(--surface-sunken);border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin:0 auto 12px;max-width:340px;">
           ${upiConfigured ? `
@@ -2767,43 +2661,35 @@ function openUpiQrAssistantModal(grandTotal, root, posAction = "SAVE_AND_PRINT")
 }
 
 function openCardReaderModal(grandTotal, root, posAction = "SAVE_AND_PRINT") {
-  const cardRef = `CARD-${Date.now()}`;
-  openModal({
-    title: `Card Reader Terminal · ₹${grandTotal.toLocaleString("en-IN")}`,
+  const dialog = openModal({
+    title: `Card payment · ₹${money(grandTotal)}`,
     maxWidth: "420px",
     body: `
-      <div style="text-align:center;padding:16px 8px;">
-        <div style="font-size:36px;margin-bottom:8px;">💳</div>
-        <strong style="font-size:14px;color:var(--ink);display:block;">PineLabs SmartPOS Terminal Ready</strong>
-        <p style="font-size:12px;color:var(--muted);margin:4px 0 12px;">Ask customer to tap, insert or swipe debit/credit card.</p>
-        <div style="background:var(--surface-sunken);padding:8px 12px;border-radius:var(--radius-sm);display:inline-block;font-family:var(--font-mono);font-size:11.5px;color:var(--ink);">
-          Terminal ID: PINELABS-001 · Ref: ${cardRef}
+      <div style="display:flex;flex-direction:column;gap:12px;font-size:13px;">
+        <p style="margin:0;">Charge <strong>₹${money(grandTotal)}</strong> on your card machine. Press the button below only after the machine says approved.</p>
+        <div>
+          <label for="card-approval-code" style="font-weight:700;display:block;margin-bottom:4px;">Approval code from the slip (optional)</label>
+          <input type="text" id="card-approval-code" class="z-input" maxlength="30" autocomplete="off" />
         </div>
       </div>
     `,
-    saveLabel: "Simulate Card Approved",
-    cancelLabel: "Cancel Transaction",
+    saveLabel: "Card payment approved",
+    cancelLabel: "Cancel",
     onSave: async () => {
-      await executeFinalSale(grandTotal, "CARD", root, cardRef, null, posAction);
+      const code = dialog?.querySelector("#card-approval-code")?.value.trim();
+      await executeFinalSale(grandTotal, "CARD", root, code || `CARD-${Date.now()}`, null, posAction);
     },
   });
 }
 
 function openSplitPaymentModal(root, posAction = "SAVE_AND_PRINT") {
-  const subtotal = cart.reduce((acc, l) => {
-    const modPrice = l.modifiers?.modifierPricePaisa ? l.modifiers.modifierPricePaisa / 100 : 0;
-    return acc + (l.item.price + modPrice) * l.qty;
-  }, 0);
-  const discount = Math.round(discountPaisa / 100);
-  const taxable = Math.max(0, subtotal - discount);
-  const gst = gstOn(taxable);
-  const grandTotal = taxable + gst;
+  const { subtotal, discount, gst, grandTotal } = cartTotals();
 
   let cashPart = Math.floor(grandTotal / 2);
   let upiPart = grandTotal - cashPart;
 
   openModal({
-    title: `Split Payment Settlement · ₹${grandTotal.toLocaleString("en-IN")}`,
+    title: `Split Payment Settlement · ₹${money(grandTotal)}`,
     maxWidth: "460px",
     body: `
       <div style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;">
@@ -2821,7 +2707,7 @@ function openSplitPaymentModal(root, posAction = "SAVE_AND_PRINT") {
 
         <div style="border-top:1px dashed var(--line);padding-top:8px;display:flex;justify-content:space-between;font-weight:800;font-size:14px;">
           <span>Allocated Total</span>
-          <span id="split-allocated-total" style="font-family:var(--font-mono);color:var(--bronze-600);">₹${grandTotal}</span>
+          <span id="split-allocated-total" style="font-family:var(--font-mono);color:var(--bronze-600);">₹${money(grandTotal)}</span>
         </div>
       </div>
     `,
@@ -2832,16 +2718,16 @@ function openSplitPaymentModal(root, posAction = "SAVE_AND_PRINT") {
       const uAmt = Number(document.querySelector("#split-upi-input")?.value) || 0;
 
       if (cAmt + uAmt < grandTotal) {
-        showToast(`Allocated ₹${cAmt + uAmt} is less than bill total ₹${grandTotal}`, "error");
-        return;
+        showToast(`Allocated ₹${cAmt + uAmt} is less than bill total ₹${money(grandTotal)}`, "error");
+        return false;
       }
 
       const tenders = [];
       if (cAmt > 0) {
-        tenders.push({ paymentMethod: "CASH", amountPaisa: cAmt * 100, provider: "CASH_REGISTER", paymentReference: `CASH-${Date.now()}` });
+        tenders.push({ paymentMethod: "CASH", amountPaisa: Math.round(cAmt * 100), provider: "CASH_REGISTER", paymentReference: `CASH-${Date.now()}` });
       }
       if (uAmt > 0) {
-        tenders.push({ paymentMethod: "UPI", amountPaisa: uAmt * 100, provider: "BHIM_UPI", paymentReference: `UPI-${Date.now()}` });
+        tenders.push({ paymentMethod: "UPI", amountPaisa: Math.round(uAmt * 100), provider: "BHIM_UPI", paymentReference: `UPI-${Date.now()}` });
       }
 
       await executeFinalSale(grandTotal, "SPLIT", root, "", tenders, posAction);
@@ -2874,19 +2760,15 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
     const idempotencyKey = `IDEM-SALE-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
     const saleAttemptId = `ATT-${idempotencyKey}`;
     const cartEntries = [...cart];
-    const subtotal = cartEntries.reduce((acc, l) => {
-      const modPrice = l.modifiers?.modifierPricePaisa ? l.modifiers.modifierPricePaisa / 100 : 0;
-      return acc + (l.item.price + modPrice) * l.qty;
-    }, 0);
-
-    const isZeroCollectMode = (activeServiceMode === "STAFF_MEAL" || activeServiceMode === "COMPLIMENTARY" || tender === "COMPLIMENTARY" || tender === "STAFF_MEAL");
-    const effectiveDiscountPaisa = isZeroCollectMode ? subtotal * 100 : discountPaisa;
+    const isZeroCollectMode = isZeroCollect(tender);
+    const { subtotal, gst, surchargePercent } = cartTotals(cartEntries, { tender });
+    const effectiveDiscountPaisa = isZeroCollectMode ? Math.round(Math.round(subtotal * 100)) : discountPaisa;
 
     const tendersList = customTenders || [
       {
         paymentMethod: tender,
-        amountPaisa: grandTotal * 100,
-        provider: tender === "UPI" ? "BHIM_UPI" : tender === "CARD" ? "PINELABS_TERMINAL" : tender === "WALLET" ? "CUSTOMER_WALLET" : isZeroCollectMode ? "SPECIAL_ALLOWANCE" : "CASH_REGISTER",
+        amountPaisa: Math.round(grandTotal * 100),
+        provider: tender === "UPI" ? "BHIM_UPI" : tender === "CARD" ? "CARD_MACHINE" : tender === "WALLET" ? "CUSTOMER_WALLET" : isZeroCollectMode ? "SPECIAL_ALLOWANCE" : "CASH_REGISTER",
         paymentReference: paymentRef || `TXN-${Date.now()}`,
       },
     ];
@@ -2918,6 +2800,7 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
       discountPaisa: effectiveDiscountPaisa,
       discountReason: discountReason || undefined,
       supervisorPin: currentSupervisorPin || undefined,
+      tenderSurchargePercent: surchargePercent || undefined,
       paymentMethod: tender,
       registerId: "REG-01",
       registerSessionId: activeRegisterSession?.registerSessionId || "",
@@ -2926,8 +2809,8 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
       isTraining: Boolean(state.isTrainingMode),
       lineItems: cartEntries.map((l) => ({
         menuItemId: l.item.id,
-        itemNameSnapshot: l.item.name,
-        unitPricePaisa: Math.round(l.item.price * 100),
+        itemNameSnapshot: lineName(l),
+        unitPricePaisa: Math.round(Math.round(l.item.price * 100)),
         quantity: l.qty,
         modifiers: l.modifiers || {},
         itemNotes: l.notes || "",
@@ -2960,9 +2843,9 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
       try {
         const queued = await offlineManager.enqueueSale({
           ...payload,
-          totalPaisa: grandTotal * 100,
-          subtotalPaisa: subtotal * 100,
-          taxPaisa: gstOn(subtotal) * 100,
+          totalPaisa: Math.round(grandTotal * 100),
+          subtotalPaisa: Math.round(subtotal * 100),
+          taxPaisa: Math.round(Math.round(gst * 100)),
         });
 
         showToast("Saved Offline — sale queued in terminal IndexedDB.", "mint");
@@ -3022,9 +2905,9 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
               try {
                 const queued = await offlineManager.enqueueSale({
                   ...payload,
-                  totalPaisa: grandTotal * 100,
-                  subtotalPaisa: subtotal * 100,
-                  taxPaisa: gstOn(subtotal) * 100,
+                  totalPaisa: Math.round(grandTotal * 100),
+                  subtotalPaisa: Math.round(subtotal * 100),
+                  taxPaisa: Math.round(Math.round(gst * 100)),
                 });
                 showToast("Network unreachable. Saved Offline — queued in terminal IndexedDB.", "warning");
                 cart = [];
@@ -3057,13 +2940,13 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
     const billData = res?.data || res?.bill || {
       billId: `BILL-${Date.now()}`,
       invoiceNumber: `ZAM-BILL-${Math.floor(100000 + Math.random() * 900000)}`,
-      totalPaisa: grandTotal * 100,
-      subtotalPaisa: subtotal * 100,
-      taxPaisa: gstOn(subtotal) * 100,
+      totalPaisa: Math.round(grandTotal * 100),
+      subtotalPaisa: Math.round(subtotal * 100),
+      taxPaisa: Math.round(Math.round(gst * 100)),
       lineItems: cartEntries.map((l) => ({
-        itemNameSnapshot: l.item.name,
+        itemNameSnapshot: lineName(l),
         quantity: l.qty,
-        unitPricePaisa: l.item.price * 100,
+        unitPricePaisa: Math.round(l.item.price * 100),
         modifiers: l.modifiers,
       })),
       paymentMethod: tender,
@@ -3169,7 +3052,7 @@ function openOfflineReceiptModal(queued) {
         <hr class="receipt-divider" style="border-top:1px dashed #94a3b8;margin:8px 0;" />
         <div style="display:flex;justify-content:space-between;font-weight:bold;font-size:13px;margin-top:4px;">
           <span>TOTAL CASH PAID:</span>
-          <span>₹${grandTotal.toLocaleString("en-IN")}</span>
+          <span>₹${money(grandTotal)}</span>
         </div>
 
         <div style="margin-top:12px;padding:8px;background:#fef3c7;border:1px dashed #d97706;border-radius:4px;font-size:10px;text-align:center;color:#92400e;line-height:1.4;">
@@ -3186,9 +3069,26 @@ function openOfflineReceiptModal(queued) {
 }
 
 
-function openReceiptModal(bill, isReprint = false) {
+// Café address, phone and the customer's link are added by the server when a saved bill is opened.
+let receiptIdentity = null;
+async function openReceiptModal(bill, isReprint = false) {
+  const saved = bill.billId && !String(bill.billId).startsWith("PREVIEW") && navigator.onLine !== false;
+  if (saved && !bill.publicInvoiceRef) {
+    try {
+      const res = await apiGet(`/bills/${encodeURIComponent(bill.billId)}`);
+      const full = res?.data?.bill;
+      if (full) {
+        receiptIdentity = { cafeId: full.cafeId };
+        for (const key of ["cafeName", "cafeLegalName", "cafeAddress", "cafePhone", "cafeEmail", "cafeFssai"]) receiptIdentity[key] = full[key];
+        bill = { ...bill, ...full };
+      }
+    } catch {
+      // The receipt still opens with what the till already has.
+    }
+  }
+  if (!bill.cafeAddress && receiptIdentity?.cafeId === (bill.cafeId || resolvePosCafeId())) bill = { ...receiptIdentity, ...bill };
   const subtotal = bill.subtotalPaisa ? bill.subtotalPaisa / 100 : bill.totalPaisa ? bill.totalPaisa / 100 : 0;
-  const gst = bill.taxPaisa != null ? bill.taxPaisa / 100 : gstOn(subtotal);
+  const gst = (bill.taxPaisa || 0) / 100;
   const grandTotal = bill.totalPaisa ? bill.totalPaisa / 100 : subtotal + gst;
   const cafeName = bill.cafeName || state.user?.primaryCafeName || (state.cafes?.find((c) => c.cafeId === bill.cafeId)?.name) || "Zamorin Outlet";
   const reprintCount = bill.reprints?.length || (isReprint ? 1 : 0);
@@ -3445,12 +3345,28 @@ function openOpenTicketsModal(root) {
   });
 }
 
+/** Rebuilds a ticket line with its size, options and combo choices from a saved bill line. */
+function restoreLine(li) {
+  const product = _menuCatalogue.find((p) => p.id === li.menuItemId);
+  if (!product) {
+    return { item: { id: li.menuItemId, name: li.itemNameSnapshot, price: li.unitPricePaisa / 100, taxRatePercent: li.taxRatePercent }, isOpenItem: Boolean(li.isOpenItem), modifiers: {} };
+  }
+  return {
+    item: product,
+    modifiers: {
+      ...(li.variantSnapshot ? { variantId: li.variantSnapshot.variantId, variantName: li.variantSnapshot.name } : {}),
+      options: li.modifierSnapshot || [],
+      ...(li.comboSnapshot?.selections?.length ? { comboSelections: li.comboSnapshot.selections } : {}),
+      modifierPricePaisa: li.unitPricePaisa - Math.round(product.price * 100),
+    },
+  };
+}
+
 function loadTicketIntoCart(ticket, root) {
   cart = ticket.lineItems.map((li) => ({
     lineId: `LINE-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-    item: { id: li.menuItemId, name: li.itemNameSnapshot, price: li.unitPricePaisa / 100 },
+    ...restoreLine(li),
     qty: li.quantity,
-    modifiers: li.modifiers,
     notes: li.itemNotes,
   }));
   activeServiceMode = ticket.serviceMode || "DINE_IN";
@@ -3540,6 +3456,7 @@ function openRefundModal(order, root) {
         refreshPOSView(root);
       } catch (err) {
         showToast(err.message || "Failed to process refund", "error");
+        return false;
       }
     },
   });
@@ -3573,7 +3490,7 @@ function openVoidModal(order, root) {
         <p style="color:var(--danger);font-weight:700;margin:0;">⚠️ Voiding will cancel this transaction and log an auditable event.</p>
         
         <div>
-          <label style="font-weight:700;display:block;margin-bottom:3px;">Standard Cancellation Reason (F033) *</label>
+          <label style="font-weight:700;display:block;margin-bottom:3px;">Reason *</label>
           <select id="void-reason-select" class="z-input z-select" style="font-size:12.5px;width:100%;">
             <option value="MISTAKE_ENTRY">Mistake / Duplicate Order Entry</option>
             <option value="CUSTOMER_WALKOUT">Customer Left / Walkout</option>
@@ -3585,12 +3502,20 @@ function openVoidModal(order, root) {
         </div>
 
         <div>
-          <label style="font-weight:700;display:block;margin-bottom:3px;">Audit Notes</label>
+          <label for="void-stock-select" style="font-weight:700;display:block;margin-bottom:3px;">Was the order already made? *</label>
+          <select id="void-stock-select" class="z-input z-select" style="font-size:12.5px;width:100%;">
+            <option value="RESTOCK">No. Put the ingredients back in stock</option>
+            <option value="NONE">Yes. Keep the ingredients as used</option>
+          </select>
+        </div>
+
+        <div>
+          <label style="font-weight:700;display:block;margin-bottom:3px;">Notes</label>
           <input type="text" id="void-reason-notes" class="z-input" placeholder="e.g. Guest canceled after 2 min, table switched" style="font-size:12px;" />
         </div>
 
         <div style="background:var(--surface-sunken);border:1px solid var(--line);border-radius:8px;padding:10px;">
-          <div style="font-weight:700;margin-bottom:6px;color:var(--ink);">Manager Security Challenge (A008)</div>
+          <div style="font-weight:700;margin-bottom:6px;color:var(--ink);">Manager approval</div>
           <div style="display:grid;grid-template-columns:1fr auto;gap:6px;align-items:center;">
             <input type="password" id="void-supervisor-pin" class="z-input" placeholder="Another manager's 6-digit PIN" inputmode="numeric" maxlength="6" autocomplete="off" style="font-size:12px;" />
             <button class="z-btn z-btn-sm z-btn-secondary" id="void-request-otp-btn" type="button" style="font-weight:700;font-size:11px;">
@@ -3611,6 +3536,7 @@ function openVoidModal(order, root) {
       const reasonCode = document.querySelector("#void-reason-select")?.value || "OTHER";
       const notes = document.querySelector("#void-reason-notes")?.value?.trim() || "";
       const reason = notes ? `${reasonCode}: ${notes}` : reasonCode;
+      const inventoryDisposition = document.querySelector("#void-stock-select")?.value || "NONE";
       const supervisorPin = document.querySelector("#void-supervisor-pin")?.value?.trim() || "";
       const otp = document.querySelector("#void-otp-input")?.value?.trim() || "";
 
@@ -3619,6 +3545,7 @@ function openVoidModal(order, root) {
         try {
           cancelRes = await apiPost(`/bills/${encodeURIComponent(order.billId)}/confirm-cancel`, {
             reason,
+            inventoryDisposition,
             supervisorPin,
             otp,
           });
@@ -3627,11 +3554,12 @@ function openVoidModal(order, root) {
           // Backward compatibility fallback to /void
           cancelRes = await apiPost(`/bills/${encodeURIComponent(order.billId)}/void`, {
             reason,
+            inventoryDisposition,
             supervisorPin,
             otp,
           });
         }
-        showToast("Bill successfully cancelled & voided (A008).", "mint");
+        showToast("Bill voided.", "mint");
         closeModal();
         const listRes = await apiGet("/bills?limit=50");
         if (listRes?.data?.bills) pastOrdersList = listRes.data.bills;
@@ -3899,10 +3827,7 @@ function openOpenItemModal(root) {
 
 // A013: Manual Order Discount Modal with 10% Cashier Guardrail
 function openDiscountModal(root) {
-  const subtotal = cart.reduce((acc, l) => {
-    const modPrice = l.modifiers?.modifierPricePaisa ? l.modifiers.modifierPricePaisa / 100 : 0;
-    return acc + (l.item.price + modPrice) * l.qty;
-  }, 0);
+  const subtotal = cartTotals().subtotal;
 
   if (subtotal <= 0) {
     showToast("Add items to the ticket before applying discounts.", "warning");
@@ -3919,7 +3844,7 @@ function openDiscountModal(root) {
       <div style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;">
         <div style="display:flex;justify-content:space-between;align-items:center;background:var(--surface-sunken);padding:8px 12px;border-radius:6px;">
           <span>Ticket Subtotal:</span>
-          <strong style="font-family:var(--font-mono);font-size:14px;color:var(--ink);">₹${subtotal.toLocaleString("en-IN")}</strong>
+          <strong style="font-family:var(--font-mono);font-size:14px;color:var(--ink);">₹${money(subtotal)}</strong>
         </div>
 
         <div>
@@ -3979,9 +3904,9 @@ function openDiscountModal(root) {
       let effectivePct = 0;
       if (discountType === "PERCENT") {
         effectivePct = val;
-        calculatedDiscount = Math.round((subtotal * val) / 100);
+        calculatedDiscount = Math.floor(Math.min(subtotal, (subtotal * val) / 100) * 100) / 100;
       } else {
-        calculatedDiscount = Math.min(subtotal, Math.round(val));
+        calculatedDiscount = Math.min(subtotal, Math.round(val * 100) / 100);
         effectivePct = subtotal > 0 ? (calculatedDiscount / subtotal) * 100 : 0;
       }
 
@@ -3994,7 +3919,7 @@ function openDiscountModal(root) {
         }
       }
 
-      discountPaisa = calculatedDiscount * 100;
+      discountPaisa = Math.round(calculatedDiscount * 100);
       discountReason = reason;
       closeModal();
       showToast(`Applied ₹${calculatedDiscount} discount (${effectivePct.toFixed(0)}%).`, "mint");
@@ -4195,7 +4120,7 @@ function openSplitBillModal(bill, root) {
             });
             if (!bevLines.length || !foodLines.length) {
               showToast("Cart needs both Food and Beverage items to split by category.", "warning");
-              return;
+              return false;
             }
             existingHeld.unshift({
               id: `HOLD-FOOD-${Date.now()}`,
@@ -4228,7 +4153,7 @@ function openSplitBillModal(bill, root) {
             });
             if (!shareALines.length || !shareBLines.length) {
               showToast("Both Bill A and Bill B must contain at least 1 item line.", "warning");
-              return;
+              return false;
             }
             existingHeld.unshift({
               id: `HOLD-SHAREB-${Date.now()}`,
@@ -4292,7 +4217,7 @@ function openSplitBillModal(bill, root) {
 
           if (!splitAItems.length || !splitBItems.length) {
             showToast("Both Bill A and Bill B must have at least 1 item line.", "error");
-            return;
+            return false;
           }
 
           await apiPost("/pos/orders/split-items", {
@@ -4310,6 +4235,7 @@ function openSplitBillModal(bill, root) {
         }
       } catch (err) {
         showToast(err.message || "Split bill failed", "error");
+        return false;
       }
     },
   });
@@ -4385,20 +4311,12 @@ function openSplitActiveCartModal(root) {
     showToast("Cart is empty. Add menu items before splitting bill.", "warning");
     return;
   }
-  const subtotal = cart.reduce((acc, l) => {
-    const modPrice = l.modifiers?.modifierPricePaisa ? l.modifiers.modifierPricePaisa / 100 : 0;
-    return acc + (l.item.price + modPrice) * l.qty;
-  }, 0);
-  const isZeroMode = (activeServiceMode === "STAFF_MEAL" || activeServiceMode === "COMPLIMENTARY" || activeTender === "COMPLIMENTARY" || activeTender === "STAFF_MEAL");
-  const discount = isZeroMode ? subtotal : Math.round(discountPaisa / 100);
-  const taxable = Math.max(0, subtotal - discount);
-  const gst = isZeroMode ? 0 : gstOn(taxable);
-  const grandTotal = isZeroMode ? 0 : (taxable + gst);
+  const { grandTotal } = cartTotals();
 
   const mockCartBill = {
     billId: `CART-${Date.now()}`,
     invoiceNumber: `Active Ticket · ${activeTable || activeServiceMode}`,
-    totalPaisa: grandTotal * 100,
+    totalPaisa: Math.round(grandTotal * 100),
     lineItems: cart.map((l) => ({
       menuItemId: l.item?.id,
       itemNameSnapshot: l.item?.name || "Item",
@@ -4534,7 +4452,7 @@ function openQuickEnrolModal(root) {
       const email = document.querySelector("#quick-cust-email")?.value?.trim();
       if (!name || !phone) {
         showToast("Name and mobile number are required.", "error");
-        return;
+        return false;
       }
       try {
         const res = await apiPost("/customers", { name, phone, email });
@@ -4548,6 +4466,7 @@ function openQuickEnrolModal(root) {
         }
       } catch (err) {
         showToast(err.message || "Failed to enrol member", "error");
+        return false;
       }
     },
   });
@@ -4585,7 +4504,7 @@ function openCustomerOtpModal(customer, root) {
       const otpVal = document.querySelector("#pos-customer-otp-input")?.value?.trim();
       if (!challengeId || !otpVal) {
         showToast("Please request and enter the 6-digit OTP.", "error");
-        return;
+        return false;
       }
       try {
         const res = await apiPost("/customers/otp/verify", {
@@ -4605,6 +4524,7 @@ function openCustomerOtpModal(customer, root) {
         }
       } catch (err) {
         showToast(err.message || "OTP verification failed", "error");
+        return false;
       }
     },
   });
@@ -4930,7 +4850,7 @@ function openShiftTableModal(root) {
       const reason = document.querySelector("#shift-reason-select")?.value || "Guest requested change";
       if (!toTableId) {
         showToast("Please choose a destination table.", "error");
-        return;
+        return false;
       }
       try {
         const res = await apiPost("/pos/tables/shift", {
@@ -4950,6 +4870,7 @@ function openShiftTableModal(root) {
         refreshPOSView(root);
       } catch (err) {
         showToast(err.message || "Failed to shift table", "error");
+        return false;
       }
     },
   });
@@ -5005,7 +4926,7 @@ function openMergeTableModal(root) {
       const selectedSources = Array.from(document.querySelectorAll(".merge-source-table-cb:checked")).map((cb) => cb.value);
       if (!selectedSources.length) {
         showToast("Select at least one source table to merge.", "error");
-        return;
+        return false;
       }
       try {
         const res = await apiPost("/pos/tables/merge", {
@@ -5019,6 +4940,7 @@ function openMergeTableModal(root) {
         refreshPOSView(root);
       } catch (err) {
         showToast(err.message || "Failed to merge tables", "error");
+        return false;
       }
     },
   });
@@ -5072,6 +4994,7 @@ function openRegisterModal(root) {
           refreshPOSView(root);
         } catch (err) {
           showToast(err.message || "Failed to close register", "error");
+          return false;
         }
       } else {
         const floatVal = Number(document.querySelector("#opening-float-input")?.value) || 0;
@@ -5093,6 +5016,7 @@ function openRegisterModal(root) {
           refreshPOSView(root);
         } catch (err) {
           showToast(err.message || "Failed to open register", "error");
+          return false;
         }
       }
     },

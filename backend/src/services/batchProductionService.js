@@ -18,6 +18,7 @@ const { BatchProductionLog } = require('../models/BatchProductionLog');
 const { BomDepletionService } = require('./bomDepletionService');
 const { FefoService } = require('./fefoService');
 const { ApiError } = require('../utils/ApiError');
+const { convertQuantity } = require('../utils/uom');
 
 function normalizeId(value) {
   return typeof value === 'string' ? value.trim().toUpperCase() : '';
@@ -86,7 +87,10 @@ class BatchProductionService {
     const requiredIngredients = await BomDepletionService.explodeRecipe(
       normRecipeId,
       normOrgId,
-      plannedQty
+      plannedQty,
+      0,
+      new Set(),
+      { portions: true }
     );
 
     // 4. Deplete raw ingredients via FEFO
@@ -99,7 +103,7 @@ class BatchProductionService {
 
     for (const ing of requiredIngredients) {
       const ingId = normalizeId(ing.inventoryItemId);
-      const qtyReq = Number(ing.quantityRequired);
+      let qtyReq = Number(ing.quantityRequired);
 
       // Fetch ingredient cost
       let costPaisa = 0;
@@ -107,9 +111,10 @@ class BatchProductionService {
         let itemQuery = GlobalInventoryItem.findOne({
           organisationId: normOrgId,
           itemId: ingId,
-        }).select('unitCostPaisa standardCostPaisa lastPurchasePricePaisa');
+        }).select('unitCostPaisa standardCostPaisa lastPurchasePricePaisa baseUnit');
         if (session) itemQuery = itemQuery.session(session);
         const itemDoc = await itemQuery.lean();
+        qtyReq = Number(convertQuantity(qtyReq, ing.uom, itemDoc?.baseUnit || ing.uom).toFixed(6));
         const unitCost = itemDoc?.unitCostPaisa || itemDoc?.standardCostPaisa || itemDoc?.lastPurchasePricePaisa || 0;
         costPaisa = Math.round(unitCost * qtyReq);
       } catch (_) {
@@ -185,6 +190,16 @@ class BatchProductionService {
     const lotId = `LOT-PRD-${Date.now().toString().slice(-6)}-${Math.floor(100 + Math.random() * 900)}`;
     const effectiveYieldUom = yieldUom || recipe.yieldUom || 'PORTION';
 
+    // Stock is kept in the output item's own unit (a recipe in ml, stock in litres)
+    let outputUnit = effectiveYieldUom;
+    try {
+      const outputItem = await GlobalInventoryItem.findOne({ organisationId: normOrgId, itemId: effectiveOutputItemId })
+        .select('baseUnit')
+        .lean();
+      if (outputItem?.baseUnit) outputUnit = outputItem.baseUnit;
+    } catch { /* keep the recipe's unit */ }
+    const producedBase = Number(convertQuantity(effectiveActualYield, effectiveYieldUom, outputUnit).toFixed(6));
+
     const producedLot = await InventoryLot.create({
       organisationId: normOrgId,
       lotId,
@@ -195,9 +210,9 @@ class BatchProductionService {
       mfgDate: getIstDateStr(),
       expiryDate: calculatedExpiryDate,
       unit: effectiveYieldUom,
-      initialQuantity: effectiveActualYield,
-      quantityBase: effectiveActualYield,
-      remainingQuantity: effectiveActualYield,
+      initialQuantity: producedBase,
+      quantityBase: producedBase,
+      remainingQuantity: producedBase,
       status: 'AVAILABLE',
     });
 
@@ -211,8 +226,8 @@ class BatchProductionService {
     const config = await configQuery;
 
     if (config) {
-      config.currentQuantityBase = (config.currentQuantityBase || 0) + effectiveActualYield;
-      config.availableQuantityBase = (config.availableQuantityBase || 0) + effectiveActualYield;
+      config.currentQuantityBase = (config.currentQuantityBase || 0) + producedBase;
+      config.availableQuantityBase = (config.availableQuantityBase || 0) + producedBase;
       config.lastMovementAt = new Date();
       await config.save();
     }
@@ -225,7 +240,7 @@ class BatchProductionService {
       cafeId: normCafeId,
       itemId: effectiveOutputItemId,
       movementType: 'PRODUCTION_OUTPUT',
-      quantityBase: effectiveActualYield,
+      quantityBase: producedBase,
       reason: `Batch Production Output (${effectiveBatchNumber}): ${recipe.name}`,
       referenceType: 'PRODUCTION_BATCH',
       referenceId: effectiveBatchNumber,

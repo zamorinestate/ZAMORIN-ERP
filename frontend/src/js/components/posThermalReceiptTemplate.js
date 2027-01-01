@@ -12,6 +12,7 @@
 // =============================================================================
 
 import { generateQrSvg } from '../utils/qrCodeGen.js';
+import { publicInvoiceUrl } from '../utils/publicInvoiceUrl.js';
 
 function escapeHtml(str) {
   if (!str) return '';
@@ -27,7 +28,9 @@ export function renderPosThermalReceiptHtml(bill, options = {}) {
   const paperWidth = options.paperWidth === '58' ? '58' : '80';
   const cafeName = options.tradeName || bill.cafeName || 'Zamorin Café';
   const gstin = options.gstin || bill.gstRegistrationNumber || bill.sellerGstin || '';
-  const address = options.address || bill.cafeAddress || '123, Koramangala 5th Block, Bengaluru';
+  const address = options.address || bill.cafeAddress || '';
+  const phone = options.phone || bill.cafePhone || '';
+  const fssai = options.fssai || bill.cafeFssai || '';
   
   const invoiceNum = bill.invoiceNumber || bill.billId || `INV-${Date.now()}`;
   const dateStr = bill.businessDate || (bill.createdAt ? new Date(bill.createdAt).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10));
@@ -59,10 +62,10 @@ export function renderPosThermalReceiptHtml(bill, options = {}) {
     : ((Array.isArray(bill.items) && bill.items.length > 0) ? bill.items : []);
 
   // 1. Scannable Soft Copy QR Code URL
-  const qrUrl = bill.softCopyUrl || bill.invoiceUrl || `https://zamorin.cafe/qr/v1/inv/${encodeURIComponent(invoiceNum)}`;
+  const qrUrl = publicInvoiceUrl(bill);
   const qrSize = paperWidth === '58' ? 76 : 96;
   let qrSvgMarkup = '';
-  try {
+  if (qrUrl) try {
     const rawSvg = generateQrSvg(qrUrl, {
       size: qrSize,
       margin: 1,
@@ -113,7 +116,7 @@ export function renderPosThermalReceiptHtml(bill, options = {}) {
           ${escapeHtml(cafeName.toUpperCase())}
         </div>
         <div class="receipt-subtitle" style="font-size:${paperWidth === '58' ? '9px' : '10.5px'};color:#334155;margin-top:2px;line-height:1.3;">
-          ${escapeHtml(address)}
+          ${escapeHtml(address)}${phone ? `<br/>Ph: ${escapeHtml(phone)}` : ''}${fssai ? `<br/>FSSAI: ${escapeHtml(fssai)}` : ''}
         </div>
         ${gstin ? `<div style="font-size:${paperWidth === '58' ? '9px' : '10px'};font-weight:800;color:#000000;margin-top:2px;">
           GSTIN: ${escapeHtml(gstin)}
@@ -131,7 +134,7 @@ export function renderPosThermalReceiptHtml(bill, options = {}) {
         </div>
         <div class="receipt-row" style="display:flex;justify-content:space-between;color:#334155;">
           <span>DATE: ${escapeHtml(dateStr)}</span>
-          <span>REGISTER 01</span>
+          <span>${escapeHtml(bill.registerId || '')}</span>
         </div>
         ${bill.tableNumber || bill.tableNo ? `
         <div class="receipt-row" style="display:flex;justify-content:space-between;">
@@ -169,7 +172,7 @@ export function renderPosThermalReceiptHtml(bill, options = {}) {
           const name = li.name || li.itemNameSnapshot || li.itemName || 'Item';
           const qty = li.quantity || 1;
           const unitPrice = li.unitPricePaisa ? li.unitPricePaisa / 100 : (li.price || 0);
-          const lineTotal = li.lineTotalPaisa ? li.lineTotalPaisa / 100 : (unitPrice * qty);
+          const lineTotal = li.unitPricePaisa ? unitPrice * qty : (li.lineTotalPaisa ? li.lineTotalPaisa / 100 : unitPrice * qty);
           const modifier = li.modifiers?.size && li.modifiers.size !== 'Regular' ? li.modifiers.size : null;
           const note = li.itemNotes || li.notes || null;
 
@@ -182,7 +185,7 @@ export function renderPosThermalReceiptHtml(bill, options = {}) {
                 ${note ? `<br/><small style="color:#475569;font-size:9px;font-weight:normal;">* Note: ${escapeHtml(note)}</small>` : ''}
               </span>
               <span style="width:28px;text-align:center;font-weight:800;">${qty}</span>
-              <span style="width:58px;text-align:right;font-weight:800;">₹${lineTotal.toFixed(0)}</span>
+              <span style="width:58px;text-align:right;font-weight:800;">₹${lineTotal.toFixed(2)}</span>
             </div>
           `;
         }).join('')}
@@ -226,7 +229,7 @@ export function renderPosThermalReceiptHtml(bill, options = {}) {
       </div>
 
       <!-- Official Soft Copy QR Code Block -->
-      <div class="receipt-qr-container" style="text-align:center;margin-top:12px;padding-top:10px;border-top:1px dashed #000000;">
+      ${qrUrl ? `      <div class="receipt-qr-container" style="text-align:center;margin-top:12px;padding-top:10px;border-top:1px dashed #000000;">
         <div style="display:inline-flex;padding:5px;background:#ffffff;border:1px solid #cbd5e1;border-radius:6px;">
           ${qrSvgMarkup}
         </div>
@@ -234,12 +237,9 @@ export function renderPosThermalReceiptHtml(bill, options = {}) {
           SCAN FOR DIGITAL ${gstin ? 'TAX INVOICE' : 'BILL'}
         </div>
         <div style="font-size:${paperWidth === '58' ? '7.5px' : '8px'};font-weight:700;color:#334155;margin-top:1px;">
-          Official E-Invoice Soft Copy
+          View or download your bill
         </div>
-        <div style="font-size:7px;font-family:monospace;color:#64748b;margin-top:2px;word-break:break-all;">
-          ${escapeHtml(qrUrl)}
-        </div>
-      </div>
+      </div>` : ''}
 
     </div>
   `;

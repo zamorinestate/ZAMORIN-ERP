@@ -40,6 +40,66 @@ function requirePrimaryMaster(request) {
   }
 }
 
+/** Creates a record with the next free number. Two people saving at once both succeed. */
+async function createNumbered(Model, organisationId, field, makeId, doc) {
+  let number = (await Model.countDocuments({ organisationId })) + 1;
+  for (let attempt = 0; attempt < 20; attempt += 1, number += 1) {
+    try {
+      return await Model.create({ ...doc, [field]: makeId(number) });
+    } catch (error) {
+      if (error?.code !== 11000 || !error.keyPattern?.[field]) throw error;
+    }
+  }
+  throw new ApiError(409, 'NUMBER_CONFLICT', 'Could not find a free number. Please try again.');
+}
+
+const DIETARY_TAGS = { 'NON-VEG': 'NON_VEG', NONVEG: 'NON_VEG', 'NON-VEGETARIAN': 'NON_VEG', VEGETARIAN: 'VEG', EGG: 'CONTAINS_EGG' };
+function normalizeDietaryTags(tags) {
+  return [...new Set(tags.filter(Boolean).map((tag) => {
+    const key = String(tag).trim().toUpperCase().replace(/\s+/g, '-');
+    return DIETARY_TAGS[key] || key.replace(/-/g, '_');
+  }))];
+}
+
+function normalizeVariants(variants) {
+  return variants.map((variant, index) => {
+    const name = String(variant.name || '').trim();
+    const pricePaisa = Number(variant.pricePaisa);
+    if (!name || !Number.isInteger(pricePaisa) || pricePaisa < 0) {
+      throw new ApiError(400, 'INVALID_VARIANT', 'Every size needs a name and a price.');
+    }
+    return {
+      variantId: variant.variantId || `VAR-${index + 1}-${Date.now().toString(36).toUpperCase()}`,
+      name,
+      plu: variant.plu || null,
+      pricePaisa,
+      recipeQuantityMultiplier: Number(variant.recipeQuantityMultiplier) > 0 ? Number(variant.recipeQuantityMultiplier) : 1,
+      isAvailable: variant.isAvailable !== false,
+    };
+  });
+}
+
+function normalizeIngredients(ingredients) {
+  if (!Array.isArray(ingredients)) throw new ApiError(400, 'INVALID_INGREDIENTS', 'Ingredients must be a list.');
+  return ingredients.map((line) => {
+    const quantity = Number(line?.quantity);
+    if (!line || typeof line !== 'object' || !(quantity > 0) || !line.uom || !(line.ingredientName || line.inventoryItemId || line.subRecipeId)) {
+      throw new ApiError(400, 'INVALID_INGREDIENTS', 'Every ingredient needs an item, a quantity and a unit.');
+    }
+    return { ...line, quantity, ingredientName: line.ingredientName || line.inventoryItemId || line.subRecipeId };
+  });
+}
+
+function normalizeModifierOptions(modifiers) {
+  return (modifiers || []).map((option, index) => ({
+    ...option,
+    modifierId: option.modifierId || `OPT-${index + 1}-${Date.now().toString(36).toUpperCase()}`,
+    name: String(option.name || '').trim(),
+    pricePaisaDelta: Math.round(Number(option.pricePaisaDelta) || 0),
+    recipeDeltas: option.recipeDeltas || [],
+  }));
+}
+
 // ── 1. Overview & Command Centre ─────────────────────────────────────────────
 const getMenuOverview = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
@@ -86,7 +146,10 @@ const getMenuOverview = asyncHandler(async (request, response) => {
 // ── 2. Global Menu Item Master ───────────────────────────────────────────────
 const listMenuItems = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
-  const { concept, category, search, status = 'ACTIVE', limit = 100, page = 1 } = request.query;
+  const { concept, category, search, status = 'ACTIVE', page = 1 } = request.query;
+  const limit = Math.min(500, Math.max(1, parseInt(request.query.limit, 10) || 100));
+  const cafeId = request.query.cafeId ? String(request.query.cafeId).trim().toUpperCase() : null;
+  if (cafeId) assertOutletAccess(request, cafeId);
 
   const filter = { organisationId };
   if (request.auth.role === 'MASTER' && status) {
@@ -118,37 +181,83 @@ const listMenuItems = asyncHandler(async (request, response) => {
     ];
   }
 
-  const skip = (Math.max(1, parseInt(page, 10)) - 1) * parseInt(limit, 10);
+  const skip = (Math.max(1, parseInt(page, 10)) - 1) * limit;
   const rawItems = await MenuItem.find(filter)
     .sort({ category: 1, name: 1 })
     .skip(skip)
-    .limit(parseInt(limit, 10));
+    .limit(limit);
 
   const items = Array.isArray(rawItems) ? rawItems : [];
   const total = await MenuItem.countDocuments(filter);
 
+  // Price and sold-out state at one café
+  const offeringByItem = new Map();
+  if (cafeId && items.length) {
+    const offerings = await OutletOffering.find({
+      organisationId,
+      outletId: cafeId,
+      menuItemId: { $in: items.map((i) => i.menuItemId) },
+    }).lean();
+    offerings.forEach((offering) => offeringByItem.set(offering.menuItemId, offering));
+  }
+
+  const comboIds = items.map((i) => i.comboDefinitionId).filter(Boolean);
+  const comboById = new Map();
+  if (comboIds.length) {
+    const combos = await ComboDefinition.find({ organisationId, comboId: { $in: comboIds } }).lean();
+    combos.forEach((combo) => comboById.set(combo.comboId, combo));
+  }
+
+  const groupIds = [...new Set(items.flatMap((i) => i.modifierGroupIds || []))];
+  const groupById = new Map();
+  if (groupIds.length) {
+    const groups = await ModifierGroup.find({ organisationId, modifierGroupId: { $in: groupIds }, status: 'ACTIVE' }).lean();
+    groups.forEach((group) => groupById.set(group.modifierGroupId, group));
+  }
+
   return response.status(200).json({
-    items: items.map((i) => ({
-      id: i.menuItemId,
-      menuItemId: i.menuItemId,
-      itemCode: i.itemCode,
-      plu: i.plu,
-      name: i.name,
-      category: i.category,
-      conceptEligibility: i.conceptEligibility,
-      price: Number((i.currentPricePaisa / 100).toFixed(2)),
-      currentPricePaisa: i.currentPricePaisa,
-      foodType: i.dietaryTags?.includes('NON_VEG') ? 'Non-Veg' : 'Veg',
-      dietaryTags: i.dietaryTags,
-      isAvailable: i.status === 'ACTIVE',
-      status: i.status,
-      description: i.description,
-      primaryRecipeId: i.primaryRecipeId,
-      variantsCount: i.variants?.length || 0,
-    })),
+    items: items.map((i) => {
+      const offering = offeringByItem.get(i.menuItemId);
+      const pricePaisa = offering?.localPricePaisaOverride ?? i.currentPricePaisa;
+      const isSoldOut = Boolean(offering) &&
+        (offering.isEnabled === false ||
+          (offering.isAvailable === false && !(offering.soldOutUntil && new Date(offering.soldOutUntil) <= new Date())));
+      const modifierGroups = (i.modifierGroupIds || []).map((id) => groupById.get(id)).filter(Boolean);
+      return {
+        id: i.menuItemId,
+        menuItemId: i.menuItemId,
+        itemCode: i.itemCode,
+        plu: i.plu,
+        name: i.name,
+        category: i.category,
+        subcategory: i.subcategory,
+        conceptEligibility: i.conceptEligibility,
+        price: Number((pricePaisa / 100).toFixed(2)),
+        currentPricePaisa: pricePaisa,
+        basePricePaisa: i.currentPricePaisa,
+        localPricePaisaOverride: offering?.localPricePaisaOverride ?? null,
+        taxRatePercent: i.taxRatePercent,
+        foodType: i.dietaryTags?.includes('NON_VEG') ? 'Non-Veg' : 'Veg',
+        dietaryTags: i.dietaryTags,
+        isAvailable: i.status === 'ACTIVE' && !isSoldOut,
+        soldOutReason: isSoldOut ? offering.soldOutReason || 'Sold out' : null,
+        status: i.status,
+        description: i.description,
+        primaryRecipeId: i.primaryRecipeId,
+        inventoryItemId: i.inventoryItemId,
+        prepStation: i.prepStation,
+        allowDecimalQuantity: Boolean(i.allowDecimalQuantity),
+        variants: i.variants || [],
+        variantsCount: i.variants?.length || 0,
+        modifierGroupIds: i.modifierGroupIds || [],
+        modifierGroups,
+        comboGroups: comboById.get(i.comboDefinitionId)?.groups || [],
+        hasModifiers: modifierGroups.length > 0 || Boolean(i.variants?.length) || comboById.has(i.comboDefinitionId),
+      };
+    }),
     total,
     page: parseInt(page, 10),
-    limit: parseInt(limit, 10),
+    limit,
   });
 });
 
@@ -214,6 +323,10 @@ const createMenuItem = asyncHandler(async (request, response) => {
     fssaiCategoryNumber,
     targetPrepTimeMinutes,
     nutritionProfile,
+    modifierGroupIds,
+    allowDecimalQuantity,
+    taxRatePercent,
+    inventoryItemId,
   } = request.body;
 
   if (!name || (!currentPricePaisa && price === undefined)) {
@@ -222,14 +335,15 @@ const createMenuItem = asyncHandler(async (request, response) => {
 
   const pricePaisa = currentPricePaisa !== undefined ? parseInt(currentPricePaisa, 10) : Math.round(Number(price) * 100);
 
-  const count = await MenuItem.countDocuments({ organisationId });
-  const menuItemId = `MENU-${String(count + 1).padStart(2, '0')}`;
+  if (!Number.isInteger(pricePaisa) || pricePaisa < 0) {
+    throw new ApiError(400, 'VALIDATION_FAILED', 'Enter a valid price.');
+  }
 
-  const item = await MenuItem.create({
-    menuItemId,
+  const makeId = (number) => `MENU-${String(number).padStart(2, '0')}`;
+  const item = await createNumbered(MenuItem, organisationId, 'menuItemId', makeId, {
     organisationId,
-    itemCode: itemCode || `ITM-${menuItemId}`,
-    plu: plu || menuItemId,
+    ...(itemCode ? { itemCode } : {}),
+    ...(plu ? { plu } : {}),
     name: name.trim(),
     nameLower: name.trim().toLowerCase(),
     customerName: name.trim(),
@@ -241,12 +355,15 @@ const createMenuItem = asyncHandler(async (request, response) => {
     courseType: courseType || null,
     description: description || '',
     currentPricePaisa: pricePaisa,
-    taxRatePercent: 5,
+    taxRatePercent: taxRatePercent !== undefined && taxRatePercent !== '' ? Number(taxRatePercent) : 5,
     isTaxInclusive: true,
     primaryRecipeId: primaryRecipeId || null,
-    dietaryTags: Array.isArray(dietaryTags) ? dietaryTags : ['VEG'],
+    inventoryItemId: inventoryItemId || null,
+    modifierGroupIds: Array.isArray(modifierGroupIds) ? modifierGroupIds : [],
+    allowDecimalQuantity: Boolean(allowDecimalQuantity),
+    dietaryTags: Array.isArray(dietaryTags) ? normalizeDietaryTags(dietaryTags) : ['VEG'],
     allergenTags: Array.isArray(allergenTags) ? allergenTags : [],
-    variants: Array.isArray(variants) ? variants : [],
+    variants: Array.isArray(variants) ? normalizeVariants(variants) : [],
     prepStation: prepStation || 'HOT_KITCHEN',
     foodSafetyNotes: foodSafetyNotes || '',
     fssaiCategoryNumber: fssaiCategoryNumber || '',
@@ -298,6 +415,11 @@ const updateMenuItem = asyncHandler(async (request, response) => {
     fssaiCategoryNumber,
     targetPrepTimeMinutes,
     nutritionProfile,
+    variants,
+    modifierGroupIds,
+    allowDecimalQuantity,
+    taxRatePercent,
+    inventoryItemId,
   } = request.body;
 
   const item = await MenuItem.findOne({ organisationId, menuItemId });
@@ -308,15 +430,23 @@ const updateMenuItem = asyncHandler(async (request, response) => {
   if (name) {
     item.name = name.trim();
     item.nameLower = name.trim().toLowerCase();
+    item.customerName = name.trim();
+    item.posShortName = name.trim().slice(0, 20);
+    item.receiptName = name.trim().slice(0, 20);
   }
+  if (Array.isArray(variants)) item.variants = normalizeVariants(variants);
+  if (Array.isArray(modifierGroupIds)) item.modifierGroupIds = modifierGroupIds;
+  if (allowDecimalQuantity !== undefined) item.allowDecimalQuantity = Boolean(allowDecimalQuantity);
+  if (taxRatePercent !== undefined && taxRatePercent !== '') item.taxRatePercent = Number(taxRatePercent);
+  if (inventoryItemId !== undefined) item.inventoryItemId = inventoryItemId || null;
   if (category) item.category = category;
   if (subcategory !== undefined) item.subcategory = subcategory;
   if (conceptEligibility) item.conceptEligibility = conceptEligibility;
   if (courseType !== undefined) item.courseType = courseType;
   if (description !== undefined) item.description = description;
-  if (dietaryTags) item.dietaryTags = dietaryTags;
+  if (Array.isArray(dietaryTags)) item.dietaryTags = normalizeDietaryTags(dietaryTags);
   if (allergenTags) item.allergenTags = allergenTags;
-  if (primaryRecipeId !== undefined) item.primaryRecipeId = primaryRecipeId;
+  if (primaryRecipeId !== undefined) item.primaryRecipeId = primaryRecipeId || null;
   if (status) item.status = status;
   if (prepStation) item.prepStation = prepStation;
   if (foodSafetyNotes !== undefined) item.foodSafetyNotes = foodSafetyNotes;
@@ -458,6 +588,7 @@ const createRecipe = asyncHandler(async (request, response) => {
     portionSize = 1,
     portionUom = 'PORTION',
     ingredients = [],
+    outputItemId,
     instructionsText = '',
     confidentiality = 'STANDARD',
   } = request.body;
@@ -466,11 +597,8 @@ const createRecipe = asyncHandler(async (request, response) => {
     throw new ApiError(400, 'VALIDATION_FAILED', 'Recipe name is required.');
   }
 
-  const count = await Recipe.countDocuments({ organisationId });
-  const recipeId = `RCP-${String(count + 1).padStart(4, '0')}`;
-
-  const recipe = await Recipe.create({
-    recipeId,
+  const makeId = (number) => `RCP-${String(number).padStart(4, '0')}`;
+  const recipe = await createNumbered(Recipe, organisationId, 'recipeId', makeId, {
     organisationId,
     name: name.trim(),
     version: 1,
@@ -480,7 +608,8 @@ const createRecipe = asyncHandler(async (request, response) => {
     yieldUom,
     portionSize: Number(portionSize) || 1,
     portionUom,
-    ingredients,
+    ingredients: normalizeIngredients(ingredients),
+    outputItemId: outputItemId || null,
     instructionsText,
     confidentiality,
     status: 'APPROVED',
@@ -494,7 +623,7 @@ const createRecipe = asyncHandler(async (request, response) => {
 const updateRecipe = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
   const { recipeId } = request.params;
-  const { name, batchYield, yieldUom, portionSize, portionUom, ingredients, instructionsText, status } = request.body;
+  const { name, batchYield, yieldUom, portionSize, portionUom, ingredients, instructionsText, status, isSubRecipe, outputItemId } = request.body;
 
   const recipe = await Recipe.findOne({ organisationId, recipeId });
   if (!recipe) {
@@ -506,7 +635,9 @@ const updateRecipe = asyncHandler(async (request, response) => {
   if (yieldUom) recipe.yieldUom = yieldUom;
   if (portionSize) recipe.portionSize = Number(portionSize);
   if (portionUom) recipe.portionUom = portionUom;
-  if (ingredients) recipe.ingredients = ingredients;
+  if (ingredients) recipe.ingredients = normalizeIngredients(ingredients);
+  if (isSubRecipe !== undefined) recipe.isSubRecipe = Boolean(isSubRecipe);
+  if (outputItemId !== undefined) recipe.outputItemId = outputItemId || null;
   if (instructionsText !== undefined) recipe.instructionsText = instructionsText;
   if (status) recipe.status = status;
 
@@ -532,22 +663,37 @@ const createModifierGroup = asyncHandler(async (request, response) => {
     throw new ApiError(400, 'VALIDATION_FAILED', 'Modifier group name is required.');
   }
 
-  const count = await ModifierGroup.countDocuments({ organisationId });
-  const modifierGroupId = `MOD-${String(count + 1).padStart(4, '0')}`;
-
-  const group = await ModifierGroup.create({
-    modifierGroupId,
+  const makeId = (number) => `MOD-${String(number).padStart(4, '0')}`;
+  const group = await createNumbered(ModifierGroup, organisationId, 'modifierGroupId', makeId, {
     organisationId,
     name: name.trim(),
     minSelections: parseInt(minSelections, 10),
     maxSelections: parseInt(maxSelections, 10),
     isRequired: Boolean(isRequired),
     isMultiSelect: Boolean(isMultiSelect),
-    modifiers,
+    modifiers: normalizeModifierOptions(modifiers),
     status: 'ACTIVE',
   });
 
   return response.status(201).json({ message: 'Modifier group created.', modifierGroup: group });
+});
+
+const updateModifierGroup = asyncHandler(async (request, response) => {
+  const { organisationId } = request.auth;
+  const group = await ModifierGroup.findOne({ organisationId, modifierGroupId: request.params.modifierGroupId });
+  if (!group) throw new ApiError(404, 'MODIFIER_GROUP_NOT_FOUND', 'Modifier group not found.');
+
+  const { name, minSelections, maxSelections, isRequired, isMultiSelect, modifiers, status } = request.body;
+  if (name) group.name = name.trim();
+  if (minSelections !== undefined) group.minSelections = parseInt(minSelections, 10) || 0;
+  if (maxSelections !== undefined) group.maxSelections = parseInt(maxSelections, 10) || 1;
+  if (isRequired !== undefined) group.isRequired = Boolean(isRequired);
+  if (isMultiSelect !== undefined) group.isMultiSelect = Boolean(isMultiSelect);
+  if (Array.isArray(modifiers)) group.modifiers = normalizeModifierOptions(modifiers);
+  if (status) group.status = status;
+  await group.save();
+
+  return response.status(200).json({ message: 'Modifier group updated.', modifierGroup: group });
 });
 
 // ── 5. Combos & Set Menus ────────────────────────────────────────────────────
@@ -566,9 +712,6 @@ const createCombo = asyncHandler(async (request, response) => {
     throw new ApiError(400, 'VALIDATION_FAILED', 'Combo name is required.');
   }
 
-  const count = await ComboDefinition.countDocuments({ organisationId });
-  const comboId = `CMB-${String(count + 1).padStart(4, '0')}`;
-
   const normalizedGroups = groups.map((g) => ({
     groupName: g.groupName || g.name || 'Combo Slot',
     requiredCount: Number(g.requiredCount || g.minSelections || 1),
@@ -580,8 +723,8 @@ const createCombo = asyncHandler(async (request, response) => {
     })),
   }));
 
-  const combo = await ComboDefinition.create({
-    comboId,
+  const makeId = (number) => `CMB-${String(number).padStart(4, '0')}`;
+  const combo = await createNumbered(ComboDefinition, organisationId, 'comboId', makeId, {
     organisationId,
     name: name.trim(),
     pricingType,
@@ -590,7 +733,61 @@ const createCombo = asyncHandler(async (request, response) => {
     status: 'ACTIVE',
   });
 
+  // The till sells a combo as one menu item
+  const makeItemId = (number) => `MENU-${String(number).padStart(2, '0')}`;
+  await createNumbered(MenuItem, organisationId, 'menuItemId', makeItemId, {
+    organisationId,
+    name: combo.name,
+    nameLower: combo.name.toLowerCase(),
+    customerName: combo.name,
+    posShortName: combo.name.slice(0, 20),
+    receiptName: combo.name.slice(0, 20),
+    category: 'OTHER',
+    subcategory: 'COMBO',
+    conceptEligibility: 'SHARED',
+    currentPricePaisa: combo.basePricePaisa,
+    taxRatePercent: 5,
+    isTaxInclusive: true,
+    comboDefinitionId: combo.comboId,
+    status: 'ACTIVE',
+    createdByUserId: request.auth.userId,
+  });
+
   return response.status(201).json({ message: 'Combo definition created.', combo });
+});
+
+const retireCombo = asyncHandler(async (request, response) => {
+  const { organisationId } = request.auth;
+  const combo = await ComboDefinition.findOne({ organisationId, comboId: request.params.comboId });
+  if (!combo) throw new ApiError(404, 'COMBO_NOT_FOUND', 'Combo not found.');
+  combo.status = 'ARCHIVED';
+  await combo.save();
+  await MenuItem.updateMany({ organisationId, comboDefinitionId: combo.comboId }, { $set: { status: 'RETIRED' } });
+  return response.status(200).json({ message: 'Combo removed.' });
+});
+
+// ── Packaging used per service mode ──────────────────────────────────────────
+const listPackaging = asyncHandler(async (request, response) => {
+  const packaging = await ServiceModeBOM.find({ organisationId: request.auth.organisationId }).limit(1000).lean();
+  return response.status(200).json({ packaging });
+});
+
+const savePackaging = asyncHandler(async (request, response) => {
+  const { organisationId } = request.auth;
+  const { menuItemId, serviceMode } = request.params;
+  const { packagingItems } = request.body;
+  if (!Array.isArray(packagingItems)) {
+    throw new ApiError(400, 'VALIDATION_FAILED', 'packagingItems must be a list.');
+  }
+  if (!(await MenuItem.exists({ organisationId, menuItemId }))) {
+    throw new ApiError(404, 'MENU_ITEM_NOT_FOUND', `Menu item ${menuItemId} not found.`);
+  }
+  const packaging = await ServiceModeBOM.findOneAndUpdate(
+    { organisationId, menuItemId, serviceMode },
+    { $set: { packagingItems } },
+    { upsert: true, returnDocument: 'after', runValidators: true, setDefaultsOnInsert: true }
+  );
+  return response.status(200).json({ message: 'Packaging saved.', packaging });
 });
 
 // ── 6. Menus & Sections ──────────────────────────────────────────────────────
@@ -615,11 +812,8 @@ const createMenu = asyncHandler(async (request, response) => {
     throw new ApiError(400, 'VALIDATION_FAILED', 'Menu name is required.');
   }
 
-  const count = await Menu.countDocuments({ organisationId });
-  const menuId = `MNU-CAT-${String(count + 1).padStart(4, '0')}`;
-
-  const menu = await Menu.create({
-    menuId,
+  const makeId = (number) => `MNU-CAT-${String(number).padStart(4, '0')}`;
+  const menu = await createNumbered(Menu, organisationId, 'menuId', makeId, {
     organisationId,
     name: name.trim(),
     concept,
@@ -756,7 +950,8 @@ const publishChangeSet = asyncHandler(async (request, response) => {
   const pubCount = await MenuPublication.countDocuments({ organisationId });
   const publicationId = `PUB-${String(pubCount + 1).padStart(4, '0')}`;
 
-  const targetOutlets = (changeSet.targetOutletIds?.length ? changeSet.targetOutletIds : ['ZC-0001', 'ZC-0002']).map((id) => ({
+  const targetOutlets = (changeSet.targetOutletIds?.length ? changeSet.targetOutletIds
+    : await require('../models/Cafe').Cafe.distinct('cafeId', { organisationId, status: 'ACTIVE' })).map((id) => ({
     outletId: id,
     status: 'SYNCED',
     syncedAt: new Date(),
@@ -816,7 +1011,8 @@ const rollbackPublication = asyncHandler(async (request, response) => {
 // ── 9. Effective Menu Simulator ──────────────────────────────────────────────
 const simulateEffectiveMenu = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
-  const { outletId = 'ZC-0001', serviceMode = 'DINE_IN', targetDate } = request.query;
+  const { outletId = null, serviceMode = 'DINE_IN', targetDate } = request.query;
+  if (outletId) assertOutletAccess(request, outletId);
 
   const rawItems = await MenuItem.find({ organisationId, status: 'ACTIVE' });
   const items = Array.isArray(rawItems) ? rawItems : [];
@@ -868,19 +1064,14 @@ const getMenuIntegrityAudit = asyncHandler(async (request, response) => {
 const getMenuAnalytics = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
 
-  const rawItems = await MenuItem.find({ organisationId, status: 'ACTIVE' });
-  const items = Array.isArray(rawItems) ? rawItems : [];
-
-  return response.status(200).json({
-    salesMix: items.map((i, idx) => ({
-      name: i.name,
-      category: i.category,
-      unitsSold: 120 - idx * 10,
-      netSalesPaisa: (120 - idx * 10) * i.currentPricePaisa,
-      standardCostPaisa: Math.round(i.currentPricePaisa * 0.32),
-      contributionMarginPercent: 68,
-    })),
+  const cafeId = request.query.cafeId ? String(request.query.cafeId).trim().toUpperCase() : null;
+  if (cafeId) assertOutletAccess(request, cafeId);
+  const sales = await MenuService.getSalesMix({
+    organisationId,
+    cafeIds: cafeId ? [cafeId] : request.auth.role === 'CAFE_ADMIN' ? request.auth.assignedCafeIds || [] : null,
   });
+
+  return response.status(200).json({ periodDays: 30, salesMix: sales });
 });
 
 const exportRecipeWorkbook = asyncHandler(async (request, response) => {
@@ -980,10 +1171,8 @@ const importRecipeWorkbook = asyncHandler(async (request, response) => {
     } else if (ingredients.length > 0) {
       const item = await MenuItem.findOne({ organisationId, menuItemId: key });
       if (item) {
-        const count = await Recipe.countDocuments({ organisationId });
-        const recipeId = `RCP-${String(count + 1).padStart(4, '0')}`;
-        recipe = await Recipe.create({
-          recipeId,
+        const makeId = (number) => `RCP-${String(number).padStart(4, '0')}`;
+        recipe = await createNumbered(Recipe, organisationId, 'recipeId', makeId, {
           organisationId,
           name: `${item.name} Recipe`,
           version: 1,
@@ -991,7 +1180,7 @@ const importRecipeWorkbook = asyncHandler(async (request, response) => {
           status: 'APPROVED',
           createdByUserId: userId,
         });
-        item.primaryRecipeId = recipeId;
+        item.primaryRecipeId = recipe.recipeId;
         await item.save();
         updatedCount++;
       }
@@ -1152,6 +1341,10 @@ const importBulkModifierMappingHandler = asyncHandler(async (request, response) 
 });
 
 module.exports = {
+  updateModifierGroup,
+  retireCombo,
+  listPackaging,
+  savePackaging,
   getMenuOverview,
   listMenuItems,
   getMenuItem,

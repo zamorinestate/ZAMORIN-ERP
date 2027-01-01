@@ -1144,7 +1144,7 @@ const cafeSchema = new mongoose.Schema(
       legalEntityName: {
         type: String,
         trim: true,
-        default: 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.',
+        default: 'Zamorin Estate Pvt. Ltd.',
       },
 
       tradeName: {

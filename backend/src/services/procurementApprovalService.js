@@ -804,7 +804,32 @@ class ProcurementApprovalService {
       }
 
       // Find target revision in array
-      const rev = order.revisions.find((r) => r.revisionNumber === targetRevNum);
+      let rev = order.revisions.find((r) => r.revisionNumber === targetRevNum);
+      if (targetRevNum === (order.currentRevision || 1)) {
+        // Orders typed in by hand have no revision record yet, and can be edited until they
+        // are approved. Freeze what is being approved, so the supplier gets exactly that.
+        if (!rev) {
+          order.revisions.push({
+            revisionNumber: targetRevNum,
+            status: 'SUBMITTED',
+            createdByUserId: order.createdByUserId || auth.userId,
+            changeReason: 'Order as approved',
+          });
+          rev = order.revisions[order.revisions.length - 1];
+        }
+        const current = order.toObject();
+        Object.assign(rev, {
+          lineItems: current.lineItems,
+          subtotalPaisa: current.subtotalPaisa,
+          taxPaisa: current.taxPaisa,
+          discountPaisa: current.discountPaisa || 0,
+          totalPaisa: current.totalPaisa,
+          vendorId: current.vendorId,
+          vendorNameSnapshot: current.vendorNameSnapshot,
+          expectedDeliveryDate: current.expectedDeliveryDate,
+          notes: current.notes,
+        });
+      }
       if (!rev) {
         throw new ApiError(500, 'REVISION_CORRUPTED', `Revision record ${targetRevNum} missing from PO.`);
       }

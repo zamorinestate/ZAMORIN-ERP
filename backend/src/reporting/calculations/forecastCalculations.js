@@ -1302,7 +1302,7 @@ function calculatePredictionIntervals(
       conservativeCoverageBound,
       coverageLabel: isEighty ? '80% Prediction Interval' : '95% Prediction Interval',
       finiteSampleCoverageBasis: coverageBasis,
-      achievableFiniteSampleCoverage: isDiscreteOrTied ? conservativeRankCoverage : (isDiscreteOrTied ? null : normalizedLevel),
+      achievableFiniteSampleCoverage: normalizedLevel,
       qualityState: 'CALIBRATED_PARAMETRIC_INTERVAL',
       intervalAssumptions,
     };

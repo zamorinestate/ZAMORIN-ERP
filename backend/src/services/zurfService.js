@@ -24,9 +24,9 @@ const COMPANY_CONFIG = {
   legalName: 'Zamorin Estate Pvt. Ltd.',
   tradingName: 'Zamorin Café',
   gstin: '',
-  cin: 'U55101KA2024PTC189201',
-  regAddress: 'Koramangala, Bengaluru, Karnataka — 560095',
-  contact: '+91 80 4123 9876 · corporate@zamorin.cafe',
+  cin: '',
+  regAddress: '',
+  contact: '',
   logoSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200"><rect x="10" y="10" width="180" height="180" rx="48" fill="#16223F"/><path d="M58 68 L142 68 L58 132 L142 132" fill="none" stroke="#C6A567" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/></svg>',
 };
 
@@ -89,10 +89,10 @@ class ZurfService {
     });
 
     const safeTitle = reportTitle || 'Executive Report';
-    const safeLegalName = branding.legalName || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.';
+    const safeLegalName = branding.legalName || 'Zamorin Estate Pvt. Ltd.';
     const safeGstin = branding.gstin || '';
-    const safeCin = branding.cin || 'U55101KA2024PTC189201';
-    const safeAddress = branding.regAddress || '123, Koramangala 5th Block, Bengaluru, KA — 560095';
+    const safeCin = branding.cin || '';
+    const safeAddress = branding.regAddress || '';
 
     // Verification QR Code
     const qrUrl = `https://zamorin.cafe/qr/v1/report/${encodeURIComponent(finalRunId)}`;

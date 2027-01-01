@@ -1657,7 +1657,7 @@ const getVendorZurfPdf = asyncHandler(async (request, response) => {
       generatedAt: now,
       generatedByUserId: request.auth.userId,
       organisation: {
-        legalName: 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.',
+        legalName: 'Zamorin Estate Pvt. Ltd.',
         gstin: companyBranding.gstin,
         pan: companyBranding.pan,
       },

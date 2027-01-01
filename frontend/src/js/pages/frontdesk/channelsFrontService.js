@@ -4,6 +4,8 @@ import { state } from "../../state.js";
 import { showToast, openModal, closeModal, renderCafeContextStrip, renderModuleErrorState } from "../../components.js";
 import { ROLES } from "../../navigation.js";
 
+const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
 let activeSubTab = "tables"; // 'tables' | 'reservations' | 'orders' | 'pickup' | 'config'
 let cachedTables = [];
 let cachedReservations = [];

@@ -620,6 +620,11 @@ const recordMovement = asyncHandler(async (request, response) => {
   config.lastMovementAt = new Date();
   await config.save();
 
+  if (numQty < 0) {
+    const { FefoService } = require('../services/fefoService');
+    await FefoService.drainLots({ organisationId, cafeId: cleanCafe, itemId: cleanItem, quantity: -numQty, lotId });
+  }
+
   // F122: Trigger auto-86 evaluation
   await evaluateRawMaterialAuto86({
     organisationId,
@@ -1694,6 +1699,10 @@ const approveCycleCount = asyncHandler(async (request, response) => {
         cfg.availableQuantityBase = Math.max(0, cfg.availableQuantityBase + itm.varianceQty);
         cfg.lastCountAt = new Date();
         await cfg.save();
+        if (itm.varianceQty < 0) {
+          const { FefoService } = require('../services/fefoService');
+          await FefoService.drainLots({ organisationId, cafeId: count.cafeId, itemId: itm.itemId, quantity: -itm.varianceQty, lotId: itm.lotId || null });
+        }
 
         await StockMovement.create({
           organisationId,
@@ -1778,6 +1787,8 @@ const recordWastage = asyncHandler(async (request, response) => {
     config.availableQuantityBase = Math.max(0, (config.availableQuantityBase || 0) - qty);
     await config.save();
   }
+  const { FefoService } = require('../services/fefoService');
+  await FefoService.drainLots({ organisationId, cafeId: cleanCafe, itemId: cleanItem, quantity: qty, lotId: lotId?.trim() || null });
 
   const itm = await GlobalInventoryItem.findOne({ organisationId, itemId: cleanItem });
   const estimatedValuePaisa = Math.round(qty * (itm?.unitCostPaisa || itm?.standardCostPaisa || 0));

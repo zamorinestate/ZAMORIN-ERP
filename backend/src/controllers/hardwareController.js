@@ -4,6 +4,7 @@ const { asyncHandler } = require('../utils/asyncHandler');
 const { ApiError } = require('../utils/ApiError');
 const hardwareBridgeService = require('../services/hardwareBridgeService');
 const { HardwareTerminal } = require('../models/HardwareTerminal');
+const { Cafe } = require('../models/Cafe');
 const { RetailScaleAndPrepLabelService } = require('../services/retailScaleAndPrepLabelService');
 const { CustomLabelField, LABEL_FIELD_TYPES } = require('../models/CustomLabelField');
 const { BiometricFingerprintAdapter } = require('../services/hardwareAdapters/BiometricFingerprintAdapter');
@@ -61,7 +62,7 @@ const issueDiagnosticTestPrint = asyncHandler(async (req, res) => {
   const cafe = await Cafe.findOne({ cafeId: terminal.cafeId, organisationId }).lean();
   const cafeInfo = {
     brandName: cafe?.identity?.brandName || 'ZAMORIN CAFE',
-    legalName: cafe?.identity?.registeredBusinessName || 'Zamorin Hospitality Private Limited',
+    legalName: cafe?.identity?.registeredBusinessName || 'Zamorin Estate Pvt. Ltd.',
     gstin: cafe?.taxAndCommercial?.gstin || null,
   };
 

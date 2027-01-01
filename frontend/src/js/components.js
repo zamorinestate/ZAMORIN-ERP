@@ -1131,36 +1131,13 @@ export function openModal(options = {}) {
   modalEl.dataset.modalDepth = String(depth);
   modalEl.style.zIndex = String(700 + depth * 20);
 
-  // Support: openModal('Title', '<body html>')   AND:  openModal({ title: 'Title', body: '<html>' })
+  // Support: openModal('Title', '<body html>', { saveLabel, onSave, ... })
+  // and:     openModal({ title: 'Title', body: '<html>', onSave })
   if (typeof options === "string" && arguments.length > 1) {
-    // Two-argument form: title string + body HTML
-    const title = options;
-    const body = arguments[1];
-    const titleId = "zamorin-modal-title-" + Math.random().toString(36).slice(2, 8);
-    modalEl.setAttribute("aria-labelledby", titleId);
+    options = { maxWidth: "760px", ...(arguments[2] || {}), title: options, body: arguments[1] };
+  }
 
-    modalEl.innerHTML = `
-      <div class="modal-window modal" role="document" style="max-width:760px; max-height:85vh; overflow-y:auto; padding:24px; position:relative;">
-        <button class="modal-close-btn" data-modal-cancel type="button" aria-label="Close"
-          style="position:absolute; top:16px; right:16px; background:none; border:none; color:var(--muted); cursor:pointer; font-size:18px;">
-          ${icon("x")}
-        </button>
-        <div class="modal-header">
-          <h3 class="modal-title" id="${titleId}">${title}</h3>
-          <button class="modal-close-btn" data-modal-cancel type="button" aria-label="Close">
-            ${icon("x")}
-          </button>
-        </div>
-        <div class="modal-content">
-          ${body}
-        </div>
-        <div class="modal-footer">
-          <button class="z-btn z-btn-ghost" data-modal-cancel type="button">Cancel</button>
-          <button class="z-btn z-btn-primary" data-modal-save type="button">Save Changes</button>
-        </div>
-      </div>
-    `;
-  } else if (typeof options === "string") {
+  if (typeof options === "string") {
     modalEl.innerHTML = `
       <div class="modal-window modal" role="document" style="max-width:760px; max-height:85vh; overflow-y:auto; padding:24px; position:relative;">
         <button class="modal-close-btn" data-modal-cancel type="button" aria-label="Close"
@@ -1171,15 +1148,21 @@ export function openModal(options = {}) {
       </div>
     `;
   } else {
-    const {
-      title = "Action",
-      body = options.body || options.content || "",
-      saveLabel = "Save Changes",
-      cancelLabel = "Cancel",
-      onSave = null,
-      onCancel = null,
-      maxWidth = "560px",
-    } = options;
+    const { title = "Action", maxWidth = "560px" } = options;
+    const body = options.body || options.content || options.contentHtml || "";
+    // Pages use several names for the main button. They all mean the same thing.
+    const onSave =
+      options.onSave || options.onPrimary || options.onConfirm || options.primaryBtn?.action || null;
+    const saveLabel =
+      options.saveLabel || options.primaryLabel || options.confirmText || options.confirmLabel ||
+      options.primaryBtn?.text || "Save Changes";
+    // A main button with nothing behind it would look like it saved. Leave it out,
+    // and let the footer close the window instead.
+    const showSave = options.showSave !== false && typeof onSave === "function";
+    const hasOwnActions = /<button|type="submit"/i.test(body);
+    const cancelLabel =
+      options.cancelLabel || options.secondaryBtn?.text || (showSave ? "Cancel" : "Close");
+    const showFooter = showSave || !hasOwnActions || Boolean(options.cancelLabel);
 
     const titleId = "zamorin-modal-title-" + Math.random().toString(36).slice(2, 8);
     modalEl.setAttribute("aria-labelledby", titleId);
@@ -1188,17 +1171,17 @@ export function openModal(options = {}) {
       <div class="modal-window modal" role="document" style="max-width:${maxWidth}">
         <div class="modal-header">
           <h3 class="modal-title" id="${titleId}">${title}</h3>
-          <button class="modal-close-btn" data-modal-cancel type="button" aria-label="Close">
+          ${options.locked ? "" : `<button class="modal-close-btn" data-modal-cancel type="button" aria-label="Close">
             ${icon("x")}
-          </button>
+          </button>`}
         </div>
         <div class="modal-content">
           ${body}
         </div>
-        <div class="modal-footer">
+        ${showFooter ? `<div class="modal-footer">
           <button class="z-btn z-btn-ghost" data-modal-cancel type="button">${cancelLabel}</button>
-          <button class="z-btn z-btn-primary" data-modal-save type="button">${saveLabel}</button>
-        </div>
+          ${showSave ? `<button class="z-btn z-btn-primary" data-modal-save type="button">${saveLabel}</button>` : ""}
+        </div>` : ""}
       </div>
     `;
 
@@ -1208,12 +1191,8 @@ export function openModal(options = {}) {
         saveBtn.disabled = true;
         saveBtn.textContent = "Saving...";
         try {
-          if (typeof onSave === "function") {
-            const result = await onSave(modalEl);
-            if (result !== false) closeModal(modalEl);
-          } else {
-            closeModal(modalEl);
-          }
+          const result = await onSave(modalEl);
+          if (result !== false) closeModal(modalEl);
         } catch (err) {
           showToast(err?.message || "Operation failed", "coral");
         } finally {
@@ -1235,7 +1214,7 @@ export function openModal(options = {}) {
   );
 
   modalEl.addEventListener("click", (e) => {
-    if (e.target === modalEl) {
+    if (e.target === modalEl && !options.locked) {
       closeModal(modalEl);
       if (typeof options.onCancel === "function") options.onCancel();
     }
@@ -1249,6 +1228,7 @@ export function openModal(options = {}) {
     }
 
     if (e.key === "Escape") {
+      if (options.locked) return;
       closeModal(modalEl);
       if (typeof options.onCancel === "function") options.onCancel();
       return;
@@ -1303,6 +1283,8 @@ export function openModal(options = {}) {
 }
 
 export function closeModal(targetModal = null) {
+  // Used directly as a click handler in many places, where the argument is the click event.
+  if (targetModal instanceof Event) targetModal = null;
   if (modalStack.length === 0) {
     const existing = document.getElementById("zamorin-global-modal");
     if (existing) existing.remove();
@@ -1586,8 +1568,7 @@ export function openOperatorLockModal() {
     </div>
   `;
 
-  openModal(content);
-  const modalEl = document.getElementById("zamorin-global-modal");
+  const modalEl = openModal({ title: "Locked", body: content, locked: true });
   const pinInput = modalEl?.querySelector("#lock-pin-input");
 
   modalEl?.querySelector("[data-toggle-visibility=\"lock-pin-input\"]")?.addEventListener("click", (e) => {
@@ -1611,7 +1592,7 @@ export function openOperatorLockModal() {
     try {
       await apiPost("/cafe-operations/operator/unlock", { pin });
       showToast("Terminal unlocked.", "success");
-      closeModal();
+      closeModal(modalEl);
     } catch (err) {
       showToast(err.message || "Operator code not recognised.", "error");
       if (pinInput) pinInput.value = "";
@@ -1619,7 +1600,7 @@ export function openOperatorLockModal() {
   });
 
   modalEl?.querySelector("#lock-switch-btn")?.addEventListener("click", () => {
-    closeModal();
+    closeModal(modalEl);
     openSwitchOperatorModal();
   });
 }
@@ -1667,8 +1648,7 @@ export function openApplicationLockModal() {
     </div>
   `;
 
-  openModal(content);
-  const modalEl = document.getElementById("zamorin-global-modal");
+  const modalEl = openModal({ title: "Locked", body: content, locked: true });
   const pinInput = modalEl?.querySelector("#app-lock-pin-input");
   const errEl = modalEl?.querySelector("#app-lock-error");
 
@@ -1696,7 +1676,7 @@ export function openApplicationLockModal() {
       if (unlockBtn) { unlockBtn.disabled = true; unlockBtn.textContent = "Verifying..."; }
       await apiPost("/auth/app-pin/unlock", { pin });
       showToast("Application unlocked.", "mint");
-      closeModal();
+      closeModal(modalEl);
     } catch (err) {
       if (errEl) {
         errEl.textContent = err?.message || "Incorrect PIN.";
@@ -1714,7 +1694,7 @@ export function openApplicationLockModal() {
   });
 
   modalEl?.querySelector("#app-lock-signout-btn")?.addEventListener("click", async () => {
-    closeModal();
+    closeModal(modalEl);
     try { await apiPost("/auth/logout"); } catch {}
     clearAllAuthTokens();
     clearApiCacheAndInFlight();
@@ -2747,6 +2727,9 @@ export function openUniversalDocumentModal({
     { value: "UTILITY_BILL", label: "Electricity / Water / Rent Bill" },
   ],
   onUploadSuccess = null,
+  relatedModule = "PROCUREMENT",
+  relatedRecordId = "",
+  cafeId = "",
 } = {}) {
   const categoryOptions = allowedCategories
     .map((c) => `<option value="${c.value}" ${c.value === documentType ? "selected" : ""}>${c.label}</option>`)
@@ -2821,14 +2804,14 @@ export function openUniversalDocumentModal({
       try {
         const formData = new FormData();
         formData.append('file', file);
-        formData.append('relatedModule', options.relatedModule || 'PROCUREMENT');
-        formData.append('relatedRecordId', options.relatedRecordId || ref || `DOC-${Date.now()}`);
+        formData.append('relatedModule', relatedModule);
+        formData.append('relatedRecordId', relatedRecordId || ref || `DOC-${Date.now()}`);
         formData.append('documentType', category || documentType);
         formData.append('documentNumber', ref || '');
         formData.append('entityName', vendor || '');
         formData.append('amountPaisa', Math.round((parseFloat(amount) || 0) * 100));
         formData.append('notes', notes || '');
-        if (options.cafeId) formData.append('cafeId', options.cafeId);
+        if (cafeId) formData.append('cafeId', cafeId);
 
         const token = localStorage.getItem('zamorin_auth_token') || sessionStorage.getItem('zamorin_auth_token');
         const headers = {};

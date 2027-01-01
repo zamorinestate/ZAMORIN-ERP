@@ -13,6 +13,7 @@
  * - Official file naming: INV-[NUMBER].pdf
  */
 
+import { publicInvoiceUrl } from './publicInvoiceUrl.js';
 import { generateQrMatrix } from './qrCodeGen.js';
 
 function escapePdfText(str) {
@@ -40,15 +41,29 @@ function renderVectorQrStream(matrix, startX, startY, cardSize, padding = 4) {
   return ops;
 }
 
+/** Splits an address over the two short lines at the foot of the page. */
+function splitAddress(address) {
+  const parts = String(address || '').split(',').map((part) => part.trim()).filter(Boolean);
+  let first = '';
+  while (parts.length && (first ? `${first}, ${parts[0]}` : parts[0]).length <= 30) {
+    first = first ? `${first}, ${parts.shift()}` : parts.shift();
+  }
+  if (!first && parts.length) first = parts.shift().slice(0, 30);
+  return [first, parts.join(', ').slice(0, 30)];
+}
+
 export function generateInvoicePdf(bill, cafeBranding = {}) {
   const invoiceNum = bill.invoiceNumber || bill.billId || `INV-${Date.now()}`;
   const dateStr = bill.businessDate || new Date().toISOString().slice(0, 10);
   const timeStr = new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
   const cafeName = cafeBranding.tradeName || bill.cafeName || 'Zamorin Café';
-  const legalName = cafeBranding.legalName || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.';
+  const legalName = cafeBranding.legalName || bill.cafeLegalName || cafeName;
   const gstin = cafeBranding.gstin || bill.gstRegistrationNumber || bill.sellerGstin || '';
-  const address = cafeBranding.address || 'Koramangala 5th Block, Bengaluru, KA - 560095';
-  const customerName = bill.customerName || (bill.tableNumber ? `Guest (${bill.tableNumber})` : 'Johnson Doe');
+  const address = cafeBranding.address || bill.cafeAddress || '';
+  const phone = cafeBranding.phone || bill.cafePhone || '';
+  const email = cafeBranding.email || bill.cafeEmail || '';
+  const addressLines = splitAddress(address);
+  const customerName = bill.customerName || (bill.tableNumber ? `Guest (${bill.tableNumber})` : 'Guest');
   const paymentMethod = bill.paymentMethod || 'UPI';
 
   const subtotal = bill.subtotalPaisa ? bill.subtotalPaisa / 100 : (bill.totalPaisa ? bill.totalPaisa / 100 : 0);
@@ -94,7 +109,7 @@ export function generateInvoicePdf(bill, cafeBranding = {}) {
   // 4. "Total Due:" Rounded Pill Card (Light Gray #f1f5f9)
   streamOps += `q\n0.945 0.961 0.976 rg\n340 668 225 38 re\nf\nQ\n`;
   streamOps += `q\n0.88 0.9 0.93 RG\n0.75 w\n340 668 225 38 re\nS\nQ\n`;
-  streamOps += `BT\n/F1 8 Tf\n0.4 0.45 0.55 rg\n1 0 0 1 360 691 Tm\n(Total Due:) Tj\nET\n`;
+  streamOps += `BT\n/F1 8 Tf\n0.4 0.45 0.55 rg\n1 0 0 1 360 691 Tm\n(Total:) Tj\nET\n`;
   streamOps += `BT\n/F2 15 Tf\n0.08 0.12 0.2 rg\n1 0 0 1 360 676 Tm\n(INR ${grandTotal.toFixed(2)}) Tj\nET\n`;
 
   // 5. Top-Left Official Zamorin Brand Logo & Recipient Info
@@ -119,10 +134,10 @@ export function generateInvoicePdf(bill, cafeBranding = {}) {
   streamOps += `BT\n/F1 8 Tf\n0 0 0 rg\n1 0 0 1 38 712 Tm\n(${escapePdfText(address)}) Tj\nET\n`;
 
   streamOps += `BT\n/F2 8.5 Tf\n0.0 0.384 0.918 rg\n1 0 0 1 25 699 Tm\n(W) Tj\nET\n`;
-  streamOps += `BT\n/F1 8 Tf\n0 0 0 rg\n1 0 0 1 38 699 Tm\n(${gstin ? `GSTIN: ${escapePdfText(gstin)} | ` : ''}contact@zamorincafe.com) Tj\nET\n`;
+  streamOps += `BT\n/F1 8 Tf\n0 0 0 rg\n1 0 0 1 38 699 Tm\n(${gstin ? `GSTIN: ${escapePdfText(gstin)} | ` : ''}${escapePdfText(email)}) Tj\nET\n`;
 
   streamOps += `BT\n/F2 8.5 Tf\n0.0 0.384 0.918 rg\n1 0 0 1 25 686 Tm\n(P) Tj\nET\n`;
-  streamOps += `BT\n/F1 8 Tf\n0 0 0 rg\n1 0 0 1 38 686 Tm\n(+91 80 4123 4567, +91 98765 43210) Tj\nET\n`;
+  streamOps += `BT\n/F1 8 Tf\n0 0 0 rg\n1 0 0 1 38 686 Tm\n(${escapePdfText(phone)}) Tj\nET\n`;
 
   // 6. Split Two-Tone Table Header
   // Left Obsidian: [X=25, Y=646, W=290, H=22]
@@ -176,11 +191,7 @@ export function generateInvoicePdf(bill, cafeBranding = {}) {
   // Left Side: Payment Methods & Terms
   streamOps += `BT\n/F2 10 Tf\n0 0 0 rg\n1 0 0 1 25 ${currentY - 10} Tm\n(Payment Methods) Tj\nET\n`;
   streamOps += `BT\n/F2 9 Tf\n0 0 0 rg\n1 0 0 1 25 ${currentY - 24} Tm\n(${escapePdfText(paymentMethod.toUpperCase())}) Tj\nET\n`;
-  streamOps += `BT\n/F1 7.5 Tf\n0.0 0.384 0.918 rg\n1 0 0 1 25 ${currentY - 35} Tm\n(billing@zamorincafe.com) Tj\nET\n`;
 
-  streamOps += `BT\n/F2 9 Tf\n0 0 0 rg\n1 0 0 1 25 ${currentY - 52} Tm\n(Terms & Conditions) Tj\nET\n`;
-  streamOps += `BT\n/F1 7.5 Tf\n0.18 0.24 0.35 rg\n1 0 0 1 25 ${currentY - 63} Tm\n(Goods once sold are non-refundable. All prices inclusive of statutory taxes.) Tj\nET\n`;
-  streamOps += `BT\n/F1 7.5 Tf\n0.18 0.24 0.35 rg\n1 0 0 1 25 ${currentY - 73} Tm\n(Digital tax invoice verified by universal secure QR code below.) Tj\nET\n`;
 
   // Right Side: Sub Total, Tax, Discount
   streamOps += `BT\n/F2 9 Tf\n0.18 0.24 0.35 rg\n1 0 0 1 350 ${currentY - 10} Tm\n(Subtotal:) Tj\nET\n`;
@@ -216,7 +227,7 @@ export function generateInvoicePdf(bill, cafeBranding = {}) {
 
   // Real Vector QR Code inside White Card
   try {
-    const qrPayload = bill.softCopyUrl || bill.invoiceUrl || `https://zamorin.cafe/qr/v1/inv/${encodeURIComponent(invoiceNum)}`;
+    const qrPayload = publicInvoiceUrl(bill) || `${invoiceNum} | ${dateStr} | INR ${grandTotal.toFixed(2)}`;
     const { matrix } = generateQrMatrix(qrPayload);
     streamOps += renderVectorQrStream(matrix, 26, 16, 74, 4);
   } catch (qrErr) {
@@ -228,17 +239,17 @@ export function generateInvoicePdf(bill, cafeBranding = {}) {
   // 1. Phone Circle & Details
   streamOps += `q\n0.82 0.86 0.91 RG\n1 w\n150 28 22 22 re\nS\nQ\n`;
   streamOps += `BT\n/F2 7 Tf\n0.0 0.384 0.918 rg\n1 0 0 1 157 36 Tm\n(P) Tj\nET\n`;
-  streamOps += `BT\n/F1 6.8 Tf\n0 0 0 rg\n1 0 0 1 177 41 Tm\n(+91 80 4123 4567) Tj\n1 0 0 1 177 31 Tm\n(+91 98765 43210) Tj\nET\n`;
+  streamOps += `BT\n/F1 6.8 Tf\n0 0 0 rg\n1 0 0 1 177 41 Tm\n(${escapePdfText(phone)}) Tj\nET\n`;
 
   // 2. Email / Web Circle & Details
   streamOps += `q\n0.82 0.86 0.91 RG\n1 w\n285 28 22 22 re\nS\nQ\n`;
   streamOps += `BT\n/F2 7 Tf\n0.0 0.384 0.918 rg\n1 0 0 1 292 36 Tm\n(W) Tj\nET\n`;
-  streamOps += `BT\n/F1 6.8 Tf\n0 0 0 rg\n1 0 0 1 312 41 Tm\n(contact@zamorincafe.com) Tj\n1 0 0 1 312 31 Tm\n(www.zamorincafe.com) Tj\nET\n`;
+  streamOps += `BT\n/F1 6.8 Tf\n0 0 0 rg\n1 0 0 1 312 41 Tm\n(${escapePdfText(String(email).slice(0, 32))}) Tj\nET\n`;
 
   // 3. Address Circle & Details
   streamOps += `q\n0.82 0.86 0.91 RG\n1 w\n428 28 22 22 re\nS\nQ\n`;
   streamOps += `BT\n/F2 7 Tf\n0.0 0.384 0.918 rg\n1 0 0 1 435 36 Tm\n(A) Tj\nET\n`;
-  streamOps += `BT\n/F1 6.8 Tf\n0 0 0 rg\n1 0 0 1 455 41 Tm\n(123, Koramangala 5th Block) Tj\n1 0 0 1 455 31 Tm\n(Bengaluru, KA 560095) Tj\nET\n`;
+  streamOps += `BT\n/F1 6.8 Tf\n0 0 0 rg\n1 0 0 1 455 41 Tm\n(${escapePdfText(addressLines[0])}) Tj\n1 0 0 1 455 31 Tm\n(${escapePdfText(addressLines[1])}) Tj\nET\n`;
 
   const streamLen = new TextEncoder().encode(streamOps).length;
 

@@ -23,6 +23,7 @@ const { SequenceCounter } = require('../models/SequenceCounter');
 const { executeTransactionWithRetry } = require('../utils/transactionHelper');
 const { ApiError } = require('../utils/ApiError');
 const auditService = require('./auditService');
+const { nextCashTransactionId } = require('./cashLedgerService');
 
 function getIstBusinessDate(date = new Date()) {
   return new Intl.DateTimeFormat('en-CA', {
@@ -423,7 +424,7 @@ async function collectReceivableAtomic({
 
       // Record in CashTransaction ledger
       try {
-        const ctSeqId = `CT-${getIstBusinessDate().replace(/-/g, '')}-${Math.floor(1000 + Math.random() * 9000)}`;
+        const ctSeqId = await nextCashTransactionId(orgId, getIstBusinessDate(), session);
         const cashTx = new CashTransaction({
           cashTransactionId: ctSeqId,
           organisationId: orgId,

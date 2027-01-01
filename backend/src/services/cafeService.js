@@ -535,7 +535,7 @@ class CafeService {
               logoUrl: sanitized.branding?.logoUrl || '',
               companyLogoUrl: sanitized.branding?.companyLogoUrl || '',
               cafeLogoUrl: sanitized.branding?.cafeLogoUrl || '',
-              legalEntityName: sanitized.branding?.legalEntityName || sanitized.legalName || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.',
+              legalEntityName: sanitized.branding?.legalEntityName || sanitized.legalName || 'Zamorin Estate Pvt. Ltd.',
               tradeName: sanitized.branding?.tradeName || displayName || 'Zamorin Café',
               primaryBrandColor: sanitized.branding?.primaryBrandColor || '#16223F',
               addressText: sanitized.branding?.addressText || sanitized.addressLine1 || '',
@@ -2825,7 +2825,7 @@ class CafeService {
     }
 
     const branding = {
-      legalName: cafe.branding?.legalEntityName || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.',
+      legalName: cafe.branding?.legalEntityName || 'Zamorin Estate Pvt. Ltd.',
       brandName: cafe.branding?.tradeName || cafe.displayName || 'Zamorin Café',
       gstin: cafe.registrations?.gstin || '',
     };

@@ -2455,7 +2455,7 @@ function wireAttendanceSubpanelActions(root) {
       const isFuture = target.dataset.isFuture === "true";
       const statusText = target.dataset.statusText || "Present";
 
-      const rosterList = cafeRosterSchedules[assignedCafe] || Object.values(cafeRosterSchedules)[0] || [];
+      const rosterList = cafeRosterSchedules[state.user?.primaryCafeId || state.user?.assignedCafeIds?.[0] || state.currentCafeId || ""] || Object.values(cafeRosterSchedules)[0] || [];
       const emp = rosterList.find(s => s.id === selectedUserId) || rosterList[0] || { name: selectedUserId || "Employee", role: "" };
 
       openDayAttendanceDetailsModal({
@@ -2657,7 +2657,7 @@ function openResolveExceptionModal(root, exceptionId) {
       const reason = document.querySelector("#modal-resolve-notes")?.value?.trim();
       if (!reason) {
         showToast("A mandatory reason is required to resolve or dismiss an exception.", "error");
-        return;
+        return false;
       }
       try {
         const res = await apiPost(`/attendance/exceptions/${exceptionId}/resolve`, { action, reason });
@@ -2668,6 +2668,7 @@ function openResolveExceptionModal(root, exceptionId) {
         }
       } catch (err) {
         showToast(err.message || "Failed to resolve exception.", "error");
+        return false;
       }
     },
   });
@@ -2720,6 +2721,7 @@ function openCloseTimesheetPeriodModal(root) {
         }
       } catch (err) {
         showToast(err.message || "Failed to close period.", "error");
+        return false;
       }
     },
   });
@@ -2797,7 +2799,7 @@ function openCreateShiftTemplateModal(root, shiftToEdit = null) {
 
       if (!name || !startTime || !endTime) {
         showToast("Shift name, start time, and end time are required.", "error");
-        return;
+        return false;
       }
 
       try {
@@ -2816,6 +2818,7 @@ function openCreateShiftTemplateModal(root, shiftToEdit = null) {
         rerender(root);
       } catch (err) {
         showToast(err.message || "Failed to save shift template.", "error");
+        return false;
       }
     },
   });

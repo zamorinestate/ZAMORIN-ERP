@@ -129,7 +129,7 @@ function compileDiagnosticTestReceipt(terminal = {}, cafeInfo = {}) {
   parts.push(ESC_POS_COMMANDS.FONT_NORMAL);
   parts.push(ESC_POS_COMMANDS.BOLD_OFF);
 
-  parts.push(Buffer.from(sanitizeEscPosText(cafeInfo.legalName || 'Zamorin Hospitality Private Limited') + '\n', 'utf8'));
+  parts.push(Buffer.from(sanitizeEscPosText(cafeInfo.legalName || 'Zamorin Estate Pvt. Ltd.') + '\n', 'utf8'));
   if (cafeInfo.gstin) {
     parts.push(Buffer.from(`GSTIN: ${sanitizeEscPosText(cafeInfo.gstin)}\n`, 'utf8'));
   }

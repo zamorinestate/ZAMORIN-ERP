@@ -2861,7 +2861,7 @@ async function renderFinanceSubtab(root, container) {
         ${[
           ['Net Sales', '₹' + fmt(netSales), 'var(--ink)'],
           ['Tax Collected', '₹' + fmt(taxCollected), 'var(--ink)'],
-          ['Operating Expenses', '₹' + fmt(totalOpex), 'var(--ink)'],
+          ['Operating Expenses', '₹' + fmt(ov.operatingExpenses ?? expIntel.totalOpex ?? 0), 'var(--ink)'],
           ['Gross Payroll', isPayrollUnavailable ? 'Unavailable' : ('₹' + fmt(grossPayroll ?? 0) + (isPayrollPartial ? ' (Partial)' : '')), 'var(--ink)'],
           ['Payroll % of Sales', isPayrollUnavailable || grossPayrollPct == null ? 'Unavailable' : (grossPayrollPct + '%' + (isPayrollPartial ? ' (Partial)' : '')), 'var(--muted)'],
           ['AP Outstanding', '₹' + fmt(apOutstanding), apOutstanding > 0 ? 'var(--coral,#ef4444)' : 'var(--ink)'],

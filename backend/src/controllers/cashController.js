@@ -560,7 +560,7 @@ const createCashTransaction =
           organisationId:
             request.auth.organisationId,
           sequenceKey:
-            `CASH_TRANSACTION_${datePart}`,
+            `CASH_TX_${datePart}`,
           prefix:
             `CT-${datePart}`,
           minimumDigits: 4,

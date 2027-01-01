@@ -24,7 +24,7 @@ import { startPosPhase3 } from "./utils/posPhase3.js";
 import { installAlertShim } from "./utils/dialogs.js";
 import { NAVIGATION, ROLES, isRouteAllowed } from "./navigation.js";
 import { renderShell, navigate } from "./router.js";
-import { loadCafesForSelector } from "./components.js";
+import { loadCafesForSelector, showToast } from "./components.js";
 import {
   apiGet,
   apiPost,

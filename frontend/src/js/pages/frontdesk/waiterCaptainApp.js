@@ -44,7 +44,8 @@ async function flushOfflineOutbox() {
   const remaining = [];
   for (const item of outbox) {
     try {
-      await apiPost("/channels/public/direct-order", item.payload);
+      const { tableId, ...kot } = item.payload || {};
+      await apiPost(tableId ? `/channels/tables/${encodeURIComponent(tableId)}/kot` : "/channels/public/direct-order", tableId ? kot : item.payload);
     } catch (_) {
       remaining.push(item);
     }
@@ -277,6 +278,7 @@ export async function wireWaiterCaptainApp(root, subroute) {
     // If browser is offline, queue immediately
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       const offlinePayload = {
+        tableId: selectedTable.tableId,
         cafeId: captainCafeId,
         lineItems: captainCart.map((c) => ({
           itemId: c.itemId,
@@ -314,7 +316,16 @@ export async function wireWaiterCaptainApp(root, subroute) {
         return;
       }
       // Network failure fallback -> queue to offline outbox
-      queueOfflineKot(orderPayload);
+      queueOfflineKot({
+        tableId: selectedTable.tableId,
+        cafeId: captainCafeId,
+        lineItems: captainCart.map((c) => ({
+          itemId: c.itemId,
+          itemNameSnapshot: c.name,
+          quantity: c.qty,
+          unitPricePaisa: c.pricePaisa,
+        })),
+      });
       showToast(`📡 Network error: KOT saved to offline outbox. Will auto-sync when online!`, "warning");
       captainCart = [];
       updateCaptainCartFooter(root);

@@ -1122,7 +1122,7 @@ const requestPasswordReset = asyncHandler(
           action: 'PASSWORD_RESET_DELIVERY_FAILED',
           outcome: 'FAILURE',
           severity: 'ERROR',
-          metadata: { emailMasked: maskEmail(email), reason: delivery.reason || 'DELIVERY_REJECTED' },
+          metadata: { emailMasked: maskEmail(user.email), reason: delivery.reason || 'DELIVERY_REJECTED' },
         });
       } catch {}
       throw new ApiError(503, 'PASSWORD_RECOVERY_UNAVAILABLE', 'Password recovery is temporarily unavailable. Please try again later or contact support.');

@@ -36,7 +36,7 @@ const companyIdentitySchema = new mongoose.Schema(
       type: String,
       required: true,
       trim: true,
-      default: 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.',
+      default: 'Zamorin Estate Pvt. Ltd.',
     },
 
     brandName: {
@@ -71,22 +71,22 @@ const companyIdentitySchema = new mongoose.Schema(
       type: String,
       trim: true,
       uppercase: true,
-      default: 'U55101KA2024PTC189201',
+      default: '',
     },
 
     udyamNumber: {
       type: String,
       trim: true,
-      default: 'UDYAM-KR-03-0019284',
+      default: '',
     },
 
     registeredAddress: {
-      line1: { type: String, trim: true, default: '12th Main Road, 5th Block' },
-      line2: { type: String, trim: true, default: 'Koramangala' },
-      city: { type: String, trim: true, default: 'Bengaluru' },
-      state: { type: String, trim: true, default: 'Karnataka' },
-      stateCode: { type: String, trim: true, default: '29' },
-      pincode: { type: String, trim: true, default: '560095' },
+      line1: { type: String, trim: true, default: '' },
+      line2: { type: String, trim: true, default: '' },
+      city: { type: String, trim: true, default: '' },
+      state: { type: String, trim: true, default: '' },
+      stateCode: { type: String, trim: true, default: '' },
+      pincode: { type: String, trim: true, default: '' },
       country: { type: String, trim: true, default: 'India' },
     },
 
@@ -101,19 +101,19 @@ const companyIdentitySchema = new mongoose.Schema(
     },
 
     contact: {
-      phone: { type: String, trim: true, default: '+91 80 4123 9876' },
-      supportPhone: { type: String, trim: true, default: '+91 80 4123 9800' },
-      email: { type: String, trim: true, lowercase: true, default: 'corporate@zamorin.cafe' },
-      supportEmail: { type: String, trim: true, lowercase: true, default: 'support@zamorin.cafe' },
-      website: { type: String, trim: true, default: 'https://zamorin.cafe' },
-      whatsapp: { type: String, trim: true, default: '+91 98450 12345' },
+      phone: { type: String, trim: true, default: '' },
+      supportPhone: { type: String, trim: true, default: '' },
+      email: { type: String, trim: true, lowercase: true, default: '' },
+      supportEmail: { type: String, trim: true, lowercase: true, default: '' },
+      website: { type: String, trim: true, default: '' },
+      whatsapp: { type: String, trim: true, default: '' },
     },
 
     banking: {
       accountName: { type: String, trim: true, default: 'Zamorin Estate Pvt. Ltd.' },
-      bankName: { type: String, trim: true, default: 'HDFC Bank Ltd.' },
-      accountNumberMasked: { type: String, trim: true, default: 'XXXX-XXXX-8921' },
-      ifsc: { type: String, trim: true, uppercase: true, default: 'HDFC0001742' },
+      bankName: { type: String, trim: true, default: '' },
+      accountNumberMasked: { type: String, trim: true, default: '' },
+      ifsc: { type: String, trim: true, uppercase: true, default: '' },
     },
 
     authorisedSignatory: {

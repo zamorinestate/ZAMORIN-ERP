@@ -170,7 +170,9 @@ sequenceCounterSchema.statics.generateId =
     prefix,
     minimumDigits = 4,
     session = null,
-    blockSize = 50,
+    // Numbers are taken one at a time. Reserving a block left gaps in bill and
+    // staff numbers every time the server restarted.
+    blockSize = 1,
   }) {
     if (!organisationId || !sequenceKey || !prefix) {
       throw new Error(

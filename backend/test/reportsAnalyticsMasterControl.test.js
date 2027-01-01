@@ -531,7 +531,7 @@ test('SCR-022: Reports & Analytics Master Control & ZURF Integration Suite', asy
     assert.equal(res.data.data.hasWatermark, true);
     assert.ok(res.data.data.html.includes('zurf-page-watermark'));
     assert.ok(res.data.data.html.includes('29AABCT1332L1ZV'));
-    assert.ok(res.data.data.html.includes('Zamorin Speciality Coffee & Kitchens Pvt. Ltd.'));
+    assert.ok(res.data.data.html.includes('Zamorin Estate Pvt. Ltd.'));
   });
 
   await t.test('21. POST /api/v1/reports/export generates clean XLSX workbook and rejects CSV', async () => {

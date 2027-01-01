@@ -522,7 +522,7 @@ async function recordVendorPayment({
 
   const cashSeq = await SequenceCounter.generateId({
     organisationId,
-    sequenceKey: `CASH_TRANSACTION_${datePart}`,
+    sequenceKey: `CASH_TX_${datePart}`,
     prefix: `CT-${datePart}`,
     minimumDigits: 4,
   });
@@ -804,7 +804,7 @@ async function recordVendorAdvance({
 
   const cashSeq = await SequenceCounter.generateId({
     organisationId,
-    sequenceKey: `CASH_TRANSACTION_${datePart}`,
+    sequenceKey: `CASH_TX_${datePart}`,
     prefix: `CT-${datePart}`,
     minimumDigits: 4,
   });
@@ -1177,7 +1177,7 @@ async function reversePayment({
 
   const cashSeq = await SequenceCounter.generateId({
     organisationId,
-    sequenceKey: `CASH_TRANSACTION_${datePart}`,
+    sequenceKey: `CASH_TX_${datePart}`,
     prefix: `CT-${datePart}`,
     minimumDigits: 4,
   });

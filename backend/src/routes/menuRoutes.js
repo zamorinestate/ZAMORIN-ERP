@@ -10,6 +10,10 @@ const { authenticate } = require('../middleware/authenticate');
 const { authorize } = require('../middleware/authorize');
 
 const {
+  updateModifierGroup,
+  retireCombo,
+  listPackaging,
+  savePackaging,
   getMenuOverview,
   listMenuItems,
   getMenuItem,
@@ -187,6 +191,30 @@ router.post(
   '/menus',
   authorize('MENU_WRITE', { allowedRoles: ['MASTER'] }),
   createMenu
+);
+
+router.patch(
+  '/modifier-groups/:modifierGroupId',
+  authorize('MENU_WRITE', { allowedRoles: ['MASTER'] }),
+  updateModifierGroup
+);
+
+router.delete(
+  '/combos/:comboId',
+  authorize('MENU_WRITE', { allowedRoles: ['MASTER'] }),
+  retireCombo
+);
+
+router.get(
+  '/packaging',
+  authorize('MENU_READ', { allowedRoles: ['MASTER', 'OWNER', 'CAFE_ADMIN'] }),
+  listPackaging
+);
+
+router.put(
+  '/packaging/:menuItemId/:serviceMode',
+  authorize('MENU_WRITE', { allowedRoles: ['MASTER'] }),
+  savePackaging
 );
 
 // 7. Outlet Offerings & Layered Availability

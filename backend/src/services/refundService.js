@@ -25,6 +25,7 @@ const Bill = BillModule.Bill || BillModule;
 const { ApiError } = require('../utils/ApiError');
 const { recordRequestAudit } = require('./auditService');
 const ownerGovernanceDelegationService = require('./ownerGovernanceDelegationService');
+const { recordCashOut } = require('./cashLedgerService');
 
 const PAYMENT_METHODS = ['CASH', 'UPI', 'CARD', 'SPLIT', 'OTHER'];
 
@@ -260,6 +261,20 @@ class RefundService {
         await bill.save();
       }
       updateResult = bill;
+    }
+
+    if (refundEntry.tender === 'CASH') {
+      await recordCashOut({
+        organisationId,
+        cafeId: bill.cafeId,
+        amountPaisa: requestedPaisa,
+        category: 'POS_REFUND',
+        description: `Refund on bill ${bill.invoiceNumber || bill.billId}`,
+        referenceType: 'REFUND',
+        referenceId: refundId,
+        userId: user?.userId,
+        registerEventType: 'CASH_REFUND',
+      });
     }
 
     // Record audit trail if request object provided

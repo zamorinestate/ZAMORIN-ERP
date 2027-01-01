@@ -5,7 +5,7 @@
  * PUBLIC INVOICE SOFT COPY CONTROLLER
  * ============================================================================
  * Handles public-facing scans and digital access to invoice soft copies:
- * - Scanned from physical invoice QR code (https://zamorin.cafe/qr/v1/inv/:invoiceNum)
+ * - Scanned from physical invoice QR code (<app address>/qr/v1/inv/:ref)
  * - Returns interactive verified soft copy view (HTML) with print/download actions
  * - Streams official binary PDF when ?format=pdf or Accept: application/pdf is passed
  * ============================================================================
@@ -13,7 +13,7 @@
 
 const { Bill } = require('../models/Bill');
 const { Cafe } = require('../models/Cafe');
-const { resolveCafeGstin } = require('../utils/cafeTaxIdentity');
+const { cafePrintIdentity, readPublicInvoiceRef, isPublicInvoiceSignatureValid } = require('../utils/cafePrintIdentity');
 const { generateTaxInvoicePdf } = require('../utils/exportGenerators');
 
 function escapeHtml(str) {
@@ -26,55 +26,19 @@ function escapeHtml(str) {
     .replace(/'/g, '&#39;');
 }
 
-async function resolveBillAndBranding(invoiceNum) {
-  const cleanId = String(invoiceNum || '').trim();
-  let bill = await Bill.findOne({
-    $or: [
-      { invoiceNumber: cleanId },
-      { billId: cleanId },
-      { invoiceNumber: cleanId.toUpperCase() },
-      { billId: cleanId.toUpperCase() },
-    ]
-  }).lean();
+async function resolveBillAndBranding(ref) {
+  const parsed = readPublicInvoiceRef(ref);
+  if (!parsed) return null;
 
-  let cafe = null;
-  if (bill && bill.cafeId) {
-    cafe = await Cafe.findOne({ cafeId: bill.cafeId }).lean();
-  }
+  const candidates = await Bill.find({ billId: parsed.billId }).limit(5).lean();
+  const bill = candidates.find((candidate) => isPublicInvoiceSignatureValid(candidate, parsed.signature));
+  if (!bill) return null;
 
-  // Fallback for demonstration / mock preview if not yet in database
-  if (!bill) {
-    bill = {
-      billId: cleanId,
-      invoiceNumber: cleanId,
-      businessDate: new Date().toISOString().slice(0, 10),
-      customerName: 'Valued Guest',
-      paymentMethod: 'UPI / Online',
-      items: [
-        { itemNameSnapshot: 'Signature Zamorin Pour-Over (Single Origin)', quantity: 2, unitPricePaisa: 18000 },
-        { itemNameSnapshot: 'Malabar Cardamom Cold Brew', quantity: 1, unitPricePaisa: 22000 },
-        { itemNameSnapshot: 'Artisanal Sourdough Croissant', quantity: 3, unitPricePaisa: 14000 },
-        { itemNameSnapshot: 'Avocado Tartine with Herb Crumble', quantity: 1, unitPricePaisa: 29000 },
-        { itemNameSnapshot: 'Classic Kerala Spiced Caramel Cake', quantity: 2, unitPricePaisa: 16000 },
-      ],
-      subtotalPaisa: 161000,
-      discountPaisa: 10000,
-      taxPaisa: 8050,
-      totalPaisa: 159050,
-      status: 'PAID',
-    };
-  }
+  const cafe = bill.cafeId
+    ? await Cafe.findOne({ organisationId: bill.organisationId, cafeId: bill.cafeId }).lean()
+    : null;
 
-  const branding = {
-    legalName: cafe?.legalName || cafe?.name || 'Zamorin Speciality Coffee & Kitchens Pvt. Ltd.',
-    tradeName: cafe?.tradeName || cafe?.name || 'Zamorin Café',
-    gstin: resolveCafeGstin(cafe) || bill.gstRegistrationNumber || '',
-    address: cafe?.address?.line1
-      ? `${cafe.address.line1}, ${cafe.address.city || ''} - ${cafe.address.pincode || ''}`
-      : '123, Koramangala 5th Block, Bengaluru, Karnataka — 560095',
-  };
-
-  return { bill, branding };
+  return { bill, branding: { ...cafePrintIdentity(cafe), gstin: bill.gstRegistrationNumber || '' } };
 }
 
 /**
@@ -87,8 +51,9 @@ function renderSoftCopyHtmlPage(bill, branding, currentUrl) {
   const discount = (bill.discountPaisa || 0) / 100;
   const tax = (bill.taxPaisa || 0) / 100;
   const grandTotal = (bill.totalPaisa || 0) / 100;
-  const rawItems = bill.items || bill.lineItems || [];
+  const rawItems = (bill.lineItems?.length ? bill.lineItems : bill.items) || [];
 
+  const contact = [branding.phone, branding.email].filter(Boolean).join(', ');
   const pdfDownloadUrl = `${currentUrl}${currentUrl.includes('?') ? '&' : '?'}format=pdf`;
 
   return `<!DOCTYPE html>
@@ -239,7 +204,7 @@ function renderSoftCopyHtmlPage(bill, branding, currentUrl) {
           </div>
           <div style="display:flex;align-items:center;gap:10px;">
             <span style="display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;border-radius:4px;background:#e0f2fe;color:#0062ea;font-weight:900;font-size:9.5px;">W</span>
-            <span style="font-weight:600;color:#000000;">${branding.gstin ? `GSTIN: ${escapeHtml(branding.gstin)} | ` : ''}contact@zamorincafe.com</span>
+            <span style="font-weight:600;color:#000000;">${branding.gstin ? `GSTIN: ${escapeHtml(branding.gstin)}` : ''}${branding.gstin && contact ? ' | ' : ''}${escapeHtml(contact)}</span>
           </div>
         </div>
       </div>
@@ -265,7 +230,7 @@ function renderSoftCopyHtmlPage(bill, branding, currentUrl) {
         </div>
 
         <div style="background:#f1f5f9;border:1.5px solid #e2e8f0;border-radius:12px;padding:12px 18px;width:100%;max-width:236px;box-sizing:border-box;">
-          <div style="font-size:10px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#475569;">Total Due:</div>
+          <div style="font-size:10px;font-weight:800;letter-spacing:0.08em;text-transform:uppercase;color:#475569;">Total:</div>
           <div style="font-size:22px;font-weight:900;color:#000000;margin-top:3px;">₹${grandTotal.toFixed(2)}</div>
         </div>
       </div>
@@ -285,7 +250,7 @@ function renderSoftCopyHtmlPage(bill, branding, currentUrl) {
           const name = it.name || it.itemNameSnapshot || it.itemName || 'Product Item';
           const qty = it.quantity || 1;
           const unitPrice = it.unitPricePaisa ? it.unitPricePaisa / 100 : (it.price || 0);
-          const lineTot = it.lineTotalPaisa ? it.lineTotalPaisa / 100 : (unitPrice * qty);
+          const lineTot = it.unitPricePaisa ? unitPrice * qty : (it.lineTotalPaisa || 0) / 100;
           const isEven = idx % 2 === 1;
           return `
             <div style="display:flex;align-items:center;background:${isEven ? '#f1f5f9' : '#ffffff'};border-radius:8px;padding:10px 16px;font-size:12px;border:1px solid #e2e8f0;">
@@ -319,7 +284,7 @@ function renderSoftCopyHtmlPage(bill, branding, currentUrl) {
           <span style="font-weight:900;color:#000000;">₹${subtotal.toFixed(2)}</span>
         </div>
         <div style="display:flex;justify-content:space-between;font-size:12.5px;">
-          <span style="font-weight:700;color:#475569;">Country Tax 10% / GST 5%</span>
+          <span style="font-weight:700;color:#475569;">GST</span>
           <span style="font-weight:900;color:#000000;">₹${tax.toFixed(2)}</span>
         </div>
         ${discount > 0 ? `
@@ -354,7 +319,13 @@ async function handlePublicInvoiceSoftCopy(req, res) {
     return res.status(400).send('Invoice number is required.');
   }
 
-  const { bill, branding } = await resolveBillAndBranding(invoiceNum);
+  const found = await resolveBillAndBranding(invoiceNum);
+  if (!found) {
+    return res.status(404).type('html').send('<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Bill not found</title></head><body style="font-family:system-ui,sans-serif;padding:32px;max-width:480px;margin:0 auto;"><h1 style="font-size:20px;">We could not find this bill</h1><p>Please scan the code printed on your receipt again, or ask the café for a copy.</p></body></html>');
+  }
+  const { bill, branding } = found;
+  res.setHeader('X-Robots-Tag', 'noindex');
+  res.setHeader('Cache-Control', 'private, no-store');
 
   // If PDF format requested via query or Accept header, stream binary PDF
   const isPdf = req.query.format === 'pdf' || req.headers.accept?.includes('application/pdf');
