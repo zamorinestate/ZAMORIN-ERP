@@ -51,7 +51,10 @@ class AggregatorIntakeService {
       throw new ApiError(400, 'UNSUPPORTED_PROVIDER', `Aggregator provider ${provider} is not supported.`);
     }
 
-    const resolvedCafeId = (cafeId || payload.cafeId || 'ZC-0001').trim().toUpperCase();
+    const resolvedCafeId = String(cafeId || payload.cafeId || '').trim().toUpperCase();
+    if (!resolvedCafeId) {
+      throw new ApiError(400, 'CAFE_ID_REQUIRED', 'The order does not say which café it is for.');
+    }
 
     // A050 / F062: Failed Menu Publication Alerts
     if (

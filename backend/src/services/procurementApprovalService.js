@@ -859,6 +859,7 @@ class ProcurementApprovalService {
 
       order.status = 'APPROVED';
       order.activeApprovedRevision = targetRevNum;
+      order.needsReapproval = false;
       order.approvedByUserId = auth.userId;
       order.approvedAt = new Date();
       order.approvalNotes = String(notes || '').trim();

@@ -35,6 +35,7 @@ import { icon } from "../../icons.js";
 import { apiGet, getOrCreateDeviceId } from "../../apiClient.js";
 import { state } from "../../state.js";
 import { navigate } from "../../router.js";
+import { showIndiaClock } from "../../utils/indiaClock.js";
 
 // Register navigate globally so onclick="window.__navigate('route')" in rendered HTML works
 if (typeof window !== "undefined") {
@@ -219,7 +220,6 @@ export function renderAdminDashboard() {
             <h1 class="page-title" style="font-size:24px; font-weight:800; margin:0; color:var(--ink); letter-spacing:-0.3px;">
               ${getGreeting()}, ${operatorName.split(" ")[0]} 👋
             </h1>
-            <span class="z-badge z-badge-info" style="font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;">SCR-002</span>
             <span class="z-badge z-badge-warning" style="font-size:10px; font-weight:800; letter-spacing:0.5px;">CAFE OPERATIONS</span>
           </div>
           <p style="font-size:13px; color:var(--muted); margin:0 0 10px;" id="admin-dash-subtitle">
@@ -238,7 +238,7 @@ export function renderAdminDashboard() {
             </div>
             <div style="display:inline-flex; align-items:center; gap:5px; background:var(--surface-sunken); padding:4px 10px; border-radius:6px; border:1px solid var(--line); font-family:var(--font-mono); font-size:11.5px;">
               <span style="display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--color-success, #2E7D32);"></span>
-              <span>Server Time: <strong id="server-time-indicator">11:35 IST</strong> · Online · Synced</span>
+              <span>Time in India: <strong id="server-time-indicator"></strong></span>
             </div>
           </div>
         </div>
@@ -664,6 +664,7 @@ function renderSalesByHourChart(salesByHour = []) {
 // ─── Hydration & Data Fetching ────────────────────────────────────────────────
 
 export async function hydrateAdminDashboard(root) {
+  showIndiaClock(root?.querySelector("#server-time-indicator"));
   // Live connectivity listeners
   const connBadge = root.querySelector("#admin-dash-conn-badge");
   const globalBanner = root.querySelector("#admin-dash-global-banner");

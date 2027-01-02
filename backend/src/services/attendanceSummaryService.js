@@ -28,7 +28,11 @@ function purgeableSelfieFilter(organisationId) {
     organisationId,
     isEvidenceHold: false,
     isSelfiePurged: false,
-    selfieFileId: { $ne: null },
+    $or: [
+      { selfieFileId: { $ne: null } },
+      { 'attendanceEvidence.checkIn.photoFileId': { $ne: null } },
+      { 'attendanceEvidence.checkOut.photoFileId': { $ne: null } },
+    ],
     businessDate: { $lt: istDate(SELFIE_RETENTION_DAYS) },
   };
 }

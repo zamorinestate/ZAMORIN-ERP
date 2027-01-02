@@ -139,11 +139,19 @@ function buildCafeFilter(request) {
   return filter;
 }
 
+// Staff and vendors need to know which café they belong to, not its company,
+// tax, bank or contract records.
+const PUBLIC_CAFE_FIELDS = 'organisationId cafeId name displayName branchName branchCode status address timezone currency businessHours holidays weeklyOffDays';
+
+function limitCafeFields(request, query) {
+  return ['STAFF', 'VENDOR'].includes(request.auth.role) ? query.select(PUBLIC_CAFE_FIELDS) : query;
+}
+
 const listCafes = asyncHandler(
   async (request, response) => {
-    const cafes = await Cafe.find(
+    const cafes = await limitCafeFields(request, Cafe.find(
       buildCafeFilter(request)
-    ).sort({
+    )).sort({
       name: 1,
       cafeId: 1,
     });
@@ -175,7 +183,7 @@ const getCafe = asyncHandler(
       cafeId,
     };
 
-    const cafe = await Cafe.findOne(filter);
+    const cafe = await limitCafeFields(request, Cafe.findOne(filter));
 
     if (!cafe) {
       throw new ApiError(

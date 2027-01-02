@@ -19,8 +19,6 @@ import {
   captureFrameAsBlob,
   scanQrFromVideo,
   getCurrentPosition,
-  friendlyCameraError,
-  friendlyGeoError,
 } from "../../utils/cameraGeo.js";
 import { openAttendanceEvidenceViewer } from "./attendanceEvidenceViewer.js";
 import { CANONICAL_ZAMORIN_COMPANY_LOGO_SVG } from "../../utils/qrCodeGen.js";
@@ -29,9 +27,12 @@ import { setupModalA11y } from "../../utils/modalA11y.js";
 
 let activeTab = "TODAY"; // 'TODAY' | 'ROSTER' | 'CALENDAR' | 'TIMECARD' | 'CORRECTIONS' | 'ATTESTATION'
 let clockTimer = null;
-let currentMonth = new Date().toISOString().slice(0, 7);
+const indiaToday = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+let currentMonth = indiaToday().slice(0, 7);
 let serverTimeOffset = 0;
 let cachedToday = null;
+let cachedStatus = null; // what the server says can be done now, and a day left without a check-out
+let loadedFor = null; // the person the cached lists belong to
 let cachedShift = null;
 let cachedSchedule = [];
 let cachedHistory = [];
@@ -41,6 +42,19 @@ let historyFilter = "ALL";
 let historyFilterStatus = "ALL";
 
 export function renderStaffAttendance() {
+  const person = state.user?.userId || "";
+  if (currentMonth !== indiaToday().slice(0, 7)) {
+    currentMonth = indiaToday().slice(0, 7);
+    cachedHistory = [];
+    cachedSummary = null;
+  }
+  if (loadedFor !== person) {
+    loadedFor = person;
+    cachedToday = cachedStatus = cachedShift = cachedSummary = null;
+    cachedSchedule = [];
+    cachedHistory = [];
+    cachedCorrections = [];
+  }
   return `
     <div class="page-enter staff-attendance-root" id="staff-attendance-page-container" style="padding-bottom:60px;">
       <!-- Header Mount -->
@@ -79,7 +93,7 @@ function renderHeader() {
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
           <h1 style="font-size:24px; font-weight:700; margin:0; color:var(--ink);">My Attendance &amp; Shifts</h1>
         </div>
-        <p style="font-size:13px; color:var(--muted); margin:4px 0 0;">${state.user?.primaryCafeName || state.user?.primaryCafeId || "Zamorin Operations"} · Employee Attendance &amp; Shifts Self-Service</p>
+        <p style="font-size:13px; color:var(--muted); margin:4px 0 0;"><span id="my-cafe-name">${escapeHtml(cachedShift?.assignedCafeName || state.user?.primaryCafeName || state.user?.primaryCafeId || "")}</span></p>
       </div>
 
       <!-- Live Server Clock Badge -->
@@ -87,7 +101,7 @@ function renderHeader() {
         <div>
           <div style="font-size:10px; font-weight:700; color:#059669; text-transform:uppercase; letter-spacing:0.04em; display:flex; align-items:center; gap:4px;">
             <span>●</span>
-            <span>SERVER VERIFIED IST</span>
+            <span>TIME IN INDIA</span>
           </div>
           <div id="live-server-clock" style="font-size:16px; font-weight:800; color:var(--ink); font-family:var(--font-mono, monospace); line-height:1.2; margin-top:2px;">
             ${istTime}
@@ -133,18 +147,14 @@ function renderActiveTabContent() {
 // ── 1. TODAY TAB ─────────────────────────────────────────────────────────────
 function renderTodayTab() {
   const today = cachedToday;
-  const shift = cachedShift || {
-    shiftName: "Standard Duty Shift",
-    scheduledStartAt: new Date().toISOString(),
-    scheduledEndAt: new Date().toISOString(),
-    assignedCafeName: state.user?.primaryCafeName || state.user?.primaryCafeId || "Primary Outlet",
-    unpaidBreakMinutes: 30,
-  };
+  const shift = cachedShift || {};
+  const planned = Boolean(shift.scheduledStartAt && shift.scheduledEndAt);
 
   const status = today ? today.status : "NOT_STARTED";
-  const isCheckedIn = status === "CHECKED_IN";
   const isOnBreak = status === "ON_BREAK";
-  const isCheckedOut = status === "CHECKED_OUT";
+  const isCheckedIn = status === "CHECKED_IN";
+  const isCheckedOut = Boolean(today?.checkInAt) && !isCheckedIn && !isOnBreak;
+  const forgottenDate = cachedStatus?.forgottenDate;
 
   let statusBadge = `<span class="z-badge z-badge-subtle" style="font-size:11px;">NOT STARTED</span>`;
   let statusText = "You have not checked in for today's shift yet.";
@@ -153,14 +163,20 @@ function renderTodayTab() {
     statusText = `Checked in at ${formatTimeStr(today.checkInAt)}. Shift in progress.`;
   } else if (isOnBreak) {
     statusBadge = `<span class="z-badge" style="font-size:11px; font-weight:700; background:rgba(245,158,11,0.15); color:#d97706; padding:3px 8px; border-radius:10px;">ON BREAK</span>`;
-    statusText = `Currently on break. Shift paused.`;
+    statusText = "You are on a break.";
   } else if (isCheckedOut) {
     statusBadge = `<span class="z-badge z-badge-gold" style="font-size:11px; font-weight:700;">ATTENDANCE COMPLETED</span>`;
-    statusText = `Shift completed. Checked out at ${formatTimeStr(today.checkOutAt)}.`;
+    statusText = today.checkOutAt ? `Checked out at ${formatTimeStr(today.checkOutAt)}. You worked ${hoursText(today.totalWorkedMinutes)}.` : "Today is recorded.";
   }
 
   return `
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(320px, 1fr)); gap:20px; margin-bottom:24px;">
+    ${forgottenDate ? `
+    <div class="z-card flex items-center justify-between flex-wrap gap-sm" role="status" style="padding:16px 20px; margin-bottom:16px; border-color:var(--color-accent-coral);">
+      <div><strong>You did not check out on ${formatDateStr(forgottenDate)}</strong>
+        <div style="font-size:13px;">You can start today as usual. Tell your manager when you left that day.</div></div>
+      <button class="z-btn z-btn-sm z-btn-primary btn-fix-missing-punch" data-date="${escapeHtml(forgottenDate)}" type="button">Add check-out time</button>
+    </div>` : ""}
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap:20px; margin-bottom:24px;">
       <!-- Shift & Status Card -->
       <div class="z-card" style="padding:22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle);">
         <div class="flex items-center justify-between" style="margin-bottom:14px;">
@@ -171,24 +187,25 @@ function renderTodayTab() {
         </div>
 
         <div style="font-size:18px; font-weight:800; color:var(--text-primary); margin-bottom:4px;">
-          ${shift.shiftName}
+          ${escapeHtml(planned ? shift.shiftName || "Your shift" : "No shift planned today")}
         </div>
         <div style="font-size:13px; color:var(--text-muted); margin-bottom:16px;">
-          ${shift.assignedCafeName || "Main Outlet"}
+          ${escapeHtml(shift.assignedCafeName || state.user?.primaryCafeName || state.user?.primaryCafeId || "")}
         </div>
+        <p style="font-size:13px; margin:0 0 14px;">${statusText}</p>
 
         <!-- Shift details grid -->
         <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px; padding:12px; background:var(--bg-surface-2); border-radius:var(--radius-md); margin-bottom:18px;">
           <div>
             <div style="font-size:11px; color:var(--text-muted);">Scheduled Hours</div>
             <div style="font-size:13px; font-weight:700; color:var(--text-primary);">
-              ${formatTimeStr(shift.scheduledStartAt)} – ${formatTimeStr(shift.scheduledEndAt)}
+              ${planned ? `${formatTimeStr(shift.scheduledStartAt)} – ${formatTimeStr(shift.scheduledEndAt)}` : "Not planned"}
             </div>
           </div>
           <div>
-            <div style="font-size:11px; color:var(--text-muted);">Unpaid Break</div>
+            <div style="font-size:11px; color:var(--text-muted);">Break taken today</div>
             <div style="font-size:13px; font-weight:700; color:var(--text-primary);">
-              ${shift.unpaidBreakMinutes || 30} mins
+              ${today?.breakMinutes || 0} min
             </div>
           </div>
         </div>
@@ -197,7 +214,7 @@ function renderTodayTab() {
         <div style="margin-top:10px; display:flex; flex-direction:column; gap:10px;">
           ${!isCheckedIn && !isOnBreak && !isCheckedOut
             ? `<button class="z-btn z-btn-primary z-btn-block" id="btn-trigger-checkin" style="padding:12px; font-size:15px; font-weight:800;">
-                ${icon("check", 16)} Check In (Secure Geo-Selfie)
+                ${icon("check", 16)} Check In
                </button>`
             : isCheckedIn
             ? `<div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
@@ -218,13 +235,13 @@ function renderTodayTab() {
                 </button>
               </div>`
             : `<div class="z-pill z-pill-mint flex items-center justify-center gap-xs" style="padding:10px; font-size:13px; font-weight:700;">
-                ✓ Today's Attendance Verified &amp; Recorded
+                ✓ Today's attendance is recorded
                </div>`
           }
         </div>
 
         <div style="font-size:11.5px; color:var(--text-muted); text-align:center; margin-top:12px;">
-          🔒 Verification Mode: <strong>Secure</strong> (Location + Rotating Café QR + Live Selfie)
+          🔒 You need the café's QR code, your location and a photo.
         </div>
       </div>
 
@@ -261,19 +278,19 @@ function renderTodayTab() {
       <div id="explainer-content" style="margin-top:14px; padding-top:14px; border-top:1px solid var(--border-subtle); display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:14px; font-size:12px; color:var(--text-secondary);">
         <div style="padding:10px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
           <div style="font-weight:700; color:var(--text-primary); margin-bottom:2px;">⏱️ Grace Period</div>
-          <div>15-minute grace threshold for morning punches before lateness is counted.</div>
+          <div>Your shift sets how many minutes after its start still count as on time.</div>
         </div>
         <div style="padding:10px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
           <div style="font-weight:700; color:var(--text-primary); margin-bottom:2px;">☕ Unpaid Break</div>
-          <div>30 minutes standard deduction applied automatically to total shift duration.</div>
+          <div>Breaks are not paid. Tap Start Break and End Break, and only that time is taken off.</div>
         </div>
         <div style="padding:10px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
           <div style="font-weight:700; color:var(--text-primary); margin-bottom:2px;">📍 Geofence Privacy</div>
-          <div>Location is verified strictly at punch moments. Continuous tracking is NEVER performed.</div>
+          <div>Your location is checked only when you check in or out. You are not followed in between.</div>
         </div>
         <div style="padding:10px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
           <div style="font-weight:700; color:var(--text-primary); margin-bottom:2px;">🔒 Evidence Retention</div>
-          <div>Selfie photos are encrypted and retained for 90 days for statutory verification.</div>
+          <div>Only you and your managers can open your photo. Photos older than 90 days can be deleted.</div>
         </div>
       </div>
     </div>
@@ -301,19 +318,19 @@ function renderRecentHistoryRows() {
     return '<div style="padding:16px; text-align:center; color:var(--text-muted); font-size:13px;">No recent attendance history available.</div>';
   }
 
-  const list = cachedHistory.slice(0, 4);
+  const list = cachedHistory.filter((r) => r.businessDate <= indiaToday()).slice(0, 4);
   return list.map((r) => `
     <div class="flex items-center justify-between flex-wrap gap-sm" style="padding:10px 14px; background:var(--bg-surface-2); border-radius:var(--radius-sm); border:1px solid var(--border-subtle);">
       <div>
         <div style="font-size:13px; font-weight:700; color:var(--text-primary);">${formatDateStr(r.businessDate)}</div>
         <div style="font-size:11.5px; color:var(--text-muted);">
-          ${r.checkInAt ? `${formatTimeStr(r.checkInAt)} – ${formatTimeStr(r.checkOutAt)} · ${Math.floor(r.totalWorkedMinutes / 60)}h ${r.totalWorkedMinutes % 60}m` : (r.status || "Off")}
+          ${r.checkInAt ? `${formatTimeStr(r.checkInAt)} – ${formatTimeStr(r.checkOutAt)} · ${hoursText(r.totalWorkedMinutes)}` : "No times recorded"}
         </div>
       </div>
       <div class="flex items-center gap-xs">
         ${r.isLate ? `<span class="z-badge z-badge-coral" style="font-size:10.5px;">Late</span>` : ""}
         <span class="z-badge ${r.status === "CHECKED_OUT" ? "z-badge-mint" : r.status === "HOLIDAY" ? "z-badge-gold" : "z-badge-subtle"}" style="font-size:10.5px;">
-          ${(r.status || "COMPLETED").replace(/_/g, " ")}
+          ${statusName(r.status)}
         </span>
       </div>
     </div>
@@ -324,7 +341,7 @@ function renderRecentHistoryRows() {
 // ── 1B. WEEKLY ROSTER TAB ───────────────────────────────────────────────────
 function renderWeeklyRosterTab() {
   const schedule = cachedSchedule || [];
-  const cafeName = state.user?.primaryCafeName || state.user?.primaryCafeId || "Primary Café Outlet";
+  const cafeName = escapeHtml(cachedShift?.assignedCafeName || state.user?.primaryCafeName || state.user?.primaryCafeId || "your café");
 
   // Calculate stats
   const totalAssigned = schedule.filter(s => !s.isWeeklyOff).length;
@@ -385,14 +402,14 @@ function renderWeeklyRosterTab() {
             </div>
 
             <div class="flex items-center gap-xs flex-wrap" style="font-size:12px; color:var(--text-muted);">
-              <span>📍 ${item.cafeId || cafeName}</span>
+              <span>📍 ${item.cafeId && item.cafeId !== state.user?.primaryCafeId ? escapeHtml(item.cafeId) : cafeName}</span>
               ${isOvernight ? `<span class="z-badge" style="background:rgba(99,102,241,0.12); color:#6366f1; font-size:10.5px; font-weight:600; padding:2px 6px; border-radius:6px;">🌙 Overnight</span>` : ''}
-              ${item.shiftName && !isOff ? `<span style="color:var(--text-secondary);">(${item.shiftName})</span>` : ''}
+              ${item.shiftName && !isOff ? `<span style="color:var(--text-secondary);">(${escapeHtml(item.shiftName)})</span>` : ''}
             </div>
           </div>
 
           <div style="border-top:1px solid var(--border-subtle); padding-top:10px; display:flex; justify-content:flex-end;">
-            <button class="z-btn z-btn-xs z-btn-ghost btn-trigger-shift-change" type="button" data-shift-date="${item.date}" data-shift-name="${item.shiftName || ''}" style="font-size:11.5px; font-weight:600; color:var(--brand-gold);">
+            <button class="z-btn z-btn-xs z-btn-ghost btn-trigger-shift-change" type="button" data-shift-date="${item.date}" data-shift-name="${escapeHtml(item.shiftName)}" style="font-size:11.5px; font-weight:600; color:var(--brand-gold);">
               Request Shift Change →
             </button>
           </div>
@@ -410,7 +427,7 @@ function renderWeeklyRosterTab() {
             Weekly Shift Schedule &amp; Assigned Roster
           </div>
           <div style="font-size:13px; color:var(--text-muted);">
-            Authoritative published roster for ${cafeName} · View your upcoming duty shifts and submit change requests.
+            Your published shifts at ${cafeName} · View your upcoming duty shifts and submit change requests.
           </div>
         </div>
         <div class="flex items-center gap-sm">
@@ -452,7 +469,6 @@ function renderCalendarTab() {
   const [y, m] = currentMonth.split("-").map(Number);
   const curDate = new Date(y, m - 1, 1);
   const monthNameFull = curDate.toLocaleString("en-IN", { month: "long", year: "numeric" });
-  const monthNameShort = curDate.toLocaleString("en-IN", { month: "short", year: "numeric" });
 
   return `
     <div class="z-card" style="padding:22px; background:var(--bg-surface-1); border-radius:var(--radius-lg); box-shadow:var(--shadow-sm); border:1px solid var(--border-subtle); margin-bottom:24px;">
@@ -463,20 +479,16 @@ function renderCalendarTab() {
             ${monthNameFull} Attendance Calendar
           </div>
           <div style="font-size:12px; color:var(--text-muted);">
-            Click any active date to view schedule vs. actual drilldown and evidence status.
+            Tap a marked day to see its details.
           </div>
         </div>
-        <div class="flex items-center gap-xs">
-          <button class="z-btn z-btn-xs z-btn-ghost" id="btn-cal-prev" title="Previous Month">◀</button>
-          <span style="font-size:12.5px; font-weight:700; color:var(--brand-gold);">${monthNameShort}</span>
-          <button class="z-btn z-btn-xs z-btn-ghost" id="btn-cal-next" title="Next Month">▶</button>
-        </div>
+        ${monthSwitcher()}
       </div>
 
       <!-- Calendar Legend -->
       <div class="flex items-center gap-sm flex-wrap" style="margin-bottom:16px; padding-bottom:12px; border-bottom:1px solid var(--border-subtle); font-size:11px;">
         <span class="flex items-center gap-xs"><span style="width:8px; height:8px; border-radius:50%; background:var(--color-accent-mint);"></span> Present</span>
-        <span class="flex items-center gap-xs"><span style="width:8px; height:8px; border-radius:50%; background:var(--color-accent-coral);"></span> Late / Exception</span>
+        <span class="flex items-center gap-xs"><span style="width:8px; height:8px; border-radius:50%; background:var(--color-accent-coral);"></span> Late, absent or missed punch</span>
         <span class="flex items-center gap-xs"><span style="width:8px; height:8px; border-radius:50%; background:var(--brand-gold);"></span> Holiday / Leave</span>
         <span class="flex items-center gap-xs"><span style="width:8px; height:8px; border-radius:50%; background:var(--text-muted);"></span> Weekly Off</span>
       </div>
@@ -490,11 +502,18 @@ function renderCalendarTab() {
   `;
 }
 
+function monthSwitcher() {
+  const label = new Date(`${currentMonth}-01T00:00:00`).toLocaleString("en-IN", { month: "short", year: "numeric" });
+  return `<div class="flex items-center gap-xs">
+    <button class="z-btn z-btn-xs z-btn-ghost" id="btn-cal-prev" type="button" aria-label="Previous month">◀</button>
+    <span style="font-size:12.5px; font-weight:700; color:var(--brand-gold);">${label}</span>
+    <button class="z-btn z-btn-xs z-btn-ghost" id="btn-cal-next" type="button" aria-label="Next month" ${currentMonth >= indiaToday().slice(0, 7) ? "disabled" : ""}>▶</button>
+  </div>`;
+}
+
 function renderCalendarDays() {
-  const now = new Date();
   const [y, month] = currentMonth.split("-").map(Number);
   const m = month - 1;
-  const thisMonth = now.getFullYear() === y && now.getMonth() === m;
   const days = new Date(y, m + 1, 0).getDate();
   const lead = (new Date(y, m, 1).getDay() + 6) % 7; // Monday first
   const byDate = {};
@@ -508,14 +527,14 @@ function renderCalendarDays() {
   }
   for (let d = 1; d <= days; d++) {
     const dateKey = `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
-    const isToday = thisMonth && d === now.getDate();
+    const isToday = dateKey === indiaToday();
     const rec = byDate[dateKey];
     let badgeColor = "transparent";
     if (rec) {
       const st = String(rec.status || "").toUpperCase();
-      if (rec.isLate) badgeColor = "var(--color-accent-coral)";
-      else if (st.includes("HOLIDAY")) badgeColor = "var(--brand-gold)";
-      else if (st.includes("OFF") || st.includes("LEAVE")) badgeColor = "var(--text-muted)";
+      if (rec.isLate || ["ABSENT", "MISSED_PUNCH"].includes(st)) badgeColor = "var(--color-accent-coral)";
+      else if (st.includes("HOLIDAY") || st.includes("LEAVE")) badgeColor = "var(--brand-gold)";
+      else if (st.includes("OFF")) badgeColor = "var(--text-muted)";
       else badgeColor = "var(--color-accent-mint)";
     }
     html += `
@@ -541,6 +560,7 @@ function renderTimecardTab() {
           </div>
           <!-- Export & Filter Controls (P2 Option) -->
           <div class="flex items-center gap-xs flex-wrap">
+            ${monthSwitcher()}
             <select class="z-input" id="sel-history-filter" style="padding:4px 8px; font-size:12px;">
               <option value="ALL">All Records</option>
               <option value="PRESENT">Present Only</option>
@@ -548,7 +568,7 @@ function renderTimecardTab() {
               <option value="EXCEPTIONS">Exceptions Only</option>
             </select>
             <button class="z-btn z-btn-xs z-btn-secondary" id="btn-export-csv">
-              XLSX
+              Download Excel
             </button>
             <button class="z-btn z-btn-xs z-btn-secondary" onclick="window.print()">
               ${icon("printer", 13)} Print Statement
@@ -583,9 +603,9 @@ function renderTimecardTab() {
 function renderTimecardKpis() {
   const recs = cachedHistory || [];
   const mins = recs.reduce((t, r) => t + (Number(r.totalWorkedMinutes) || 0), 0);
-  const ot = recs.reduce((t, r) => t + (Number(r.overtimeMinutes) || 0), 0);
+  const ot = recs.reduce((t, r) => t + (Number(r.approvedOvertimeMinutes) || 0), 0);
   const lates = recs.filter((r) => r.isLate).length;
-  const days = recs.length;
+  const days = recs.filter((r) => r.checkInAt).length;
   const onTime = days ? (((days - lates) / days) * 100).toFixed(1) + "%" : "—";
   const card = (label, value, sub) => `
     <div class="z-kpi-card" style="background:var(--surface); border:1px solid var(--line); border-radius:12px; padding:16px;">
@@ -594,15 +614,15 @@ function renderTimecardKpis() {
       <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">${sub}</div>
     </div>`;
   return `<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:14px; margin-bottom:20px;">
-    ${card("Total worked hours", days ? (mins / 60).toFixed(1) + "h" : "—", days ? days + " recorded day(s) this month" : "No records this month")}
-    ${card("Overtime", ot ? (ot / 60).toFixed(1) + "h" : "—", "As recorded on timecards")}
+    ${card("Total worked hours", days ? (mins / 60).toFixed(1) + "h" : "—", days ? days + (days === 1 ? " day worked" : " days worked") : "No records this month")}
+    ${card("Approved overtime", ot ? (ot / 60).toFixed(1) + "h" : "—", "Overtime counts once it is approved")}
     ${card("On-time arrivals", onTime, lates + " late this month")}
   </div>`;
 }
 
 function renderTimecardRows() {
   if (cachedHistory.length === 0) {
-    return `<tr><td colspan="8" style="padding:24px; text-align:center; color:var(--text-muted); font-size:13px;">No timecard records found. History will appear once attendance data is synced.</td></tr>`;
+    return `<tr><td colspan="8" style="padding:24px; text-align:center; color:var(--text-muted); font-size:13px;">Nothing is recorded for this month.</td></tr>`;
   }
 
   const rows = cachedHistory.filter((r) => ({
@@ -616,14 +636,14 @@ function renderTimecardRows() {
     const dateLabel = r.businessDate
       ? new Date(r.businessDate).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" })
       : "—";
-    const shiftLabel = r.shiftLabel || r.shift || (r.checkInAt ? `${formatTimeStr(r.checkInAt)} – ${r.checkOutAt ? formatTimeStr(r.checkOutAt) : "Open"}` : "—");
+    const shiftLabel = escapeHtml(r.shiftName || "—");
     const checkIn = r.checkInAt ? formatTimeStr(r.checkInAt) : "—";
     const checkOut = r.checkOutAt ? formatTimeStr(r.checkOutAt) : "—";
-    const worked = r.totalWorkedMinutes > 0 ? `${Math.floor(r.totalWorkedMinutes / 60)}h ${r.totalWorkedMinutes % 60}m` : "—";
-    const ot = r.overtimeMinutes > 0 ? `${(r.overtimeMinutes / 60).toFixed(1)}h` : "—";
-    const statusLabel = (r.status || "PRESENT").replace(/_/g, " ");
+    const worked = r.totalWorkedMinutes > 0 ? hoursText(r.totalWorkedMinutes) : "—";
+    const ot = r.approvedOvertimeMinutes > 0 ? hoursText(r.approvedOvertimeMinutes) : "—";
+    const statusLabel = statusName(r.status) + (r.isLate ? ", late" : "");
     const isLate = r.isLate || false;
-    const attId = r.id || r.attendanceId || r.businessDate || "";
+    const attId = r.attendanceId || "";
 
     return `
     <tr style="border-bottom:1px solid var(--border-subtle);">
@@ -635,7 +655,7 @@ function renderTimecardRows() {
       <td style="padding:10px 8px; color:var(--text-secondary);">${ot}</td>
       <td style="padding:10px 8px;"><span class="z-badge ${isLate ? "z-badge-coral" : "z-badge-subtle"}" style="font-size:10.5px;">${statusLabel}</span></td>
       <td style="padding:10px 8px; text-align:right;">
-        <button class="z-btn z-btn-xs z-btn-ghost btn-view-day-drilldown" data-att-id="${attId}" data-date="${dateLabel}">
+        <button class="z-btn z-btn-xs z-btn-ghost btn-view-day-drilldown" data-att-id="${attId}" data-date="${escapeHtml(r.businessDate)}">
           Details →
         </button>
       </td>
@@ -647,7 +667,7 @@ function renderTimecardRows() {
 // ── 4. CORRECTIONS & ISSUES TAB ──────────────────────────────────────────────
 /** Days that were started but never closed. Today is left out: that shift may still be running. */
 function openDays() {
-  const today = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+  const today = indiaToday();
   const asked = new Set(cachedCorrections.filter((c) => c.status === "PENDING").map((c) => c.businessDate));
   return cachedHistory.filter((r) => r.checkInAt && !r.checkOutAt && r.businessDate < today && !asked.has(r.businessDate));
 }
@@ -700,8 +720,9 @@ function renderAttestationTab() {
   const monthFull = curDate.toLocaleString("en-IN", { month: "long", year: "numeric" });
   const monthShort = curDate.toLocaleString("en-IN", { month: "short", year: "numeric" });
 
+  const attested = cachedHistory.length > 0 && cachedHistory.every((r) => r.isEmployeeAttested);
   const totalHours = cachedSummary?.totalHoursWorked || "0.0";
-  const daysPresent = cachedSummary?.daysPresent ?? cachedHistory.filter(r => r.status === 'CHECKED_IN' || r.status === 'CHECKED_OUT').length;
+  const daysPresent = cachedSummary?.daysPresent ?? cachedHistory.filter((r) => r.checkInAt).length;
   const otHours = cachedSummary?.totalOvertimeHours || "0.0";
   const daysLate = cachedSummary?.daysLate ?? cachedHistory.filter(r => r.isLate).length;
 
@@ -717,8 +738,9 @@ function renderAttestationTab() {
         </div>
 
         <div class="flex items-center gap-sm flex-wrap">
-          <button class="z-btn z-btn-sm z-btn-primary" id="btn-confirm-attestation" style="font-weight:700;">
-            ✓ Confirm Attendance Reviewed
+          ${monthSwitcher()}
+          <button class="z-btn z-btn-sm z-btn-primary" id="btn-confirm-attestation" style="font-weight:700;" ${attested || !cachedHistory.length ? "disabled" : ""}>
+            ${attested ? "✓ You confirmed this month" : "✓ Confirm Attendance Reviewed"}
           </button>
           <button class="z-btn z-btn-sm z-btn-secondary" id="btn-report-discrepancy">
             ⚠️ Report Discrepancy
@@ -727,11 +749,11 @@ function renderAttestationTab() {
       </div>
 
       <!-- Printable Statement Card -->
-      <div class="z-card" style="padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); border:1px solid var(--border-subtle);" id="printable-attendance-statement">
+      <div class="z-card" style="padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); border:1px solid var(--border-subtle);" id="printable-attendance-statement" data-print-area>
         <div class="flex items-center justify-between" style="margin-bottom:20px; padding-bottom:14px; border-bottom:1px solid var(--border-subtle);">
           <div>
             <div style="font-size:18px; font-weight:800; color:var(--text-primary);">Zamorin Estate Pvt. Ltd.</div>
-            <div style="font-size:12px; color:var(--text-muted);">Official Monthly Attendance Statement</div>
+            <div style="font-size:12px; color:var(--text-muted);">Attendance statement for ${escapeHtml(state.user?.name || state.user?.userId || "")} (${escapeHtml(state.user?.userId || "")})</div>
           </div>
           <div style="text-align:right;">
             <div style="font-size:13px; font-weight:700; color:var(--brand-gold);">Period: ${monthShort}</div>
@@ -740,7 +762,7 @@ function renderAttestationTab() {
         </div>
 
         <!-- Summary Grid -->
-        <div style="display:grid; grid-template-columns:repeat(4, 1fr); gap:12px; margin-bottom:20px; text-align:center;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(110px, 1fr)); gap:12px; margin-bottom:20px; text-align:center;">
           <div style="padding:10px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
             <div style="font-size:11px; color:var(--text-muted);">Total Hours</div>
             <div style="font-size:16px; font-weight:700; color:var(--text-primary);">${totalHours}h</div>
@@ -759,8 +781,18 @@ function renderAttestationTab() {
           </div>
         </div>
 
+        <div style="overflow-x:auto; margin-bottom:16px;">
+          <table class="z-table" style="width:100%; font-size:12.5px;">
+            <thead><tr><th>Date</th><th>Check-in</th><th>Check-out</th><th>Worked</th><th>Status</th></tr></thead>
+            <tbody>${[...cachedHistory].reverse().map((r) => `<tr>
+              <td>${formatDateStr(r.businessDate)}</td><td>${formatTimeStr(r.checkInAt)}</td><td>${formatTimeStr(r.checkOutAt)}</td>
+              <td>${r.totalWorkedMinutes > 0 ? hoursText(r.totalWorkedMinutes) : "—"}</td><td>${statusName(r.status)}${r.isLate ? ", late" : ""}</td>
+            </tr>`).join("") || '<tr><td colspan="5">Nothing is recorded for this month.</td></tr>'}</tbody>
+          </table>
+        </div>
+
         <button class="z-btn z-btn-sm z-btn-secondary z-btn-block" onclick="window.print()">
-          ${icon("printer", 14)} Export / Print Full PDF Statement
+          ${icon("printer", 14)} Print or save as PDF
         </button>
       </div>
     </div>
@@ -775,6 +807,15 @@ function blobToDataUrl(blob) {
     reader.readAsDataURL(blob);
   });
 }
+
+const hoursText = (minutes) => `${Math.floor((minutes || 0) / 60)}h ${Math.round((minutes || 0) % 60)}m`;
+
+const STATUS_NAMES = {
+  CHECKED_IN: "Checked in", ON_BREAK: "On break", CHECKED_OUT: "Worked", MANUALLY_CORRECTED: "Corrected",
+  HALF_DAY: "Half day", ON_LEAVE: "On leave", ABSENT: "Absent", MISSED_PUNCH: "Missed punch",
+  HOLIDAY: "Holiday", WEEKLY_OFF: "Weekly off",
+};
+const statusName = (status) => STATUS_NAMES[status] || escapeHtml(String(status || "").replace(/_/g, " ").toLowerCase());
 
 // ── UTILITIES & WIRE INTERACTIONS ────────────────────────────────────────────
 function formatTimeStr(iso) {
@@ -791,7 +832,7 @@ function formatDateStr(iso) {
   if (!iso) return "—";
   try {
     const d = new Date(iso);
-    return d.toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" });
+    return d.toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", day: "numeric", month: "short", year: "numeric" });
   } catch {
     return "—";
   }
@@ -802,7 +843,8 @@ export function wireStaffAttendance(root) {
   clearInterval(clockTimer);
   clockTimer = setInterval(() => {
     const clockEl = root.querySelector("#live-server-clock");
-    if (clockEl) {
+    if (!clockEl) clearInterval(clockTimer);
+    else {
       const now = new Date(Date.now() + serverTimeOffset);
       clockEl.textContent = now.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: true });
     }
@@ -813,8 +855,8 @@ export function wireStaffAttendance(root) {
     try {
       const [timeRes, todayRes, historyRes, scheduleRes, correctionsRes] = await Promise.all([
         apiGet("/attendance/server-time").catch(() => null),
-        apiGet("/attendance/today").catch(() => null),
-        apiGet(`/attendance/history?month=${currentMonth}`).catch(() => null),
+        apiGet("/attendance/today", { bypassCache: true }).catch((err) => { showToast(err?.message || "Your attendance could not be loaded.", "error"); return null; }),
+        apiGet(`/attendance/history?month=${currentMonth}`, { bypassCache: true }).catch(() => null),
         apiGet("/shifts/me/schedule").catch(() => null),
         apiGet("/attendance/corrections/mine", { bypassCache: true }).catch(() => null),
       ]);
@@ -825,6 +867,9 @@ export function wireStaffAttendance(root) {
       if (todayRes?.data) {
         cachedToday = todayRes.data.attendance;
         cachedShift = todayRes.data.shift;
+        cachedStatus = todayRes.data;
+        const cafeNameEl = root.querySelector("#my-cafe-name");
+        if (cafeNameEl && cachedShift?.assignedCafeName) cafeNameEl.textContent = cachedShift.assignedCafeName;
       }
       if (historyRes?.data) {
         cachedHistory = historyRes.data.records || [];
@@ -911,7 +956,7 @@ export function wireStaffAttendance(root) {
         openCorrectionModal(() => {
           refreshTabContent();
           loadInitialData();
-        }, cachedHistory.find((r) => r.businessDate === btn.dataset.date) || (btn.id === "btn-request-correction-today" ? cachedToday || {} : {}));
+        }, cachedHistory.find((r) => r.businessDate === btn.dataset.date) || (btn.dataset.date && { businessDate: btn.dataset.date }) || (btn.id === "btn-request-correction-today" ? cachedToday || {} : {}));
       });
     });
 
@@ -934,7 +979,8 @@ export function wireStaffAttendance(root) {
     container.querySelector("#btn-confirm-attestation")?.addEventListener("click", async () => {
       try {
         await apiPost("/attendance/attestation", { month: currentMonth, decision: "CONFIRM_REVIEWED" });
-        showToast("Monthly attendance review confirmed successfully ✓", "mint");
+        showToast("Thank you. Your attendance for the month is confirmed.", "mint");
+        loadInitialData();
       } catch (err) {
         showToast(err?.message || "Failed to confirm attendance review", "coral");
       }
@@ -958,41 +1004,30 @@ export function wireStaffAttendance(root) {
       exportAttendanceCsv();
     });
 
-    // Calendar month pagination
-    container.querySelector("#btn-cal-prev")?.addEventListener("click", async () => {
-      const [y, m] = currentMonth.split("-").map(Number);
-      const prev = new Date(y, m - 2, 1);
-      currentMonth = `${prev.getFullYear()}-${String(prev.getMonth() + 1).padStart(2, "0")}`;
+    // Month buttons on the calendar, timecard and statement
+    const showMonth = async (step) => {
+      const date = new Date(`${currentMonth}-01T00:00:00Z`);
+      date.setUTCMonth(date.getUTCMonth() + step);
+      const month = date.toISOString().slice(0, 7);
       try {
-        const historyRes = await apiGet(`/attendance/history?month=${currentMonth}`);
-        if (historyRes?.data) {
-          cachedHistory = historyRes.data.records || [];
-          cachedSummary = historyRes.data.summary;
-        }
-      } catch {}
-      refreshTabContent();
-    });
-
-    container.querySelector("#btn-cal-next")?.addEventListener("click", async () => {
-      const [y, m] = currentMonth.split("-").map(Number);
-      const next = new Date(y, m, 1);
-      currentMonth = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, "0")}`;
-      try {
-        const historyRes = await apiGet(`/attendance/history?month=${currentMonth}`);
-        if (historyRes?.data) {
-          cachedHistory = historyRes.data.records || [];
-          cachedSummary = historyRes.data.summary;
-        }
-      } catch {}
-      refreshTabContent();
-    });
+        const res = await apiGet(`/attendance/history?month=${month}`, { bypassCache: true });
+        currentMonth = month;
+        cachedHistory = res?.data?.records || [];
+        cachedSummary = res?.data?.summary || null;
+        refreshTabContent();
+      } catch (err) {
+        showToast(err?.message || "That month could not be loaded.", "error");
+      }
+    };
+    container.querySelector("#btn-cal-prev")?.addEventListener("click", () => showMonth(-1));
+    container.querySelector("#btn-cal-next")?.addEventListener("click", () => showMonth(1));
 
     // History filter
+    const filterSelect = container.querySelector("#sel-history-filter");
+    if (filterSelect) filterSelect.value = historyFilter;
     container.querySelector("#sel-history-filter")?.addEventListener("change", (e) => {
       historyFilter = e.target.value;
       refreshTabContent();
-      const select = root.querySelector("#sel-history-filter");
-      if (select) select.value = historyFilter;
     });
 
     // Roster tab interactions
@@ -1034,17 +1069,18 @@ export function wireStaffAttendance(root) {
       const res = await apiGet("/attendance/server-time");
       if (res?.data?.utc) {
         serverTimeOffset = new Date(res.data.utc).getTime() - Date.now();
-        showToast("Server clock resynchronized with IST", "mint");
+        showToast("The clock is correct.", "mint");
       }
     } catch {
-      showToast("Server clock synchronized");
+      showToast("The clock could not be checked. Please try again.", "error");
     }
   });
 
   // 5. Query param / Hash deep-link check
-  const currentHash = typeof window !== "undefined" ? window.location.hash : "";
-  if (currentHash.includes("tab=weekly-roster") || currentHash.includes("tab=roster")) {
-    activeTab = "ROSTER";
+  const address = typeof window !== "undefined" ? `${window.location.search || ""}${window.location.hash || ""}` : "";
+  const linkedTab = address.includes("tab=weekly-roster") || address.includes("tab=roster") ? "ROSTER" : address.includes("tab=history") ? "TIMECARD" : null;
+  if (linkedTab) {
+    activeTab = linkedTab;
     updateNavTabs();
   }
 
@@ -1067,6 +1103,9 @@ export function openVerificationModal(flowType, onDoneCallback) {
   let geoCoords = null;
   let selfieBlob = null;
   let isRetakeMode = false;
+  let isClosed = false;
+  let uploadedPhotoId = null;
+  let previewUrl = null;
 
   const isCheckIn = flowType === "CHECK_IN";
   const modal = document.createElement("div");
@@ -1076,6 +1115,11 @@ export function openVerificationModal(flowType, onDoneCallback) {
 
   let cleanupA11y = () => {};
   const cleanup = () => {
+    isClosed = true;
+    stopEverything();
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+  };
+  const stopEverything = () => {
     if (qrScannerCancel) {
       try { qrScannerCancel(); } catch (_) {}
       qrScannerCancel = null;
@@ -1100,7 +1144,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
       <div style="flex:0 0 auto; padding:14px 18px; background:var(--surface, #ffffff); border-bottom:1px solid var(--line, #d6e0f0); z-index:5;">
         <div class="flex items-center justify-between">
           <div id="verif-modal-title" style="font-size:16px; font-weight:800; color:var(--ink, #0f1e3d); display:flex; align-items:center; gap:8px;">
-            <span>${isCheckIn ? "⏱️ Secure Shift Check-In" : "⏱️ Secure Shift Check-Out"}</span>
+            <span>${isCheckIn ? "⏱️ Check in" : "⏱️ Check out"}</span>
           </div>
           <button class="z-btn z-btn-xs z-btn-ghost" id="vmodal-close-btn" style="font-size:16px; cursor:pointer; color:var(--ink, #0f1e3d);" type="button" aria-label="Close verification dialog">✕</button>
         </div>
@@ -1111,15 +1155,15 @@ export function openVerificationModal(flowType, onDoneCallback) {
         <!-- Verification Steps Track -->
         <div style="display:flex; flex-direction:column; gap:8px; margin-bottom:16px;">
           <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--surface-2, #f1f5fb); border:1px solid var(--line, #d6e0f0); border-radius:var(--radius-sm, 6px); color:var(--ink, #0f1e3d);" id="vstep-1-indicator">
-            <span style="font-size:12px; font-weight:600;">1. Rotating Café QR Code</span>
-            <span class="z-badge z-badge-gold" id="vstep-1-badge" style="font-size:10px;">SCANNING</span>
+            <span style="font-size:12px; font-weight:600;">1. Scan the café's QR code</span>
+            <span class="z-badge z-badge-gold" id="vstep-1-badge" style="font-size:10px;">TO DO</span>
           </div>
           <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--surface-2, #f1f5fb); border:1px solid var(--line, #d6e0f0); border-radius:var(--radius-sm, 6px); color:var(--ink, #0f1e3d); opacity:0.65;" id="vstep-2-indicator">
-            <span style="font-size:12px; font-weight:600;">2. GPS Geofence Check</span>
+            <span style="font-size:12px; font-weight:600;">2. Check that you are at the café</span>
             <span class="z-badge z-badge-subtle" id="vstep-2-badge" style="font-size:10px;">PENDING</span>
           </div>
           <div class="flex items-center justify-between" style="padding:8px 12px; background:var(--surface-2, #f1f5fb); border:1px solid var(--line, #d6e0f0); border-radius:var(--radius-sm, 6px); color:var(--ink, #0f1e3d); opacity:0.65;" id="vstep-3-indicator">
-            <span style="font-size:12px; font-weight:600;">3. Live Front-Camera Selfie</span>
+            <span style="font-size:12px; font-weight:600;">3. Take your photo</span>
             <span class="z-badge z-badge-subtle" id="vstep-3-badge" style="font-size:10px;">PENDING</span>
           </div>
         </div>
@@ -1132,10 +1176,10 @@ export function openVerificationModal(flowType, onDoneCallback) {
           <!-- Scanner Reticle (Step 1) -->
           <div id="vmodal-scanner-reticle" style="position:absolute; inset:20px; border:2px dashed rgba(200,157,92,0.85); border-radius:12px; pointer-events:none; display:flex; flex-direction:column; justify-content:space-between; align-items:center; padding:12px;">
             <div style="background:rgba(0,0,0,0.7); color:#ffffff; font-size:11px; padding:3px 10px; border-radius:20px; font-weight:600;">
-              Point camera at Café Attendance QR
+              Point the camera at the café's QR code
             </div>
             <div style="width:75%; height:2px; background:var(--brand-gold, #c89d5c); box-shadow:0 0 10px var(--brand-gold, #c89d5c);"></div>
-            <div style="font-size:10.5px; color:rgba(255,255,255,0.75);">Auto-detecting challenge...</div>
+            <div style="font-size:10.5px; color:rgba(255,255,255,0.75);">It is read by itself</div>
           </div>
 
           <!-- Face Guide Oval (Step 3) -->
@@ -1144,7 +1188,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
           <!-- Spinner / Notice Overlay -->
           <div id="vmodal-loading-overlay" style="position:absolute; inset:0; background:rgba(0,0,0,0.75); display:none; flex-direction:column; align-items:center; justify-content:center; gap:8px;">
             <div class="za-spinner" style="width:30px; height:30px; border:3px solid rgba(255,255,255,0.2); border-top-color:var(--brand-gold, #c89d5c); border-radius:50%; animation:spin 0.8s linear infinite;"></div>
-            <span id="vmodal-loading-text" style="font-size:12.5px; color:#ffffff; font-weight:600;">Validating challenge...</span>
+            <span id="vmodal-loading-text" style="font-size:12.5px; color:#ffffff; font-weight:600;">Please wait...</span>
           </div>
         </div>
 
@@ -1160,18 +1204,18 @@ export function openVerificationModal(flowType, onDoneCallback) {
             ${icon("camera", 16)} Start Camera &amp; Scan QR
           </button>
           <div id="vmodal-scanner-hint" style="font-size:11px; color:var(--mute, #54637f); text-align:center; display:none;">
-            Point the rear camera at the café's rotating Attendance QR code. Auto-detects when in frame.
+            Point the back camera at the QR code on the café's screen.
           </div>
         </div>
 
         <!-- Step 1 Fallback: Manual QR Token Input -->
         <div id="vmodal-manual-qr-wrap" style="margin-bottom:14px; border:1px dashed var(--line-strong, #cbd5e6); border-radius:var(--radius-sm, 6px); padding:12px; background:var(--surface-2, #f1f5fb);">
           <div style="font-size:11.5px; font-weight:700; color:var(--ink, #0f1e3d); margin-bottom:8px; display:flex; align-items:center; gap:6px;">
-            <span>⌨️</span> Manual Token Entry
+            <span>⌨️</span> Scanned the code with another app? Paste it here
           </div>
           <div style="display:flex; gap:8px;">
-            <input type="text" id="vmodal-manual-token-input" class="z-input" placeholder="Paste Attendance QR challenge token..." style="flex:1; font-size:12px; padding:6px 10px;" />
-            <button class="z-btn z-btn-sm z-btn-secondary" id="btn-submit-manual-qr" type="button" style="font-size:11px;">Verify Token</button>
+            <input type="text" id="vmodal-manual-token-input" class="z-input" placeholder="Code text, starts with ZAM_ATT" style="flex:1; font-size:12px; padding:6px 10px;" />
+            <button class="z-btn z-btn-sm z-btn-secondary" id="btn-submit-manual-qr" type="button" style="font-size:11px;">Use code</button>
           </div>
         </div>
       </div>
@@ -1219,20 +1263,9 @@ export function openVerificationModal(flowType, onDoneCallback) {
   modal.querySelector("#vmodal-close-btn")?.addEventListener("click", close);
   btnCancel.addEventListener("click", () => {
     if (isRetakeMode) {
-      // Re-enter live selfie capture
       isRetakeMode = false;
-      previewEl.style.display = "none";
-      videoEl.style.display = "block";
-      faceGuide.style.display = "block";
       btnCancel.textContent = "Cancel";
-      btnAction.disabled = false;
-      btnAction.textContent = "📸 Capture Live Selfie";
-      statusBanner.style.display = "none";
-      return;
-    }
-    // If scanning was active, restart scanner instead of closing
-    if (qrScannerCancel) {
-      close();
+      startSelfieCapture();
       return;
     }
     close();
@@ -1268,6 +1301,8 @@ export function openVerificationModal(flowType, onDoneCallback) {
   // ── STEP 1: SCAN ATTENDANCE QR ─────────────────────────────────────────────
   async function startQrScanner() {
     clearError();
+    stopEverything();
+    cameraViewportEl.style.display = "flex";
     scannerReticle.style.display = "flex";
     faceGuide.style.display = "none";
     videoEl.style.display = "block";
@@ -1278,8 +1313,14 @@ export function openVerificationModal(flowType, onDoneCallback) {
     btnAction.textContent = "Scanning QR...";
 
     try {
-      activeStream = await openCamera(videoEl, "environment");
+      const stream = await openCamera(videoEl, "environment");
+      if (isClosed || scannedQrToken) {
+        stopCamera(stream);
+        return;
+      }
+      activeStream = stream;
     } catch (err) {
+      stopCamera(err?.stream);
       // On mobile, play() can be blocked. Show the start button again so the
       // user can retry after granting/interacting.
       btnStartScanner.style.display = "flex";
@@ -1287,7 +1328,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
       if (err.code === 'CAMERA_PLAY_BLOCKED') {
         showError(err.message);
       } else {
-        showError(err?.message || "Could not open camera. Please use manual token entry below.");
+        showError(err?.message || "The camera could not be opened.");
       }
       btnAction.textContent = "Camera Unavailable";
       return;
@@ -1301,7 +1342,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
       await handleQrScanned(code);
     } catch (scanErr) {
       if (scanErr && scanErr.code !== "QR_LIB_MISSING") {
-        showError(scanErr.message || "QR scanning failed. Try manual entry.");
+        showError(scanErr.message || "The code could not be scanned. Please try again.");
       }
       // Allow restart
       btnStartScanner.style.display = "flex";
@@ -1312,29 +1353,28 @@ export function openVerificationModal(flowType, onDoneCallback) {
   btnManualVerify?.addEventListener("click", () => {
     const val = manualInput.value.trim();
     if (!val) {
-      showError("Please enter a valid Attendance QR token.");
+      showError("Paste the text of the QR code first.");
       return;
     }
     handleQrScanned(val);
   });
 
   async function handleQrScanned(token) {
-    if (qrScannerCancel) {
-      qrScannerCancel();
-      qrScannerCancel = null;
-    }
+    stopEverything();
     clearError();
-    showLoading("Verifying Attendance QR challenge with server...");
+    showLoading("Checking the code...");
 
     try {
       const res = await apiPost("/attendance/qr/verify", { qrToken: token });
+      if (isClosed) return;
       hideLoading();
 
       if (!res?.data?.valid) {
-        throw new Error(res?.data?.message || "Invalid Attendance QR token.");
+        throw new Error(res?.data?.message || "This is not the café's attendance code.");
       }
 
-      scannedQrToken = token;
+      // The QR changes every few seconds. The pass stays good while the location and photo are taken.
+      scannedQrToken = res.data.punchToken || token;
       verifiedCafe = res.data;
 
       // Mark Step 1 complete with verified café identity & Company Logo
@@ -1350,7 +1390,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
           </div>
           <div>
             <div style="font-size:11px; font-weight:800; color:var(--color-accent-mint, #2E7D32); text-transform:uppercase; letter-spacing:0.5px;">✓ Café Verified</div>
-            <div style="font-size:13.5px; font-weight:700; color:var(--ink, #0f1e3d);">${res.data.cafeName || res.data.cafeId}</div>
+            <div style="font-size:13.5px; font-weight:700; color:var(--ink, #0f1e3d);">${escapeHtml(res.data.cafeName || res.data.cafeId)}</div>
           </div>
         `;
       }
@@ -1360,16 +1400,19 @@ export function openVerificationModal(flowType, onDoneCallback) {
       scannerReticle.style.display = "none";
       btnStartScanner.style.display = "none";
       scannerHint.style.display = "none";
+      if (manualWrap) manualWrap.style.display = "none";
 
       // Transition to Step 2
       await runGeofenceVerification();
     } catch (err) {
       hideLoading();
-      showError(err?.message || "Failed to verify Attendance QR challenge. Please try scanning again.");
+      showError(err?.message || "The code could not be checked. Please scan it again.");
       step1Badge.className = "z-badge z-badge-coral";
-      step1Badge.textContent = "INVALID QR";
-      // Allow retry
-      setTimeout(() => startQrScanner(), 2000);
+      step1Badge.textContent = "TRY AGAIN";
+      cameraViewportEl.style.display = "none";
+      scannerHint.style.display = "none";
+      btnStartScanner.style.display = "flex";
+      btnAction.textContent = "Scan the QR code first";
     }
   }
 
@@ -1379,11 +1422,14 @@ export function openVerificationModal(flowType, onDoneCallback) {
     step2Ind.style.opacity = "1";
     step2Badge.className = "z-badge z-badge-gold";
     step2Badge.textContent = "LOCATING...";
-    showLoading("Acquiring high-accuracy GPS coordinates...");
+    btnAction.disabled = true;
+    btnAction.textContent = "Checking your location...";
+    showLoading("Finding your location...");
 
     try {
       const pos = await getCurrentPosition({ highAccuracy: true, timeoutMs: 15000 });
-      showLoading("Verifying café geofence boundary...");
+      if (isClosed) return;
+      showLoading("Checking the distance to the café...");
 
       const geoRes = await apiPost("/attendance/geofence/verify", {
         cafeId: verifiedCafe.cafeId,
@@ -1391,26 +1437,27 @@ export function openVerificationModal(flowType, onDoneCallback) {
         longitude: pos.longitude,
         accuracyMeters: pos.accuracyMeters,
       });
+      if (isClosed) return;
       hideLoading();
 
       if (!geoRes?.data?.verified) {
-        throw new Error(geoRes?.data?.message || "Outside allowed café geofence radius.");
+        throw new Error(geoRes?.data?.message || "You are too far from the café.");
       }
 
       geoCoords = pos;
       step2Badge.className = "z-badge z-badge-mint";
       const dist = Math.round(geoRes.data.distanceMeters || 0);
-      step2Badge.textContent = `✓ In Radius (${dist}m, ±${Math.round(pos.accuracyMeters)}m)`;
+      step2Badge.textContent = `✓ ${dist} m from the café`;
 
       // Transition to Step 3
       await startSelfieCapture();
     } catch (err) {
       hideLoading();
       step2Badge.className = "z-badge z-badge-coral";
-      step2Badge.textContent = "GEO FAILED";
-      showError(err?.message || "Geofence verification failed. Ensure location services are enabled.");
+      step2Badge.textContent = "TRY AGAIN";
+      showError(err?.message || "Your location could not be checked. Switch on location and try again.");
       btnAction.disabled = false;
-      btnAction.textContent = "Retry GPS Location";
+      btnAction.textContent = "Check my location again";
       btnAction.onclick = () => runGeofenceVerification();
     }
   }
@@ -1420,13 +1467,10 @@ export function openVerificationModal(flowType, onDoneCallback) {
     clearError();
     step3Ind.style.opacity = "1";
     step3Badge.className = "z-badge z-badge-gold";
-    step3Badge.textContent = "READY TO CAPTURE";
+    step3Badge.textContent = "READY";
 
     // Switch camera to front 'user' camera
-    if (activeStream) {
-      stopCamera(activeStream);
-      activeStream = null;
-    }
+    stopEverything();
 
     cameraViewportEl.style.display = "flex";
     scannerReticle.style.display = "none";
@@ -1436,26 +1480,38 @@ export function openVerificationModal(flowType, onDoneCallback) {
     previewEl.style.display = "none";
 
     try {
-      activeStream = await openCamera(videoEl, "user");
+      const stream = await openCamera(videoEl, "user");
+      if (isClosed) {
+        stopCamera(stream);
+        return;
+      }
+      activeStream = stream;
     } catch (err) {
-      showError(err?.message || "Could not access front camera for live selfie.");
-      btnAction.disabled = true;
-      btnAction.textContent = "Camera Error";
+      if (isClosed) return;
+      stopCamera(err?.stream);
+      showError(err?.message || "The front camera could not be opened.");
+      btnAction.disabled = false;
+      btnAction.textContent = "Open the camera again";
+      btnAction.onclick = () => startSelfieCapture();
       return;
     }
 
     btnAction.disabled = false;
-    btnAction.textContent = "📸 Capture Live Selfie";
+    btnAction.textContent = "📸 Take photo";
     btnAction.onclick = async () => {
       try {
         selfieBlob = await captureFrameAsBlob(videoEl, { quality: 0.85, maxWidth: 960 });
-        previewEl.src = URL.createObjectURL(selfieBlob);
+        uploadedPhotoId = null;
+        if (previewUrl) URL.revokeObjectURL(previewUrl);
+        previewUrl = URL.createObjectURL(selfieBlob);
+        previewEl.src = previewUrl;
+        stopEverything();
         videoEl.style.display = "none";
         faceGuide.style.display = "none";
         previewEl.style.display = "block";
 
         step3Badge.className = "z-badge z-badge-mint";
-        step3Badge.textContent = "✓ SELFIE CAPTURED";
+        step3Badge.textContent = "✓ PHOTO TAKEN";
 
         isRetakeMode = true;
         btnCancel.textContent = "↺ Retake Photo";
@@ -1463,7 +1519,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
         btnAction.textContent = `✓ Complete ${isCheckIn ? "Check-In" : "Check-Out"}`;
         btnAction.onclick = () => submitAuthoritativePunch();
       } catch (capErr) {
-        showError(capErr?.message || "Failed to capture photo frame. Please try again.");
+        showError(capErr?.message || "The photo could not be taken. Please try again.");
       }
     };
   }
@@ -1472,24 +1528,25 @@ export function openVerificationModal(flowType, onDoneCallback) {
   async function submitAuthoritativePunch() {
     clearError();
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      showError("Network connection required. Offline punch caching is strictly prohibited for statutory audit integrity. Please verify internet connectivity and retry.");
+      showError("Network connection required. Connect to the internet and try again. Your photo is still here.");
       showToast("Network connection required for attendance punches.", "coral");
       return;
     }
     btnAction.disabled = true;
     btnCancel.disabled = true;
-    showLoading("Uploading encrypted selfie evidence...");
+    showLoading("Sending your photo...");
 
     try {
-      const uploadRes = await apiPost("/attendance/evidence/upload", {
-        selfieDataUrl: await blobToDataUrl(selfieBlob),
-        punchType: flowType,
-      });
-      if (!uploadRes?.data?.fileId) {
-        throw new Error(uploadRes?.message || "Evidence upload failed.");
+      if (!uploadedPhotoId) {
+        const uploadRes = await apiPost("/attendance/evidence/upload", {
+          selfieDataUrl: await blobToDataUrl(selfieBlob),
+          punchType: flowType,
+        });
+        uploadedPhotoId = uploadRes?.data?.fileId;
+        if (!uploadedPhotoId) throw new Error("The photo could not be sent. Please try again.");
       }
 
-      showLoading("Recording authoritative punch with server clock (IST)...");
+      showLoading("Recording your attendance...");
       const endpoint = isCheckIn ? "/attendance/check-in" : "/attendance/check-out";
       const punchRes = await apiPost(endpoint, {
         cafeId: verifiedCafe.cafeId,
@@ -1497,7 +1554,7 @@ export function openVerificationModal(flowType, onDoneCallback) {
         latitude: geoCoords.latitude,
         longitude: geoCoords.longitude,
         accuracyMeters: geoCoords.accuracyMeters,
-        selfieFileId: uploadRes.data.fileId,
+        selfieFileId: uploadedPhotoId,
         deviceFingerprint: "BROWSER-STAFF-DEVICE",
       });
 
@@ -1511,14 +1568,16 @@ export function openVerificationModal(flowType, onDoneCallback) {
       if (typeof onDoneCallback === "function") {
         onDoneCallback(punchRes?.data);
       }
-      showToast(isCheckIn ? "🟢 Check-In Recorded & Sealed!" : "✓ Shift Complete — Check-Out Recorded!", "mint");
+      showToast(isCheckIn ? "You are checked in." : "You are checked out.", "mint");
     } catch (err) {
       hideLoading();
       btnAction.disabled = false;
       btnCancel.disabled = false;
-      btnAction.textContent = `Retry ${isCheckIn ? "Check-In" : "Check-Out"}`;
-      showError(err?.message || "Punch submission failed. Please try again.");
-      showToast(err?.message || "Punch submission failed.", "coral");
+      // After five minutes the scan no longer counts, so start again from the QR code.
+      const scanAgain = /QR|CHALLENGE|SCAN/.test(err?.code || "");
+      btnAction.textContent = scanAgain ? "Scan the QR code again" : `Try ${isCheckIn ? "check-in" : "check-out"} again`;
+      if (scanAgain) btnAction.onclick = () => openVerificationModal(flowType, onDoneCallback);
+      showError(err?.message || "Your attendance could not be recorded. Please try again.");
     }
   }
 
@@ -1568,17 +1627,17 @@ function openPunchReceiptModal(flowType, attendance) {
         </div>
       </div>
       <div id="receipt-modal-title" style="font-size:18px; font-weight:800; color:var(--text-primary); margin-bottom:4px;">
-        ${flowType === "CHECK_IN" ? "Check-In Recorded Successfully" : "Check-Out Recorded Successfully"}
+        ${flowType === "CHECK_IN" ? "Check-In recorded" : "Check-Out recorded"}
       </div>
       <div style="font-size:13px; color:var(--text-muted); margin-bottom:18px;">
-        Authoritative server timestamp verified and sealed.
+        ${flowType === "CHECK_IN" ? "Have a good shift." : `You worked ${hoursText(attendance?.totalWorkedMinutes)} today.`}
       </div>
 
       <div style="padding:14px; background:var(--bg-surface-2); border-radius:var(--radius-md); text-align:left; font-size:12.5px; display:flex; flex-direction:column; gap:8px; margin-bottom:20px;">
         <div class="flex justify-between"><span>Punch Time:</span><strong style="color:var(--color-accent-mint);">${timeStr} IST</strong></div>
-        <div class="flex justify-between"><span>Assigned Café:</span><strong>${attendance?.cafeId || state.user?.primaryCafeName || state.user?.primaryCafeId || "Primary Outlet"}</strong></div>
+        <div class="flex justify-between"><span>Café:</span><strong>${escapeHtml(cachedShift?.assignedCafeName) || state.user?.primaryCafeName || state.user?.primaryCafeId || "Primary Outlet"}</strong></div>
         <div class="flex justify-between"><span>Attendance Ref:</span><strong style="font-family:monospace;">${attRef}</strong></div>
-        <div class="flex justify-between"><span>Verification:</span><strong style="color:var(--color-accent-mint);">Geo-Selfie + QR Verified</strong></div>
+        <div class="flex justify-between"><span>Verification:</span><strong style="color:var(--color-accent-mint);">QR, location and photo</strong></div>
       </div>
 
       <button class="z-btn z-btn-primary z-btn-block" id="receipt-done-btn" style="padding:10px; font-weight:700;">
@@ -1597,7 +1656,7 @@ function openPunchReceiptModal(flowType, attendance) {
 }
 
 // ── CORRECTION REQUEST MODAL (WITH SUPPORTING ATTACHMENT) ─────────────────────
-function openCorrectionModal(onDoneCallback, prefill = {}) {
+export function openCorrectionModal(onDoneCallback, prefill = {}) {
   let existing = document.getElementById("attendance-correction-modal");
   if (existing) existing.remove();
 
@@ -1620,13 +1679,13 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
       </div>
 
       <div style="font-size:12.5px; color:var(--text-secondary); margin-bottom:16px;">
-        Submit an official adjustment for missed punches or reader errors. Subject to Café Admin &amp; Master approval.
+        Use this if you forgot to check in or out, or a time is wrong. Your manager must approve it.
       </div>
 
       <div style="display:flex; flex-direction:column; gap:12px; margin-bottom:18px;">
         <div>
           <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
-            Attendance Shift Date *
+            Date *
           </label>
           <input type="date" id="corr-date-input" class="z-input" style="width:100%;" value="${defaultDate}" max="${todayStr}" />
         </div>
@@ -1648,9 +1707,9 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
 
         <div>
           <label style="font-size:12px; font-weight:600; color:var(--text-secondary); margin-bottom:4px; display:block;">
-            Mandatory Reason for Correction *
+            Reason *
           </label>
-          <textarea id="corr-reason-input" class="z-input" rows="3" placeholder="Explain the reason for discrepancy (e.g. café QR scanner timeout during rush hours)..." style="width:100%; resize:none;"></textarea>
+          <textarea id="corr-reason-input" class="z-input" rows="3" placeholder="For example: I forgot to check out after closing" style="width:100%; resize:none;"></textarea>
         </div>
       </div>
 
@@ -1677,7 +1736,7 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
   modal.querySelector("#cmodal-submit-btn")?.addEventListener("click", async () => {
     const reason = modal.querySelector("#corr-reason-input").value.trim();
     if (!reason) {
-      showToast("Please provide a mandatory reason for correction.", "coral");
+      showToast("Write the reason first.", "coral");
       return;
     }
 
@@ -1710,7 +1769,7 @@ function openCorrectionModal(onDoneCallback, prefill = {}) {
       await apiPost("/attendance/corrections", payload);
 
       close();
-      showToast("Correction request submitted for administrative review ✓", "mint");
+      showToast("Your request was sent to your manager.", "mint");
       if (onDoneCallback) onDoneCallback();
     } catch (err) {
       submitBtn.disabled = false;
@@ -1937,7 +1996,7 @@ function openDiscrepancyModal(onDoneCallback) {
 
     try {
       await apiPost("/attendance/attestation", {
-        month: new Date().toISOString().slice(0, 7),
+        month: currentMonth,
         decision: "REPORT_DISCREPANCY",
         remarks: memo,
       });
@@ -1983,7 +2042,7 @@ function openDayDrilldownModal(dateStr, record, onChanged) {
 
       <div style="display:flex; flex-direction:column; gap:10px; font-size:13px; margin-bottom:20px;">
         <div class="flex justify-between" style="padding:8px 12px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
-          <span>Scheduled Shift:</span><strong>${record?.shiftLabel || record?.shiftName || "No shift planned"}</strong>
+          <span>Scheduled Shift:</span><strong>${escapeHtml(record?.shiftName || "No shift planned")}</strong>
         </div>
         <div class="flex justify-between" style="padding:8px 12px; background:var(--bg-surface-2); border-radius:var(--radius-sm);">
           <span>Actual Punch In:</span><strong style="color:var(--color-accent-mint);">${punchIn}</strong>
@@ -2040,13 +2099,13 @@ function openDayDrilldownModal(dateStr, record, onChanged) {
 // ── CSV EXPORT UTILITY ───────────────────────────────────────────────────────
 function exportAttendanceCsv() {
   if (!cachedHistory.length) { showToast("No attendance records found for the selected period", "info"); return; }
-  const headers = ["Date", "Shift", "Check In", "Check Out", "Worked Hours", "Overtime Hours", "Status"];
+  const headers = ["Date", "Shift", "Check In", "Check Out", "Worked Hours", "Approved Overtime Hours", "Status"];
   const rows = cachedHistory.map((r) => [
-    r.businessDate || "", r.shiftLabel || r.shift || "",
+    r.businessDate || "", r.shiftName || "",
     r.checkInAt ? formatTimeStr(r.checkInAt) : "—", r.checkOutAt ? formatTimeStr(r.checkOutAt) : "—",
     r.totalWorkedMinutes > 0 ? (r.totalWorkedMinutes / 60).toFixed(2) : "0.00",
-    r.overtimeMinutes > 0 ? (r.overtimeMinutes / 60).toFixed(2) : "0.00", r.status || "PRESENT",
+    ((r.approvedOvertimeMinutes || 0) / 60).toFixed(2), statusName(r.status) + (r.isLate ? ", late" : ""),
   ]);
-  exportGrid({ headers, rows, title: "My Attendance", filename: `Zamorin_My_Attendance_${new Date().toISOString().slice(0, 10)}` });
+  exportGrid({ headers, rows, title: "My Attendance", filename: `Zamorin_My_Attendance_${currentMonth}` });
   showToast("Attendance downloaded (XLSX) ✓", "mint");
 }

@@ -87,4 +87,18 @@ async function notifyStaff({
   }
 }
 
-module.exports = { notifyStaff };
+/** The café's managers and the primary master. */
+async function listCafeManagerIds({ organisationId, cafeId }) {
+  if (mongoose.connection?.readyState !== 1) return [];
+  const managers = await User.find({
+    organisationId,
+    accountStatus: 'ACTIVE',
+    $or: [
+      { role: 'MASTER', isPrimaryMaster: true },
+      { role: 'CAFE_ADMIN', $or: [{ primaryCafeId: cafeId }, { assignedCafeIds: cafeId }] },
+    ],
+  }).select('userId').lean();
+  return managers.map((manager) => manager.userId);
+}
+
+module.exports = { notifyStaff, listCafeManagerIds };

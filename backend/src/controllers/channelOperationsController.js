@@ -25,6 +25,7 @@ const { findCafeForGuest, getChannelMenu, tableOrderNumber } = require('../servi
 const { OnlineChannelConfig } = require('../models/OnlineChannelConfig');
 const { DiningTable } = require('../models/DiningTable');
 const { ApiError } = require('../utils/ApiError');
+const { resolveSingleCafeId } = require('../utils/cafeScope');
 const { ExternalDiningSyncService } = require('../services/externalDiningSyncService');
 const { WhatsAppOrderingBotService } = require('../services/whatsAppOrderingBotService');
 const { ThirdPartyLogisticsService } = require('../services/thirdPartyLogisticsService');
@@ -45,7 +46,7 @@ function assertCafeAccess(req, cafeId) {
 
 async function listTablesHandler(req, res, next) {
   try {
-    const cafeId = req.query.cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const cafeId = await resolveSingleCafeId(req, req.query.cafeId);
     const tables = await TableService.listTables({
       cafeId,
       organisationId: req.auth.organisationId,
@@ -60,7 +61,7 @@ async function listTablesHandler(req, res, next) {
 async function createTableHandler(req, res, next) {
   try {
     const { tableNumber, section, seatingCapacity, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const table = await TableService.createTable({
       tableNumber,
       section,
@@ -78,7 +79,7 @@ async function createTableHandler(req, res, next) {
 async function updateTableStatusHandler(req, res, next) {
   try {
     const { status, isServiceBlocked } = req.body || {};
-    const cafeId = req.query.cafeId || req.body.cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const cafeId = await resolveSingleCafeId(req, req.query.cafeId || req.body.cafeId);
     const table = await TableService.updateTableStatus({
       tableId: req.params.tableId,
       status,
@@ -96,7 +97,7 @@ async function updateTableStatusHandler(req, res, next) {
 async function openTableSessionHandler(req, res, next) {
   try {
     const { tableId, covers, customerName, customerPhone, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const session = await TableService.openTableSession({
       tableId,
       covers,
@@ -115,7 +116,7 @@ async function openTableSessionHandler(req, res, next) {
 async function closeTableSessionHandler(req, res, next) {
   try {
     const { sessionId, tableId, paymentMethod, paymentReference, tenders, registerSessionId, discountPaisa, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const result = await TableService.closeTableSessionAndBill({
       sessionId,
       tableId,
@@ -137,7 +138,7 @@ async function closeTableSessionHandler(req, res, next) {
 async function closeTableSessionOnlyHandler(req, res, next) {
   try {
     const { sessionId, tableId, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const result = await TableService.closeTableSession({
       sessionId,
       tableId,
@@ -155,7 +156,7 @@ async function fireKOTHandler(req, res, next) {
   try {
     const { tableId } = req.params;
     const { cafeId, lineItems, items } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
 
     // Accept both 'lineItems' (canonical) and 'items' (captain app / POS frontend)
     const normalizedLineItems = Array.isArray(lineItems) ? lineItems : (Array.isArray(items) ? items : []);
@@ -223,7 +224,7 @@ async function fireKOTHandler(req, res, next) {
 async function mergeTablesHandler(req, res, next) {
   try {
     const { targetTableId, sourceTableIds, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const result = await TableService.mergeTables({
       targetTableId,
       sourceTableIds,
@@ -240,7 +241,7 @@ async function mergeTablesHandler(req, res, next) {
 async function shiftTableHandler(req, res, next) {
   try {
     const { fromTableId, toTableId, reason, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const result = await TableService.shiftTable({
       fromTableId,
       toTableId,
@@ -260,7 +261,7 @@ async function shiftTableHandler(req, res, next) {
 async function generateTableQrHandler(req, res, next) {
   try {
     const { tableId, tableNumber, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const result = await QrOrderingService.generateTableQr({
       cafeId: targetCafeId,
       tableId,
@@ -306,7 +307,7 @@ async function rotateTableQrHandler(req, res, next) {
 
 async function listReservationsHandler(req, res, next) {
   try {
-    const cafeId = req.query.cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const cafeId = await resolveSingleCafeId(req, req.query.cafeId);
     const summary = await TableReservationService.getHostDeskSummary({
       cafeId,
       organisationId: req.auth.organisationId,
@@ -333,7 +334,7 @@ async function createReservationHandler(req, res, next) {
       assignedTableId,
       cafeId,
     } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
 
     const reservation = await TableReservationService.createReservation({
       cafeId: targetCafeId,
@@ -359,7 +360,7 @@ async function createReservationHandler(req, res, next) {
 async function updateReservationStatusHandler(req, res, next) {
   try {
     const { status, assignedTableId, cancellationReason, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const updated = await TableReservationService.updateReservationStatus({
       reservationId: req.params.reservationId,
       status,
@@ -378,7 +379,7 @@ async function updateReservationStatusHandler(req, res, next) {
 async function addToWaitlistHandler(req, res, next) {
   try {
     const { guestName, guestPhone, partySize, sectionPreference, estimatedWaitMinutes, notes, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const entry = await TableReservationService.addToWaitlist({
       guestName,
       guestPhone,
@@ -399,7 +400,7 @@ async function addToWaitlistHandler(req, res, next) {
 async function seatWaitlistHandler(req, res, next) {
   try {
     const { waitlistId, tableId, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const result = await TableReservationService.seatWaitlistEntry({
       waitlistId,
       tableId,
@@ -416,7 +417,7 @@ async function seatWaitlistHandler(req, res, next) {
 async function updateWaitlistStatusHandler(req, res, next) {
   try {
     const { status, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const updated = await TableReservationService.updateWaitlistStatus({
       waitlistId: req.params.waitlistId,
       status,
@@ -433,7 +434,7 @@ async function updateWaitlistStatusHandler(req, res, next) {
 async function recordAdvanceDepositHandler(req, res, next) {
   try {
     const { reservationId, amountPaisa, paymentMethod, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const deposit = await TableReservationService.recordAdvanceDeposit({
       reservationId,
       amountPaisa,
@@ -451,7 +452,7 @@ async function recordAdvanceDepositHandler(req, res, next) {
 async function notifyWaitlistGuestHandler(req, res, next) {
   try {
     const { cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const notification = await TableReservationService.notifyWaitlistGuest({
       waitlistId: req.params.waitlistId,
       cafeId: targetCafeId,
@@ -467,7 +468,7 @@ async function notifyWaitlistGuestHandler(req, res, next) {
 async function attachWaitlistPreOrderHandler(req, res, next) {
   try {
     const { preOrderItems, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const result = await TableReservationService.attachWaitlistPreOrder({
       waitlistId: req.params.waitlistId,
       preOrderItems,
@@ -485,7 +486,7 @@ async function attachWaitlistPreOrderHandler(req, res, next) {
 
 async function listChannelOrdersHandler(req, res, next) {
   try {
-    const cafeId = (req.query.cafeId || req.auth.primaryCafeId || 'ZC-0001').trim().toUpperCase();
+    const cafeId = await resolveSingleCafeId(req, req.query.cafeId);
     const filter = { organisationId: req.auth.organisationId, cafeId };
     if (req.query.status) filter.status = req.query.status;
     if (req.query.channel) filter.channel = req.query.channel;
@@ -506,7 +507,7 @@ async function listChannelOrdersHandler(req, res, next) {
 async function updateOrderStatusHandler(req, res, next) {
   try {
     const { status, reason, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const updated = await DirectOrderingService.updateOrderStatus({
       orderId: req.params.orderId,
       status,
@@ -528,7 +529,7 @@ async function verifyRiderHandoverHandler(req, res, next) {
   try {
     const { orderId } = req.params;
     const { otp, cafeId } = req.body || {};
-    const targetCafeId = (cafeId || req.auth.primaryCafeId || 'ZC-0001').trim().toUpperCase();
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const cleanOrg = (req.auth.organisationId || 'ZAMORIN').trim().toUpperCase();
 
     if (!orderId) {
@@ -584,7 +585,7 @@ async function verifyRiderHandoverHandler(req, res, next) {
 
 async function getChannelConfigHandler(req, res, next) {
   try {
-    const cafeId = (req.query.cafeId || req.auth.primaryCafeId || 'ZC-0001').trim().toUpperCase();
+    const cafeId = await resolveSingleCafeId(req, req.query.cafeId);
     let config = await OnlineChannelConfig.findOne({
       organisationId: req.auth.organisationId,
       cafeId,
@@ -623,7 +624,7 @@ function channelConfigUpdate(body = {}) {
 
 async function updateChannelConfigHandler(req, res, next) {
   try {
-    const cafeId = (req.body.cafeId || req.auth.primaryCafeId || 'ZC-0001').trim().toUpperCase();
+    const cafeId = await resolveSingleCafeId(req, req.body.cafeId);
     const update = channelConfigUpdate(req.body.config || req.body);
     if (Object.keys(update).length === 0) {
       throw new ApiError(400, 'NOTHING_TO_SAVE', 'No channel settings were sent.');
@@ -645,7 +646,7 @@ async function updateChannelConfigHandler(req, res, next) {
 
 async function listPickupTokensHandler(req, res, next) {
   try {
-    const cafeId = req.query.cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const cafeId = await resolveSingleCafeId(req, req.query.cafeId);
     const tokens = await FrontServiceTools.listPickupTokens({
       cafeId,
       organisationId: req.auth.organisationId,
@@ -660,7 +661,7 @@ async function listPickupTokensHandler(req, res, next) {
 async function createPickupTokenHandler(req, res, next) {
   try {
     const { orderReference, channel, pickupCounter, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const token = await FrontServiceTools.assignPickupToken({
       orderReference,
       channel,
@@ -678,7 +679,7 @@ async function createPickupTokenHandler(req, res, next) {
 async function updatePickupTokenStatusHandler(req, res, next) {
   try {
     const { status, cafeId } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const token = await FrontServiceTools.updatePickupTokenStatus({
       tokenId: req.params.tokenId,
       status,
@@ -711,7 +712,7 @@ async function reconcileAggregatorPayoutsHandler(req, res, next) {
 async function pauseAggregatorStoreHandler(req, res, next) {
   try {
     const { cafeId, provider, durationMinutes, reason } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const result = await AggregatorIntakeService.pauseAggregatorStore({
       organisationId: req.auth.organisationId,
       cafeId: targetCafeId,
@@ -729,7 +730,7 @@ async function pauseAggregatorStoreHandler(req, res, next) {
 async function resumeAggregatorStoreHandler(req, res, next) {
   try {
     const { cafeId, provider } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const result = await AggregatorIntakeService.resumeAggregatorStore({
       organisationId: req.auth.organisationId,
       cafeId: targetCafeId,
@@ -744,7 +745,7 @@ async function resumeAggregatorStoreHandler(req, res, next) {
 
 async function getAggregatorStoreStatusHandler(req, res, next) {
   try {
-    const cafeId = req.query.cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const cafeId = await resolveSingleCafeId(req, req.query.cafeId);
     const result = await AggregatorIntakeService.getAggregatorStoreStatus({
       organisationId: req.auth.organisationId,
       cafeId,
@@ -767,7 +768,7 @@ async function auditAggregatorStatementHandler(req, res, next) {
       agreedTdsRatePercent,
       lineItems,
     } = req.body || {};
-    const targetCafeId = cafeId || req.auth.primaryCafeId || 'ZC-0001';
+    const targetCafeId = await resolveSingleCafeId(req, cafeId);
     const result = await AggregatorPayoutReconciliationService.reconcilePayoutStatement({
       organisationId: req.auth.organisationId,
       cafeId: targetCafeId,
@@ -820,7 +821,7 @@ async function publicCreateChallengeHandler(req, res, next) {
     const { phone, cafeId, organisationId = 'ORG-ZAMORIN' } = req.body || {};
     const challenge = await QrOrderingService.createVerificationChallenge({
       phone,
-      cafeId: cafeId || 'ZC-0001',
+      cafeId: await resolveSingleCafeId(req, cafeId),
       organisationId,
     });
     return res.status(200).json({ success: true, data: challenge });
@@ -1020,7 +1021,7 @@ async function publicPartnerDiningWebhookHandler(req, res, next) {
     const result = await ExternalDiningSyncService.ingestPartnerReservation({
       partner,
       externalReservationId: req.body?.reservationId || req.body?.externalReservationId || `RES-${Date.now()}`,
-      cafeId: req.body?.cafeId || req.query.cafeId || 'ZC-0001',
+      cafeId: await resolveSingleCafeId(req, req.body?.cafeId || req.query.cafeId),
       organisationId: req.body?.organisationId || req.query.organisationId || 'ORG-ZAMORIN',
       guestName: req.body?.guestName || req.body?.customerName || 'Partner Guest',
       guestPhone: req.body?.guestPhone || req.body?.customerPhone || '9999999999',
@@ -1104,7 +1105,7 @@ async function dispatch3plRiderHandler(req, res, next) {
     } = req.body || {};
     const result = await ThirdPartyLogisticsService.dispatchRider({
       orderId,
-      cafeId: cafeId || req.auth?.primaryCafeId || 'ZC-0001',
+      cafeId: await resolveSingleCafeId(req, cafeId),
       organisationId: req.auth?.organisationId || 'ORG-ZAMORIN',
       customerName,
       customerPhone,
@@ -1188,7 +1189,7 @@ async function signZatcaInvoiceHandler(req, res, next) {
 async function calculateDeliveryFeeHandler(req, res, next) {
   try {
     const { cafeId, localityZone, distanceKm } = req.body || {};
-    const normCafeId = (cafeId || req.auth?.primaryCafeId || 'ZC-0001').trim().toUpperCase();
+    const normCafeId = await resolveSingleCafeId(req, cafeId);
     const config = await OnlineChannelConfig.findOne({
       organisationId: req.auth?.organisationId || 'ORG-ZAMORIN',
       cafeId: normCafeId,
@@ -1226,7 +1227,7 @@ async function calculateDeliveryFeeHandler(req, res, next) {
 // ── Benchmark A051: Multi-Brand Virtual Storefront Display Ranking ──
 async function getBrandRankingHandler(req, res, next) {
   try {
-    const cafeId = (req.query.cafeId || req.auth?.primaryCafeId || 'ZC-0001').trim().toUpperCase();
+    const cafeId = await resolveSingleCafeId(req, req.query.cafeId);
     const config = await OnlineChannelConfig.findOne({
       organisationId: req.auth?.organisationId || 'ORG-ZAMORIN',
       cafeId,
@@ -1242,7 +1243,7 @@ async function getBrandRankingHandler(req, res, next) {
 
 async function updateBrandRankingHandler(req, res, next) {
   try {
-    const cafeId = (req.body.cafeId || req.auth?.primaryCafeId || 'ZC-0001').trim().toUpperCase();
+    const cafeId = await resolveSingleCafeId(req, req.body.cafeId);
     const { rankings = [] } = req.body;
 
     const config = await OnlineChannelConfig.findOneAndUpdate(
@@ -1360,7 +1361,7 @@ async function requestBillHandler(req, res, next) {
   try {
     const tableIdentifier = String(req.params.tableId || req.body?.tableId || '').trim();
     const tableNumber = String(req.body?.tableNumber || tableIdentifier).trim().toUpperCase();
-    const cafeId = String(req.body?.cafeId || req.auth?.primaryCafeId || 'ZC-0001').trim().toUpperCase();
+    const cafeId = await resolveSingleCafeId(req, req.body?.cafeId);
     const organisationId = req.auth?.organisationId;
 
     if (!tableNumber) {

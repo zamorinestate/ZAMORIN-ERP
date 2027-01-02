@@ -30,13 +30,18 @@ const {
   recordCashEvent,
   closeRegisterSession,
   getRegisterSession,
+  listRegisterSessions,
+  discardHeldBill,
   splitBill,
 } = require('../controllers/billController');
+
+const { denyRoles } = require('../middleware/authorize');
 
 const router = express.Router();
 
 router.use(authenticate);
 router.use(attachDeviceContext);
+router.use(denyRoles('STAFF', 'VENDOR'));
 
 // Strict Four-Persona Topology Enforcement: Staff and Owner denied POS operational mutations
 router.use((request, response, next) => {
@@ -76,8 +81,10 @@ router.get('/history/calendar', getSalesCalendar);
 // Open Tickets & Holds
 router.get('/tickets/open', listOpenTickets);
 router.post('/tickets/hold', holdBill);
+router.post('/tickets/:billId/discard', discardHeldBill);
 
 // Register Session & Cash Drawer
+router.get('/register/sessions', listRegisterSessions);
 router.get('/register/session/current', getRegisterSession);
 router.post('/register/session/open', openRegisterSession);
 router.post('/register/session/event', recordCashEvent);

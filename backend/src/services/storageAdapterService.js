@@ -3,13 +3,13 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const { documentStorageAdapter } = require('./documentStorageAdapter');
 
 /**
  * Enterprise Pluggable Object Storage Abstraction
  * 
  * Supports:
- * - Cloudinary Object Storage
- * - S3 / MinIO Compatible Cloud Storage
+ * - The durable document store (GridFS or S3, see documentStorageAdapter)
  * - Local File System Adapter (Dev / Single-instance test only)
  * - Zero shared-disk dependency when running multi-instance clusters
  * - Strict Cluster Governance: Local disk is forbidden in production clustered mode
@@ -60,13 +60,7 @@ class StorageAdapterService {
 
     const fileKey = `${organisationId.toLowerCase()}/${fileType.toLowerCase()}/${Date.now()}_${crypto.randomBytes(6).toString('hex')}_${fileName}`;
 
-    if (this.driver === 'cloudinary') {
-      return this._uploadCloudinary(fileKey, buffer, mimeType);
-    }
-
-    if (this.driver === 's3') {
-      return this._uploadS3(fileKey, buffer, mimeType);
-    }
+    if (this.usesDurableStore()) return this._uploadDurable(fileKey, buffer, mimeType, organisationId);
 
     return this._uploadLocal(fileKey, buffer);
   }
@@ -88,37 +82,51 @@ class StorageAdapterService {
     };
   }
 
-  async _uploadCloudinary(fileKey, buffer, mimeType) {
-    // Cloudinary adapter simulation/integration
+  /**
+   * Files must outlive a restart, so anything but a development machine writes to the
+   * same database file store as the other company documents.
+   */
+  usesDurableStore() {
+    return this.driver !== 'local' || process.env.NODE_ENV === 'production';
+  }
+
+  async _uploadDurable(fileKey, buffer, mimeType, organisationId) {
+    const stored = await documentStorageAdapter.put({
+      buffer,
+      storageKey: fileKey,
+      mimeType,
+      sizeBytes: buffer.length,
+      organisationId,
+    });
     return {
-      storageDriver: 'cloudinary',
-      fileKey,
-      url: `https://res.cloudinary.com/zamorin-cloud/raw/upload/${fileKey}`,
+      storageDriver: stored.storageDriver,
+      fileKey: stored.storageKey,
+      url: `/api/v1/files/${stored.storageKey}`,
       isExternalShared: true,
       sizeBytes: buffer.length,
     };
   }
 
-  async _uploadS3(fileKey, buffer, mimeType) {
-    return {
-      storageDriver: 's3',
-      fileKey,
-      url: `https://s3.zamorin.internal/${fileKey}`,
-      isExternalShared: true,
-      sizeBytes: buffer.length,
-    };
-  }
-
+  /** The file's bytes, or null when it is not in storage. */
   async readObjectBuffer({ fileKey }) {
-    if (this.driver === 'local') {
-      const fullPath = path.join(this.localStorageRoot, fileKey);
-      if (fs.existsSync(fullPath)) {
-        this.metrics.totalDownloads++;
-        return fs.readFileSync(fullPath);
-      }
-      return null;
+    if (!fileKey) return null;
+    if (this.usesDurableStore()) {
+      if (!(await documentStorageAdapter.exists({ storageKey: fileKey }))) return null;
+      const chunks = [];
+      for await (const chunk of await documentStorageAdapter.getStream({ storageKey: fileKey })) chunks.push(chunk);
+      this.metrics.totalDownloads++;
+      return Buffer.concat(chunks);
     }
-    return null;
+    const fullPath = path.join(this.localStorageRoot, fileKey);
+    if (!fs.existsSync(fullPath)) return null;
+    this.metrics.totalDownloads++;
+    return fs.readFileSync(fullPath);
+  }
+
+  async deleteObject({ fileKey }) {
+    if (!fileKey) return;
+    if (this.usesDurableStore()) await documentStorageAdapter.delete({ storageKey: fileKey });
+    else fs.rmSync(path.join(this.localStorageRoot, fileKey), { force: true });
   }
 
   getStorageArchitecture() {

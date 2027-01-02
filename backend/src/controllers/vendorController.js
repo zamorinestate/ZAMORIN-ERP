@@ -456,6 +456,10 @@ const updateVendor = asyncHandler(async (request, response) => {
     'notes', 'approvedCafeIds', 'fssaiLicense',
   ];
 
+  if (request.body.category !== undefined && !VENDOR_CATEGORIES.includes(String(request.body.category).toUpperCase())) {
+    throw new ApiError(400, 'VALIDATION_ERROR', `Invalid category. Must be one of: ${VENDOR_CATEGORIES.join(', ')}`);
+  }
+
   for (const field of allowedFields) {
     if (request.body[field] !== undefined) {
       vendor[field] = request.body[field];

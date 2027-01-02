@@ -30,6 +30,8 @@ let replica;
 test.before(async () => {
   replica = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   await mongoose.connect(replica.getUri());
+  // Payments run in transactions, which fail while tables and indexes are still being made.
+  await Promise.all(Object.values(mongoose.models).map((model) => model.init()));
   // Raw rows: these tests are about the sums, not about how a bill is made.
   const bill = (billId, businessDate, totalPaisa, taxPaisa, more = {}) => ({
     organisationId: ORG, cafeId: 'C1', billId, invoiceNumber: billId, saleAttemptId: billId, correlationId: billId, businessDate,

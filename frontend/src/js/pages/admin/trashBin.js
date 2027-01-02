@@ -69,7 +69,6 @@ export function renderTrashBin() {
             <h1 class="page-title" style="font-size:26px; font-weight:700; color:var(--ink); margin:0;">
               Trash Bin, Recovery &amp; Data Disposition
             </h1>
-            <span class="z-badge" style="background:rgba(180,83,9,0.12); color:#b45309; font-weight:600; font-size:12px; padding:4px 10px; border-radius:12px;">SCR-028 TRASH</span>
           </div>
           <p class="page-subtitle" style="font-size:14px; color:var(--muted); margin:4px 0 0 0;">
             Administration → Data Management · Governed recovery, retention holds &amp; multi-store purge

@@ -1,24 +1,14 @@
-// =============================================================================
-// PAGE: Sales & Cash Book — Comprehensive Enterprise Cash Management
-// Roles: PRIMARY_MASTER (full control, all cafes), NORMAL_MASTER (full control),
-//        OWNER (read-only, assigned cafes), CAFE_ADMIN (own cafe, session mgmt)
-//
-// Sections & Workspaces:
-//   1. Session Identification, Till Control & Multi-Café Bar
-//   2. Session Financial KPI Strip & Multi-Tender Summary
-//   3. Tab 1: Cash Ledger & Transactions (Filtered, Paginated, Audited)
-//   4. Tab 2: Drawer Count & Reconciliation (Denomination Drawer, Variance Analysis)
-//   5. Tab 3: Cash Movements & Safe Drops (Petty Cash, Vault Drops, Float Top-ups)
-//   6. Tab 4: Tender & Multi-Payment Breakdown (Cash, UPI, Card, Aggregators)
-//   7. Tab 5: EOD Closing & Sign-off Checklist (7-Step Audit Closure)
-//   8. Tab 6: Session History & Audit Trail (Past Sessions, Variances, Logs)
-//   9. Full Workflow Modals: Open Session, Close Session, Record Movement, Reverse
-// =============================================================================
+// PAGE: Sales & Cash Book
+// Master and café admin: open the till, record cash in and out, move cash to the
+// safe or the bank, count the drawer and close the till. Owner: read only.
+// The till itself (RegisterSession on the server) is the one source for float,
+// sales, movements and expected cash. This page never works them out on its own.
 
 import { exportDomTable } from "../../utils/exportFile.js";
 import { showToast, skeleton } from "../../components.js";
 import { apiGet, apiPost } from "../../apiClient.js";
 import { state } from "../../state.js";
+import { escapeHtml } from "../../utils/html.js";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 const DENOMS = [2000, 500, 200, 100, 50, 20, 10, 5, 2, 1];
@@ -30,25 +20,25 @@ const TX_TYPES = [
   { value: "CASH_TRANSFER_IN",  label: "Cash Transfer (In)",     dir: "IN" },
   { value: "CASH_OUT",          label: "Cash Out (General)",      dir: "OUT" },
   { value: "PAID_OUT",          label: "Paid Out / Petty Expense",dir: "OUT" },
-  { value: "BANK_DEPOSIT",      label: "Safe / Bank Deposit",    dir: "OUT" },
+  { value: "BANK_DEPOSIT",      label: "Bank Deposit",           dir: "OUT" },
   { value: "CASH_TRANSFER_OUT", label: "Cash Transfer (Out)",    dir: "OUT" },
-  { value: "CLOSING_ADJUSTMENT",label: "Closing Variance Adj.",  dir: "BOTH" },
+  { value: "CLOSING_ADJUSTMENT",label: "Closing Adjustment",  dir: "BOTH" },
 ];
 
 const CATEGORIES = [
-  "SALES_COLLECTION",
   "OPENING_FLOAT",
   "SAFE_DROP",
   "BANK_DEPOSIT",
+  "PETTY_CASH_EXPENSE",
   "MILK_PURCHASE",
   "ICE_PURCHASE",
   "VEGETABLES_LOCAL",
-  "PETTY_CASH_EXPENSE",
   "FLOAT_TOPUP",
   "STAFF_ADVANCE",
   "DRAWER_DISCREPANCY",
   "CUSTOMER_REFUND",
   "OTHER_EXPENSE",
+  "SALES_COLLECTION",
 ];
 
 const PAYMENT_METHODS = ["CASH", "UPI", "CARD", "BANK_TRANSFER", "WALLET", "CREDIT"];
@@ -58,10 +48,8 @@ let _root = null;
 let _activeTab = "ledger"; // 'ledger' | 'drawer' | 'movements' | 'tender' | 'eod' | 'history'
 let _denomCounts = { 2000: 0, 500: 0, 200: 0, 100: 0, 50: 0, 20: 0, 10: 0, 5: 0, 2: 0, 1: 0 };
 let _transactions = [];
-let _summary = null;
 let _selectedCafe = "";
 let _selectedDate = "";
-let _selectedShift = "MORNING";
 let _searchFilter = "";
 let _typeFilter = "ALL";
 let _directionFilter = "ALL";
@@ -69,36 +57,70 @@ let _page = 1;
 let _totalPages = 1;
 let _loading = false;
 
-// Initial session state — overridden by API data on load
-let _sessionInfo = {
-  sessionId: "", // populated from API on session load
-  status: "NOT_STARTED", // 'ACTIVE' | 'COUNTING' | 'CLOSED' | 'NOT_STARTED'
-  shift: "",
-  registerId: "",
-  posTerminal: "",
-  cashierName: "", // populated from state.user on render
-  openingFloat: 0,
-  openedAt: null,
-  cashSales: 0,
-  cardSales: 0,
-  upiSales: 0,
-  aggregatorSales: 0,
-  totalPaidIn: 0,
-  totalPaidOut: 0,
-  totalSafeDrops: 0,
-  lastSync: "—",
-};
+let _sessions = [];        // tills of the selected day, plus any still open
+let _history = [];         // recent tills of this café
+let _custody = null;       // cash in the till, in the safe and on the way to the bank
+let _openTickets = null;   // unfinished bills; null when not known
+let _loadError = "";
+let _closing = { card: false, signOff: false, note: "" };
 
-// Checklist state for EOD closing
-let _checklist = {
-  openOrdersCleared: true,
-  kotReconciled: true,
-  physicalCountDone: false,
-  safeDropCompleted: false,
-  digitalSettlementVerified: true,
-  varianceApproved: false,
-  managerSignOff: false,
+const EMPTY_TILL = {
+  sessionId: "", status: "NOT_STARTED", registerId: "", cashierName: "", businessDate: "",
+  openingFloat: 0, cashSales: 0, upiSales: 0, cardSales: 0, otherSales: 0, totalSales: 0,
+  totalPaidIn: 0, totalPaidOut: 0, totalSafeDrops: 0, totalBankDeposits: 0, expectedCash: 0, countedCash: null, variance: null,
 };
+let _sessionInfo = { ...EMPTY_TILL };
+
+/** Turns a till record from the server into the figures this page shows, in rupees. */
+function describeTill(session) {
+  if (!session) return { ...EMPTY_TILL };
+  const sumOf = (...types) => (session.cashEvents || [])
+    .filter((e) => types.includes(e.eventType))
+    .filter((e) => e.eventType !== "BANK_DEPOSIT" || e.sourceCustody === "REGISTER")
+    .reduce((sum, e) => sum + (Number(e.amountPaisa) || 0), 0) / 100;
+  const rupees = (paisa) => (Number(paisa) || 0) / 100;
+  const cashSales = sumOf("CASH_SALE");
+  const upiSales = rupees(session.totalUpiSalesPaisa);
+  const cardSales = rupees(session.totalCardSalesPaisa);
+  const totalSales = rupees(session.totalSalesPaisa);
+  return {
+    sessionId: session.registerSessionId,
+    status: session.status,
+    registerId: session.registerId || "",
+    cashierName: session.cashierName || session.cashierUserId || "",
+    businessDate: session.businessDate || "",
+    openingFloat: rupees(session.openingFloatPaisa),
+    cashSales, upiSales, cardSales, totalSales,
+    otherSales: Math.max(0, totalSales - cashSales - upiSales - cardSales),
+    totalPaidIn: sumOf("CASH_IN", "RECEIVABLE_COLLECTION", "ADVANCE_DEPOSIT"),
+    totalPaidOut: sumOf("CASH_OUT", "CASH_REFUND", "ADVANCE_REFUND"),
+    totalSafeDrops: sumOf("SAFE_DROP"),
+    totalBankDeposits: sumOf("BANK_DEPOSIT"),
+    expectedCash: rupees(session.expectedCashPaisa),
+    countedCash: session.countedCashPaisa == null ? null : rupees(session.countedCashPaisa),
+    variance: session.status === "CLOSED" ? rupees(session.cashVariancePaisa) : null,
+  };
+}
+
+const TILL_STATUS = { OPEN: "TILL OPEN", CLOSED: "TILL CLOSED", NOT_STARTED: "TILL NOT OPENED" };
+function tillIsOpen() { return _sessionInfo.status === "OPEN"; }
+function words(value) { return String(value || "").replaceAll("_", " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()); }
+function typeLabel(value) { return TX_TYPES.find((t) => t.value === value)?.label || words(value); }
+
+// A half-finished count survives a page change or a refresh on this computer.
+function countKey() { return `zamorin_till_count_${_sessionInfo.sessionId}`; }
+function saveCount() {
+  if (!tillIsOpen()) return;
+  try { localStorage.setItem(countKey(), JSON.stringify(_denomCounts)); } catch { /* storage is full or off */ }
+}
+function restoreCount() {
+  DENOMS.forEach((d) => { _denomCounts[d] = 0; });
+  if (!tillIsOpen()) return;
+  try { Object.assign(_denomCounts, JSON.parse(localStorage.getItem(countKey()) || "{}")); } catch { /* nothing saved */ }
+}
+function forgetCount() {
+  try { localStorage.removeItem(countKey()); } catch { /* nothing saved */ }
+}
 
 // ─── Formatting Helpers ───────────────────────────────────────────────────────
 function fmtInr(amount) {
@@ -170,11 +192,7 @@ function countTotal() {
 }
 
 function calculateExpectedCash() {
-  if (_summary && _summary.totals) {
-    return Number(_summary.totals.netCashFlow || 0);
-  }
-  // Fallback formula: Opening float + Cash sales + Paid in - Paid out - Safe drops
-  return (_sessionInfo.openingFloat + _sessionInfo.cashSales + _sessionInfo.totalPaidIn) - (_sessionInfo.totalPaidOut + _sessionInfo.totalSafeDrops);
+  return _sessionInfo.expectedCash;
 }
 
 function calculateVariance() {
@@ -192,11 +210,11 @@ function statusBadge(status) {
     POSTED:   "z-pill-mint",
     REVERSED: "z-pill-coral",
     PENDING:  "z-pill-amber",
-    ACTIVE:   "z-pill-info",
+    OPEN:     "z-pill-mint",
     CLOSED:   "z-pill-dark",
   };
   const cls = map[status] || "z-pill-dark";
-  return `<span class="z-pill ${cls}" style="font-size:10.5px;">${status || "POSTED"}</span>`;
+  return `<span class="z-pill ${cls}" style="font-size:10.5px;">${words(status || "POSTED")}</span>`;
 }
 
 // ─── Main Render Shell ────────────────────────────────────────────────────────
@@ -210,11 +228,6 @@ export function renderCashBook() {
     .map(c => `<option value="${c.cafeId}" ${_selectedCafe === c.cafeId ? "selected" : ""}>${c.name || c.cafeId} (${c.cafeId})</option>`)
     .join("");
 
-  const roleLabel = isMaster()
-    ? "Primary Master · Enterprise Cash Governance"
-    : isOwner() ? "Owner View · Executive Cash & Drawer Audit"
-    : "Café Operations · Till Drawer & Cash Book Control";
-
   return `
     <div class="page-enter" style="max-width:1400px; margin:0 auto; padding-bottom:60px;">
       
@@ -223,33 +236,31 @@ export function renderCashBook() {
         <div>
           <div style="display:flex; align-items:center; gap:10px; margin-bottom:4px; flex-wrap:wrap;">
             <h1 class="page-title" style="font-size:24px; font-weight:800; margin:0; color:var(--ink); letter-spacing:-0.3px;">Sales &amp; Cash Book</h1>
-            <span class="z-pill z-pill-gold" style="font-size:10px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;">FIN-SCB-001</span>
-            <span class="z-pill z-pill-mint" style="font-size:10px; font-weight:700;">TILL &amp; DRAWER RECONCILIATION</span>
           </div>
           <p style="font-size:13px; color:var(--muted); margin:0;">
-            ${roleLabel} · Real-time Cash Control, Denomination Counting, Petty Cash &amp; Shift Audits
+            Open the till, record cash in and out, move cash to the safe or bank, and close the day.
           </p>
         </div>
 
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           ${canWrite() ? `
-            <button class="z-btn z-btn-secondary z-btn-sm" id="btn-open-session" type="button" style="font-weight:600;">
-              Start Session
-            </button>
+            ${tillIsOpen() ? "" : `<button class="z-btn z-btn-primary z-btn-sm" id="btn-open-session" type="button" style="font-weight:600;">
+              Open Till
+            </button>`}
             <button class="z-btn z-btn-secondary z-btn-sm" id="btn-quick-entry" type="button" style="font-weight:600;">
               Record Movement
             </button>
             <button class="z-btn z-btn-secondary z-btn-sm" id="btn-safe-drop" type="button" style="font-weight:600;">
               Safe Drop
             </button>
-            <button class="z-btn z-btn-primary z-btn-sm" id="btn-close-session" type="button" style="font-weight:700;">
+            <button class="z-btn z-btn-primary z-btn-sm" id="btn-close-session" type="button" style="font-weight:700;" ${tillIsOpen() ? "" : "disabled"}>
               Close Till &amp; Reconcile
             </button>
           ` : `
-            <span class="z-pill z-pill-info" style="font-size:11px;">READ-ONLY AUDIT MODE</span>
+            <span class="z-pill z-pill-info" style="font-size:11px;">READ ONLY</span>
           `}
           <button class="z-btn z-btn-ghost z-btn-sm" id="btn-export-eod" type="button">
-            Export EOD
+            Print
           </button>
           <button class="z-btn z-btn-ghost z-btn-sm" id="btn-refresh" type="button">
             ↻ Refresh
@@ -257,11 +268,13 @@ export function renderCashBook() {
         </div>
       </div>
 
+      ${_loadError ? `<div role="alert" class="z-card" style="padding:12px 16px; margin-bottom:18px; color:var(--danger);">${escapeHtml(_loadError)}</div>` : ""}
+
       <!-- ── 2. Session Context & Scope Bar ────────────────────────────────── -->
       <div class="z-card" style="padding:14px 18px; margin-bottom:18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:14px; background:var(--surface);">
         <div style="display:flex; align-items:center; gap:14px; flex-wrap:wrap;">
           <div style="display:flex; align-items:center; gap:6px;">
-            <label style="font-size:12px; color:var(--muted); font-weight:700; text-transform:uppercase; letter-spacing:0.4px;">Café Scope:</label>
+            <label style="font-size:12px; color:var(--muted); font-weight:700; text-transform:uppercase; letter-spacing:0.4px;">Café:</label>
             <select id="scb-cafe-select" class="z-input z-select select-sm" style="font-size:12.5px; font-weight:600; min-width:200px;">
               ${cafeOptions}
             </select>
@@ -272,26 +285,14 @@ export function renderCashBook() {
             <input type="date" id="scb-date-input" class="z-input input-sm" value="${_selectedDate}" style="font-size:12.5px; padding:4px 10px;" />
           </div>
 
-          <div style="display:flex; align-items:center; gap:6px;">
-            <label style="font-size:12px; color:var(--muted); font-weight:700; text-transform:uppercase; letter-spacing:0.4px;">Shift:</label>
-            <select id="scb-shift-select" class="z-input z-select select-sm" style="font-size:12px;">
-              <option value="MORNING" ${_selectedShift === "MORNING" ? "selected" : ""}>Morning Shift (07:00 - 15:30)</option>
-              <option value="EVENING" ${_selectedShift === "EVENING" ? "selected" : ""}>Evening Shift (15:30 - 23:30)</option>
-              <option value="FULL_DAY" ${_selectedShift === "FULL_DAY" ? "selected" : ""}>Full Business Day</option>
-            </select>
-          </div>
-
-          <button class="z-btn z-btn-secondary z-btn-sm" id="btn-apply-filters" type="button" style="font-weight:600;">
-            Apply
-          </button>
         </div>
 
         <!-- Session Status Pill & Cashier Info -->
         <div style="display:flex; align-items:center; gap:10px; font-size:12px; flex-wrap:wrap;">
-          <span style="color:var(--muted);">Till: <strong style="color:var(--ink);">${_sessionInfo.registerId || '—'}</strong></span>
-          <span style="color:var(--muted);">Cashier: <strong style="color:var(--ink);">${_sessionInfo.cashierName || state.user?.name || state.user?.userId || '—'}</strong></span>
-          <span class="z-pill ${_sessionInfo.status === "ACTIVE" ? "z-pill-mint" : "z-pill-dark"}" style="font-size:11px; font-weight:700;">
-            ● ${_sessionInfo.status || 'NOT_STARTED'}
+          <span style="color:var(--muted);">Till: <strong style="color:var(--ink);">${escapeHtml(_sessionInfo.registerId || '—')}</strong></span>
+          <span style="color:var(--muted);">Cashier: <strong style="color:var(--ink);">${escapeHtml(_sessionInfo.cashierName || '—')}</strong></span>
+          <span class="z-pill ${tillIsOpen() ? "z-pill-mint" : "z-pill-dark"}" style="font-size:11px; font-weight:700;">
+            ● ${TILL_STATUS[_sessionInfo.status]}${tillIsOpen() && _sessionInfo.businessDate !== getIstDate() ? ` SINCE ${fmtDate(_sessionInfo.businessDate).toUpperCase()}` : ''}
           </span>
         </div>
       </div>
@@ -310,7 +311,7 @@ export function renderCashBook() {
         <div class="z-card" style="padding:14px 16px; background:var(--surface);">
           <div style="font-size:11px; font-weight:700; color:var(--success); text-transform:uppercase; letter-spacing:0.4px;">Cash In / Sales (+)</div>
           <div style="font-size:22px; font-weight:800; color:var(--success); margin:4px 0;" id="kpi-cashin">
-            ${_summary ? fmtInr(_summary.totals?.cashIn) : fmtInr(_sessionInfo.cashSales)}
+            ${fmtInr(_sessionInfo.cashSales + _sessionInfo.totalPaidIn)}
           </div>
           <div style="font-size:11px; color:var(--muted);">Total cash received</div>
         </div>
@@ -318,9 +319,9 @@ export function renderCashBook() {
         <div class="z-card" style="padding:14px 16px; background:var(--surface);">
           <div style="font-size:11px; font-weight:700; color:var(--danger); text-transform:uppercase; letter-spacing:0.4px;">Cash Out / Paid (-)</div>
           <div style="font-size:22px; font-weight:800; color:var(--danger); margin:4px 0;" id="kpi-cashout">
-            ${_summary ? fmtInr(_summary.totals?.cashOut) : fmtInr(_sessionInfo.totalPaidOut)}
+            ${fmtInr(_sessionInfo.totalPaidOut)}
           </div>
-          <div style="font-size:11px; color:var(--muted);">Petty cash &amp; disbursements</div>
+          <div style="font-size:11px; color:var(--muted);">Petty cash, expenses and refunds</div>
         </div>
 
         <div class="z-card" style="padding:14px 16px; background:var(--surface);">
@@ -328,7 +329,7 @@ export function renderCashBook() {
           <div style="font-size:22px; font-weight:800; color:var(--warning); margin:4px 0;" id="kpi-safedrop">
             ${fmtInr(_sessionInfo.totalSafeDrops)}
           </div>
-          <div style="font-size:11px; color:var(--muted);">Transferred to vault</div>
+          <div style="font-size:11px; color:var(--muted);">In the safe now: ${fmtInr((_custody?.safePaisa || 0) / 100)}</div>
         </div>
 
         <div class="z-card" style="padding:14px 16px; background:var(--surface-sunken); border:2px solid var(--line-strong);">
@@ -336,7 +337,7 @@ export function renderCashBook() {
           <div style="font-size:22px; font-weight:800; color:var(--ink); margin:4px 0;" id="kpi-expected">
             ${fmtInr(calculateExpectedCash())}
           </div>
-          <div style="font-size:11px; color:var(--muted);">Calculated book balance</div>
+          <div style="font-size:11px; color:var(--muted);">Float plus cash in, less cash out</div>
         </div>
 
         <div class="z-card" style="padding:14px 16px; background:var(--surface);">
@@ -354,16 +355,16 @@ export function renderCashBook() {
       <!-- ── 4. Multi-Tender Payment Strip ──────────────────────────────────── -->
       <div class="z-card" style="padding:10px 16px; margin-bottom:18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:var(--surface-sunken); font-size:12px;">
         <div style="display:flex; gap:16px; align-items:center; flex-wrap:wrap;">
-          <span style="font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.4px;">Tender Summary:</span>
+          <span style="font-weight:700; color:var(--muted); text-transform:uppercase; letter-spacing:0.4px;">Payments:</span>
           <span>Cash: <strong style="color:var(--ink);">${fmtInr(_sessionInfo.cashSales)}</strong></span>
           <span>UPI / QR: <strong style="color:var(--ink);">${fmtInr(_sessionInfo.upiSales)}</strong></span>
           <span>Card (EDC): <strong style="color:var(--ink);">${fmtInr(_sessionInfo.cardSales)}</strong></span>
-          <span>Aggregators: <strong style="color:var(--ink);">${fmtInr(_sessionInfo.aggregatorSales)}</strong></span>
+          <span>Other: <strong style="color:var(--ink);">${fmtInr(_sessionInfo.otherSales)}</strong></span>
         </div>
         <div>
-          <span style="color:var(--muted);">Total Gross Revenue:</span>
+          <span style="color:var(--muted);">Total sales on this till:</span>
           <strong style="color:var(--success); font-size:13.5px; margin-left:4px;">
-            ${fmtInr(_sessionInfo.cashSales + _sessionInfo.upiSales + _sessionInfo.cardSales + _sessionInfo.aggregatorSales)}
+            ${fmtInr(_sessionInfo.totalSales)}
           </strong>
         </div>
       </div>
@@ -380,13 +381,13 @@ export function renderCashBook() {
           Cash Movements &amp; Safe Drops
         </button>
         <button class="subnav-btn ${_activeTab === "tender" ? "active" : ""}" data-scb-tab="tender">
-          Multi-Tender Breakdown
+          Payment Breakdown
         </button>
         <button class="subnav-btn ${_activeTab === "eod" ? "active" : ""}" data-scb-tab="eod">
-          EOD Closing Checklist
+          Close the Till
         </button>
         <button class="subnav-btn ${_activeTab === "history" ? "active" : ""}" data-scb-tab="history">
-          Session History &amp; Audit
+          Past Tills
         </button>
       </div>
 
@@ -425,19 +426,19 @@ function renderActiveTab() {
 // ─── Tab 1: Cash Ledger Entries ──────────────────────────────────────────────
 function renderLedgerTab() {
   return `
-    <div style="display:grid; grid-template-columns: 1fr 340px; gap:16px; align-items:start;">
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap:16px; align-items:start;">
       
       <!-- Left: Full Transaction Ledger Table -->
       <div class="z-card" style="padding:16px 18px; background:var(--surface);">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
           <div>
             <h3 style="font-size:15px; font-weight:700; margin:0; color:var(--ink);">Daily Cash Ledger</h3>
-            <div style="font-size:12px; color:var(--muted); margin-top:2px;">All recorded cash inflows, disbursements and adjustments for today.</div>
+            <div style="font-size:12px; color:var(--muted); margin-top:2px;">All cash in and out on the chosen day.</div>
           </div>
 
           <!-- Filters -->
           <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
-            <input type="text" id="tx-search-input" class="z-input input-sm" placeholder="Search reference, voucher, note..." value="${_searchFilter}" style="font-size:12px; width:180px;" />
+            <input type="text" id="tx-search-input" class="z-input input-sm" placeholder="Search reference, voucher, note..." value="${escapeHtml(_searchFilter)}" style="font-size:12px; width:180px;" />
             
             <select id="tx-type-filter" class="z-input z-select select-sm" style="font-size:12px;">
               <option value="ALL" ${_typeFilter === "ALL" ? "selected" : ""}>All Types</option>
@@ -495,14 +496,14 @@ function renderLedgerTab() {
             <div>
               <label style="font-size:11.5px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Transaction Type</label>
               <select id="qe-type" class="z-input z-select select-sm" style="width:100%;">
-                ${TX_TYPES.filter(t => t.value !== "OPENING_BALANCE").map(t => `<option value="${t.value}">${t.label} (${t.dir})</option>`).join("")}
+                ${TX_TYPES.filter(t => !["OPENING_BALANCE", "BANK_DEPOSIT", "CLOSING_ADJUSTMENT"].includes(t.value)).map(t => `<option value="${t.value}">${t.label}</option>`).join("")}
               </select>
             </div>
 
             <div>
               <label style="font-size:11.5px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Category / Purpose</label>
               <select id="qe-category" class="z-input z-select select-sm" style="width:100%;">
-                ${CATEGORIES.map(c => `<option value="${c}">${c.replaceAll("_", " ")}</option>`).join("")}
+                ${CATEGORIES.filter(c => !["OPENING_FLOAT", "SAFE_DROP", "BANK_DEPOSIT"].includes(c)).map(c => `<option value="${c}">${words(c)}</option>`).join("")}
               </select>
             </div>
 
@@ -514,7 +515,7 @@ function renderLedgerTab() {
             <div>
               <label style="font-size:11.5px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Payment Method</label>
               <select id="qe-method" class="z-input z-select select-sm" style="width:100%;">
-                ${PAYMENT_METHODS.map(m => `<option value="${m}">${m}</option>`).join("")}
+                ${PAYMENT_METHODS.map(m => `<option value="${m}">${m === "UPI" ? m : words(m)}</option>`).join("")}
               </select>
             </div>
 
@@ -528,7 +529,7 @@ function renderLedgerTab() {
                 + Record Transaction
               </button>
             ` : `
-              <div style="font-size:11px; color:var(--muted); text-align:center; padding:8px;">Read-only mode active.</div>
+              <div style="font-size:11px; color:var(--muted); text-align:center; padding:8px;">Only a master or café admin can record cash.</div>
             `}
           </form>
         </div>
@@ -537,7 +538,7 @@ function renderLedgerTab() {
         <div class="z-card" style="padding:14px 16px; background:var(--surface-sunken);">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
             <span style="font-size:12.5px; font-weight:700; color:var(--ink);">Till Drawer Total</span>
-            <span class="z-pill z-pill-gold" style="font-size:10px;">DENOMINATIONS</span>
+            
           </div>
           <div style="font-size:20px; font-weight:800; color:var(--ink);">${fmtInr(countTotal())}</div>
           <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">
@@ -562,7 +563,7 @@ function renderDrawerTab() {
   const isBalanced = variance === 0;
 
   return `
-    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:18px; align-items:start;">
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 320px), 1fr)); gap:18px; align-items:start;">
       
       <!-- Left: Interactive Denomination Counting Grid -->
       <div class="z-card" style="padding:18px 20px; background:var(--surface);">
@@ -581,8 +582,8 @@ function renderDrawerTab() {
             return `
               <div style="padding:8px 12px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); display:flex; justify-content:space-between; align-items:center;">
                 <div>
-                  <div style="font-size:13px; font-weight:700; color:var(--ink);">₹${d} Note</div>
-                  <div style="font-size:11px; color:var(--muted);">= ${fmtInr(subtotal)}</div>
+                  <div style="font-size:13px; font-weight:700; color:var(--ink);">₹${d}</div>
+                  <div style="font-size:11px; color:var(--muted);" data-subtotal>= ${fmtInr(subtotal)}</div>
                 </div>
                 <input 
                   type="number" 
@@ -636,53 +637,57 @@ function renderDrawerTab() {
               <strong style="color:var(--warning);">${fmtInr(_sessionInfo.totalSafeDrops)}</strong>
             </div>
 
+            ${_sessionInfo.totalBankDeposits ? `<div style="display:flex; justify-content:space-between; padding-bottom:8px; border-bottom:1px solid var(--line);">
+              <span style="color:var(--muted);">Banked from the till (-):</span>
+              <strong style="color:var(--warning);">${fmtInr(_sessionInfo.totalBankDeposits)}</strong>
+            </div>` : ""}
+
             <div style="display:flex; justify-content:space-between; padding:10px 0; font-size:14px; font-weight:700; border-bottom:2px solid var(--line);">
-              <span style="color:var(--ink);">Calculated Expected In Till:</span>
-              <span style="color:var(--ink);">${fmtInr(expected)}</span>
+              <span style="color:var(--ink);">Expected in the till:</span>
+              <span style="color:var(--ink);" id="drawer-expected">${fmtInr(expected)}</span>
             </div>
 
             <div style="display:flex; justify-content:space-between; padding:10px 0; font-size:14px; font-weight:700; border-bottom:2px solid var(--line);">
               <span style="color:var(--ink);">Actual Physical Count:</span>
-              <span style="color:var(--ink);">${fmtInr(totalCounted)}</span>
+              <span style="color:var(--ink);" id="drawer-counted">${fmtInr(totalCounted)}</span>
             </div>
 
-            <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 14px; border-radius:var(--radius-sm); background:${isBalanced ? 'rgba(52,211,153,0.1)' : 'rgba(251,113,133,0.1)'}; border:1px solid ${isBalanced ? 'rgba(52,211,153,0.3)' : 'rgba(251,113,133,0.3)'};">
+            <div id="drawer-variance" style="display:flex; justify-content:space-between; align-items:center; padding:12px 14px; border-radius:var(--radius-sm); background:${isBalanced ? 'rgba(52,211,153,0.1)' : 'rgba(251,113,133,0.1)'}; border:1px solid ${isBalanced ? 'rgba(52,211,153,0.3)' : 'rgba(251,113,133,0.3)'};">
               <div>
-                <div style="font-size:12px; font-weight:700; color:${isBalanced ? 'var(--success)' : 'var(--danger)'}; text-transform:uppercase;">
-                  ${isBalanced ? '✓ Drawer Reconciled' : (variance > 0 ? '▲ Cash Over' : '▼ Cash Short')}
+                <div data-variance-label style="font-size:12px; font-weight:700; color:${isBalanced ? 'var(--success)' : 'var(--danger)'}; text-transform:uppercase;">
+                  ${isBalanced ? 'Count matches' : (variance > 0 ? 'Cash over' : 'Cash short')}
                 </div>
-                <div style="font-size:11px; color:var(--muted);">Tolerance threshold: ±₹500.00</div>
+                
               </div>
-              <div style="font-size:20px; font-weight:800; color:${isBalanced ? 'var(--success)' : 'var(--danger)'};">
+              <div data-variance-amount style="font-size:20px; font-weight:800; color:${isBalanced ? 'var(--success)' : 'var(--danger)'};">
                 ${fmtInr(variance)}
               </div>
             </div>
           </div>
 
-          <!-- Variance Justification Input -->
-          ${!isBalanced && totalCounted > 0 ? `
-            <div style="margin-top:14px;">
-              <label style="font-size:12px; font-weight:700; color:var(--danger); display:block; margin-bottom:4px;">
-                Variance Explanation (Mandatory for closure)
-              </label>
-              <textarea id="reconcile-variance-note" class="z-input z-textarea input-sm" placeholder="State reason for cash discrepancy..." style="width:100%; min-height:60px;"></textarea>
-            </div>
-          ` : ""}
-
-          <div style="margin-top:16px; display:flex; gap:10px;">
-            <button class="z-btn z-btn-secondary" id="btn-save-count" type="button" style="flex:1; font-weight:600;">
-              Save Count Draft
+          ${canWrite() ? `<div style="margin-top:16px;">
+            <button class="z-btn z-btn-primary" id="btn-reconcile-confirm" type="button" style="width:100%; font-weight:700;" ${tillIsOpen() ? "" : "disabled"}>
+              Continue to closing the till
             </button>
-            <button class="z-btn z-btn-primary" id="btn-reconcile-confirm" type="button" style="flex:1; font-weight:700;">
-              Post &amp; Sign Off
-            </button>
-          </div>
+            <div style="font-size:11px; color:var(--muted); margin-top:6px;">${tillIsOpen() ? "Your count is kept on this computer until the till is closed." : "Open the till first."}</div>
+          </div>` : ""}
         </div>
 
       </div>
 
     </div>
   `;
+}
+
+function countEvents(...types) {
+  const current = _sessions.find((s) => s.registerSessionId === _sessionInfo.sessionId);
+  return (current?.cashEvents || []).filter((e) => types.includes(e.eventType)).length;
+}
+
+// Everything except sales: those have their own screens.
+function isMovement(t) {
+  return t.referenceType === "REGISTER_SESSION" || t.referenceType === "BANK_DEPOSIT"
+    || ["PAID_IN", "PAID_OUT", "BANK_DEPOSIT", "CASH_TRANSFER_IN", "CASH_TRANSFER_OUT"].includes(t.transactionType);
 }
 
 // ─── Tab 3: Cash Movements & Safe Drops ───────────────────────────────────────
@@ -693,14 +698,14 @@ function renderMovementsTab() {
       <div class="z-card" style="padding:16px 18px; background:var(--surface);">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
           <div>
-            <h3 style="font-size:16px; font-weight:700; margin:0; color:var(--ink);">Cash Movements, Petty Cash &amp; Safe Drops</h3>
-            <div style="font-size:12px; color:var(--muted); margin-top:2px;">Track all intermediate till drops, bank deposits, and petty cash disbursements.</div>
+            <h3 style="font-size:16px; font-weight:700; margin:0; color:var(--ink);">Cash Movements and Safe Drops</h3>
+            <div style="font-size:12px; color:var(--muted); margin-top:2px;">Safe drops, bank deposits, petty cash and float top-ups on the chosen day.</div>
           </div>
           ${canWrite() ? `
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button class="z-btn z-btn-secondary z-btn-sm" id="btn-movement-safedrop" type="button">New Safe Drop</button>
-              <button class="z-btn z-btn-secondary z-btn-sm" id="btn-movement-bankdeposit" type="button">🏦 Bank Deposit Drop</button>
-              <button class="z-btn z-btn-secondary z-btn-sm" id="btn-movement-petty" type="button">New Petty Cash</button>
+              <button class="z-btn z-btn-secondary z-btn-sm" id="btn-movement-safedrop" type="button">Safe Drop</button>
+              <button class="z-btn z-btn-secondary z-btn-sm" id="btn-movement-bankdeposit" type="button">Bank Deposit</button>
+              <button class="z-btn z-btn-secondary z-btn-sm" id="btn-movement-petty" type="button">Petty Cash</button>
               <button class="z-btn z-btn-primary z-btn-sm" id="btn-movement-topup" type="button">Float Top-up</button>
             </div>
           ` : ""}
@@ -709,21 +714,21 @@ function renderMovementsTab() {
         <!-- Movement Summary Tiles -->
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:12px; margin-bottom:16px;">
           <div style="padding:12px 14px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm);">
-            <div style="font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase;">Vault Drops Today</div>
+            <div style="font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase;">Safe Drops</div>
             <div style="font-size:18px; font-weight:800; color:var(--ink); margin:2px 0;">${fmtInr(_sessionInfo.totalSafeDrops)}</div>
-            <div style="font-size:11px; color:var(--muted);">${_transactions.filter(t => t.type === 'SAFE_DROP').length} transfers recorded</div>
+            <div style="font-size:11px; color:var(--muted);">${countEvents('SAFE_DROP')} on this till</div>
           </div>
 
           <div style="padding:12px 14px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm);">
-            <div style="font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase;">Petty Disbursements</div>
+            <div style="font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase;">Paid Out</div>
             <div style="font-size:18px; font-weight:800; color:var(--danger); margin:2px 0;">${fmtInr(_sessionInfo.totalPaidOut)}</div>
-            <div style="font-size:11px; color:var(--muted);">${_transactions.filter(t => t.type === 'PAID_OUT').length} disbursements</div>
+            <div style="font-size:11px; color:var(--muted);">${countEvents('CASH_OUT', 'CASH_REFUND', 'ADVANCE_REFUND')} on this till</div>
           </div>
 
           <div style="padding:12px 14px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm);">
-            <div style="font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase;">Float Top-ups</div>
+            <div style="font-size:11px; font-weight:700; color:var(--muted); text-transform:uppercase;">Paid In</div>
             <div style="font-size:18px; font-weight:800; color:var(--success); margin:2px 0;">${fmtInr(_sessionInfo.totalPaidIn)}</div>
-            <div style="font-size:11px; color:var(--muted);">${_transactions.filter(t => t.type === 'PAID_IN').length} top-ups</div>
+            <div style="font-size:11px; color:var(--muted);">${countEvents('CASH_IN', 'RECEIVABLE_COLLECTION', 'ADVANCE_DEPOSIT')} on this till</div>
           </div>
         </div>
 
@@ -743,31 +748,21 @@ function renderMovementsTab() {
             </thead>
             <tbody>
               ${(() => {
-                const movements = _transactions.filter(t => ['SAFE_DROP', 'PAID_OUT', 'PAID_IN', 'BANK_DEPOSIT'].includes(t.type) || t.category === 'BANK_DEPOSIT');
+                const movements = _transactions.filter(isMovement);
                 if (movements.length === 0) {
-                  return '<tr><td colspan="8" style="padding:24px; text-align:center; color:var(--muted); font-size:13px;">No movements recorded for this session yet.</td></tr>';
+                  return '<tr><td colspan="8" style="padding:24px; text-align:center; color:var(--muted); font-size:13px;">No cash movements recorded on this day.</td></tr>';
                 }
-                return movements.map(t => {
-                  const ts = t.createdAt ? new Date(t.createdAt).toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }) : "—";
-                  const typeClass = t.type === "SAFE_DROP" ? "pill-warning" : t.type === "PAID_OUT" ? "z-pill-coral" : "z-pill-mint";
-                  const amt = t.amount || 0;
-                  const isOut = t.direction === "OUT" || ["SAFE_DROP", "PAID_OUT"].includes(t.type);
-                  const amtDisplay = `${isOut ? "-" : "+"}${fmtInr(Math.abs(amt))}`;
-                  const amtColor = isOut ? "var(--danger)" : "var(--success)";
-                  const statusClass = t.status === "CONFIRMED" || t.status === "APPROVED" ? "z-pill-mint" : "pill-warning";
-                  const recorder = t.recordedBy || t.cashierName || "—";
-                  return `
+                return movements.map(t => `
                     <tr>
-                      <td>${ts}</td>
-                      <td><span class="z-pill ${typeClass}">${t.type}</span></td>
-                      <td>${t.category || t.type}</td>
-                      <td>${t.voucherRef || t.referenceNumber || "—"}</td>
-                      <td>${recorder}</td>
-                      <td>${t.paymentMethod || "CASH"}</td>
-                      <td style="text-align:right; font-weight:700; color:${amtColor};">${amtDisplay}</td>
-                      <td><span class="z-pill ${statusClass}">${t.status || "PENDING"}</span></td>
-                    </tr>`;
-                }).join("");
+                      <td>${fmtTime(t.recordedAt)}</td>
+                      <td>${escapeHtml(t.category === "SAFE_DROP" ? "Safe Drop" : typeLabel(t.transactionType))}</td>
+                      <td>${escapeHtml(words(t.category))}</td>
+                      <td>${escapeHtml(t.description || t.cashTransactionId)}</td>
+                      <td>${escapeHtml(t.recordedBy || "—")}</td>
+                      <td>${escapeHtml(t.paymentMethod === "UPI" ? "UPI" : words(t.paymentMethod || "CASH"))}</td>
+                      <td style="text-align:right; font-weight:700; color:${t.direction === "OUT" ? "var(--danger)" : "var(--success)"};">${t.direction === "OUT" ? "-" : "+"}${fmtInr(t.amount)}</td>
+                      <td>${statusBadge(t.status)}</td>
+                    </tr>`).join("");
               })()}
             </tbody>
           </table>
@@ -781,166 +776,77 @@ function renderMovementsTab() {
 
 // ─── Tab 4: Tender & Multi-Payment Breakdown ──────────────────────────────────
 function renderTenderTab() {
-  const totalSales = _sessionInfo.cashSales + _sessionInfo.upiSales + _sessionInfo.cardSales + _sessionInfo.aggregatorSales;
-
+  const channels = [
+    ["Cash", "Taken at the counter", _sessionInfo.cashSales],
+    ["UPI and QR", "Paid by UPI", _sessionInfo.upiSales],
+    ["Cards", "Credit and debit cards", _sessionInfo.cardSales],
+    ["Other", "Wallet, credit, vouchers and delivery apps", _sessionInfo.otherSales],
+  ];
   return `
-    <div style="display:grid; grid-template-columns: 1fr 1fr; gap:18px; align-items:start;">
-      
-      <!-- Left: Tender Channels Breakdown -->
-      <div class="z-card" style="padding:18px 20px; background:var(--surface);">
-        <h3 style="font-size:16px; font-weight:700; margin:0 0 14px 0; color:var(--ink);">Tender &amp; Payment Channel Breakdown</h3>
-
-        <div style="display:flex; flex-direction:column; gap:12px;">
-          
+    <div class="z-card" style="padding:18px 20px; background:var(--surface); max-width:720px;">
+      <h3 style="font-size:16px; font-weight:700; margin:0 0 4px 0; color:var(--ink);">How customers paid on this till</h3>
+      <p style="font-size:12px; color:var(--muted); margin:0 0 14px;">Check the card figure against the settlement slip your card machine prints.</p>
+      <div style="display:flex; flex-direction:column; gap:12px;">
+        ${channels.map(([label, hint, amount]) => `
           <div style="padding:12px 14px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); display:flex; justify-content:space-between; align-items:center;">
             <div>
-              <div style="font-size:13.5px; font-weight:700; color:var(--ink);">💵 Physical Cash</div>
-              <div style="font-size:11px; color:var(--muted);">In-store counter sales</div>
+              <div style="font-size:13.5px; font-weight:700; color:var(--ink);">${label}</div>
+              <div style="font-size:11px; color:var(--muted);">${hint}</div>
             </div>
             <div style="text-align:right;">
-              <div style="font-size:15px; font-weight:800; color:var(--ink);">${fmtInr(_sessionInfo.cashSales)}</div>
-              <div style="font-size:11px; color:var(--muted);">${((_sessionInfo.cashSales / totalSales) * 100).toFixed(1)}% of total</div>
+              <div style="font-size:15px; font-weight:800; color:var(--ink);">${fmtInr(amount)}</div>
+              <div style="font-size:11px; color:var(--muted);">${_sessionInfo.totalSales > 0 ? `${((amount / _sessionInfo.totalSales) * 100).toFixed(1)}% of sales` : "No sales yet"}</div>
             </div>
-          </div>
-
-          <div style="padding:12px 14px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); display:flex; justify-content:space-between; align-items:center;">
-            <div>
-              <div style="font-size:13.5px; font-weight:700; color:var(--ink);">📱 UPI &amp; Dynamic QR</div>
-              <div style="font-size:11px; color:var(--muted);">PhonePe, GPay, Paytm Soundbox</div>
-            </div>
-            <div style="text-align:right;">
-              <div style="font-size:15px; font-weight:800; color:var(--ink);">${fmtInr(_sessionInfo.upiSales)}</div>
-              <div style="font-size:11px; color:var(--muted);">${((_sessionInfo.upiSales / totalSales) * 100).toFixed(1)}% of total</div>
-            </div>
-          </div>
-
-          <div style="padding:12px 14px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); display:flex; justify-content:space-between; align-items:center;">
-            <div>
-              <div style="font-size:13.5px; font-weight:700; color:var(--ink);">💳 EDC Cards (Credit / Debit)</div>
-              <div style="font-size:11px; color:var(--muted);">Pine Labs / HDFC Terminal Batch #481</div>
-            </div>
-            <div style="text-align:right;">
-              <div style="font-size:15px; font-weight:800; color:var(--ink);">${fmtInr(_sessionInfo.cardSales)}</div>
-              <div style="font-size:11px; color:var(--muted);">${((_sessionInfo.cardSales / totalSales) * 100).toFixed(1)}% of total</div>
-            </div>
-          </div>
-
-          <div style="padding:12px 14px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); display:flex; justify-content:space-between; align-items:center;">
-            <div>
-              <div style="font-size:13.5px; font-weight:700; color:var(--ink);">🛵 Online Delivery Aggregators</div>
-              <div style="font-size:11px; color:var(--muted);">Swiggy &amp; Zomato Merchant Portal</div>
-            </div>
-            <div style="text-align:right;">
-              <div style="font-size:15px; font-weight:800; color:var(--ink);">${fmtInr(_sessionInfo.aggregatorSales)}</div>
-              <div style="font-size:11px; color:var(--muted);">${((_sessionInfo.aggregatorSales / totalSales) * 100).toFixed(1)}% of total</div>
-            </div>
-          </div>
-
-        </div>
+          </div>`).join("")}
       </div>
-
-      <!-- Right: EDC Terminal Batch & Bank Reconciliation -->
-      <div class="z-card" style="padding:18px 20px; background:var(--surface);">
-        <h3 style="font-size:16px; font-weight:700; margin:0 0 14px 0; color:var(--ink);">EDC Batch &amp; QR Reconcile</h3>
-
-        <div style="display:flex; flex-direction:column; gap:12px; font-size:13px;">
-          <div style="padding:10px 12px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); display:flex; justify-content:space-between; align-items:center;">
-            <span>EDC Terminal Status:</span>
-            <span class="z-pill z-pill-mint">BATCH OPEN (#481)</span>
-          </div>
-
-          <div style="padding:10px 12px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); display:flex; justify-content:space-between; align-items:center;">
-            <span>Soundbox UPI Status:</span>
-            <span class="z-pill z-pill-mint">CONNECTED · AUTO-SETTLED</span>
-          </div>
-
-          <div style="padding:10px 12px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); display:flex; justify-content:space-between; align-items:center;">
-            <span>Estimated MDR / Gateway Fees:</span>
-            <strong style="color:var(--danger);">-₹246.00</strong>
-          </div>
-
-          <button class="z-btn z-btn-secondary" id="btn-settle-edc" type="button" style="margin-top:8px; font-weight:600;">
-            Trigger EDC Batch Settlement
-          </button>
-        </div>
-      </div>
-
     </div>
   `;
 }
 
-// ─── Tab 5: EOD Closing Checklist ────────────────────────────────────────────
+// ─── Tab 5: Close the till ───────────────────────────────────────────────────
 function renderEodTab() {
+  if (!tillIsOpen()) {
+    return `<div class="z-card" style="padding:28px; text-align:center; background:var(--surface);">
+      <div style="font-weight:700; color:var(--ink);">No till is open at this café.</div>
+      <div style="font-size:12.5px; color:var(--muted); margin-top:4px;">${_sessionInfo.status === "CLOSED" ? `The last till of this day closed with ${fmtInr(_sessionInfo.countedCash)} counted and a difference of ${fmtInr(_sessionInfo.variance)}.` : "Open the till to start the day."}</div>
+    </div>`;
+  }
+  const counted = countTotal();
+  const variance = calculateVariance();
+  const row = ({ id, done, title, text, manual }) => `
+    <label style="display:flex; align-items:flex-start; gap:12px; padding:12px 14px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); ${manual ? "cursor:pointer;" : ""}">
+      <input type="checkbox" ${id ? `id="${id}"` : ""} ${done ? "checked" : ""} ${manual && canWrite() ? "" : "disabled"} style="margin-top:3px; transform:scale(1.2);" />
+      <div>
+        <div style="font-size:13.5px; font-weight:700; color:var(--ink);">${title}</div>
+        <div style="font-size:12px; color:var(--muted);">${text}</div>
+      </div>
+    </label>`;
   return `
     <div style="max-width:860px; margin:0 auto;">
-      <div class="z-card" style="padding:22px 24px; background:var(--surface);">
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; margin-bottom:18px;">
-          <div>
-            <h3 style="font-size:18px; font-weight:800; margin:0; color:var(--ink);">End-Of-Day (EOD) Till Closing Checklist</h3>
-            <div style="font-size:13px; color:var(--muted); margin-top:3px;">
-              Mandatory operational procedure prior to locking the till and generating day-end accounting entries.
-            </div>
-          </div>
-          <span class="z-pill z-pill-gold" style="font-size:11px; font-weight:700;">7-STEP AUDIT GATE</span>
-        </div>
+      <div class="z-card" style="padding:22px 24px; background:var(--surface);" data-print-area>
+        <h3 style="font-size:18px; font-weight:800; margin:0; color:var(--ink);">Close the till</h3>
+        <div style="font-size:13px; color:var(--muted); margin:3px 0 18px;">Till ${escapeHtml(_sessionInfo.registerId)}, opened by ${escapeHtml(_sessionInfo.cashierName)} on ${fmtDate(_sessionInfo.businessDate)}.</div>
 
         <div style="display:flex; flex-direction:column; gap:12px;">
-          
-          <label style="display:flex; align-items:flex-start; gap:12px; padding:12px 14px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); cursor:pointer;">
-            <input type="checkbox" checked disabled style="margin-top:3px; transform:scale(1.2);" />
-            <div>
-              <div style="font-size:13.5px; font-weight:700; color:var(--ink);">1. Open Table Orders &amp; KOTs Reconciled</div>
-              <div style="font-size:12px; color:var(--muted);">All active dine-in and takeaway tickets have been billed or cleared.</div>
-            </div>
-          </label>
-
-          <label style="display:flex; align-items:flex-start; gap:12px; padding:12px 14px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); cursor:pointer;">
-            <input type="checkbox" ${countTotal() > 0 ? "checked" : ""} id="chk-eod-count" style="margin-top:3px; transform:scale(1.2);" />
-            <div>
-              <div style="font-size:13.5px; font-weight:700; color:var(--ink);">2. Physical Denomination Drawer Count Completed</div>
-              <div style="font-size:12px; color:var(--muted);">All notes and coins physically verified (${fmtInr(countTotal())} counted).</div>
-            </div>
-          </label>
-
-          <label style="display:flex; align-items:flex-start; gap:12px; padding:12px 14px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); cursor:pointer;">
-            <input type="checkbox" checked id="chk-eod-drop" style="margin-top:3px; transform:scale(1.2);" />
-            <div>
-              <div style="font-size:13.5px; font-weight:700; color:var(--ink);">3. Excess Cash Transferred to Safe (Safe Drop)</div>
-              <div style="font-size:12px; color:var(--muted);">Retain only opening float (₹2,000) in drawer for next shift.</div>
-            </div>
-          </label>
-
-          <label style="display:flex; align-items:flex-start; gap:12px; padding:12px 14px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); cursor:pointer;">
-            <input type="checkbox" checked id="chk-eod-edc" style="margin-top:3px; transform:scale(1.2);" />
-            <div>
-              <div style="font-size:13.5px; font-weight:700; color:var(--ink);">4. EDC Card Machine Batch Settlement Closed</div>
-              <div style="font-size:12px; color:var(--muted);">Terminal settlement receipt printed and stapled to cash sheet.</div>
-            </div>
-          </label>
-
-          <label style="display:flex; align-items:flex-start; gap:12px; padding:12px 14px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); cursor:pointer;">
-            <input type="checkbox" ${calculateVariance() === 0 ? "checked" : ""} id="chk-eod-variance" style="margin-top:3px; transform:scale(1.2);" />
-            <div>
-              <div style="font-size:13.5px; font-weight:700; color:var(--ink);">5. Discrepancy &amp; Variance Approval</div>
-              <div style="font-size:12px; color:var(--muted);">Current variance (${fmtInr(calculateVariance())}) reviewed and signed off.</div>
-            </div>
-          </label>
-
-          <label style="display:flex; align-items:flex-start; gap:12px; padding:12px 14px; background:var(--surface-sunken); border:1px solid var(--line); border-radius:var(--radius-sm); cursor:pointer;">
-            <input type="checkbox" checked id="chk-eod-signoff" style="margin-top:3px; transform:scale(1.2);" />
-            <div>
-              <div style="font-size:13.5px; font-weight:700; color:var(--ink);">6. Cashier &amp; Shift Manager Dual Sign-off</div>
-              <div style="font-size:12px; color:var(--muted);">Both operator and supervisor acknowledge closing amounts.</div>
-            </div>
-          </label>
-
+          ${row({ done: _openTickets === 0, title: "1. Open bills are finished", text: _openTickets === null ? "Open bills could not be checked." : _openTickets === 0 ? "No open bills." : `${_openTickets} ${_openTickets === 1 ? "bill is" : "bills are"} still open. Finish or clear them at the till.` })}
+          ${row({ done: counted > 0, title: "2. Cash in the drawer is counted", text: counted > 0 ? `${fmtInr(counted)} counted, ${fmtInr(calculateExpectedCash())} expected.` : "Count the notes and coins in Drawer Count &amp; Reconciliation." })}
+          ${row({ done: _sessionInfo.totalSafeDrops > 0, title: "3. Extra cash is in the safe", text: `${fmtInr(_sessionInfo.totalSafeDrops)} moved to the safe from this till.` })}
+          ${row({ id: "chk-eod-edc", done: _closing.card, manual: true, title: "4. Card machine is settled", text: `Card sales on this till: ${fmtInr(_sessionInfo.cardSales)}. Tick when the slip matches.` })}
+          ${row({ id: "chk-eod-signoff", done: _closing.signOff, manual: true, title: "5. Cashier and manager agree", text: "Tick when both have checked the count." })}
         </div>
 
-        <div style="margin-top:20px; padding-top:16px; border-top:1px solid var(--line); display:flex; justify-content:space-between; align-items:center;">
-          <button class="z-btn z-btn-ghost" id="btn-print-checklist" type="button">🖨️ Print Checklist</button>
-          <button class="z-btn z-btn-primary" id="btn-execute-eod-close" type="button" style="font-size:14px; padding:10px 24px; font-weight:700;">
-            Execute Shift Close
-          </button>
+        <div style="margin-top:14px;">
+          <label for="eod-note" style="font-size:12px; font-weight:700; color:${counted > 0 && variance !== 0 ? "var(--danger)" : "var(--muted)"}; display:block; margin-bottom:4px;">
+            ${counted > 0 && variance !== 0 ? `The count is ${fmtInr(Math.abs(variance))} ${variance > 0 ? "over" : "short"}. Say why (needed)` : "Closing note (optional)"}
+          </label>
+          <textarea id="eod-note" class="z-input z-textarea input-sm" style="width:100%; min-height:60px;" ${canWrite() ? "" : "disabled"}>${escapeHtml(_closing.note)}</textarea>
+        </div>
+
+        <div style="margin-top:20px; padding-top:16px; border-top:1px solid var(--line); display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+          <button class="z-btn z-btn-ghost" id="btn-print-checklist" type="button">Print</button>
+          ${canWrite() ? `<button class="z-btn z-btn-primary" id="btn-execute-eod-close" type="button" style="font-size:14px; padding:10px 24px; font-weight:700;">
+            Close the till
+          </button>` : ""}
         </div>
       </div>
     </div>
@@ -953,18 +859,18 @@ function renderHistoryTab() {
     <div class="z-card" style="padding:16px 18px; background:var(--surface);">
       <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:10px;">
         <div>
-          <h3 style="font-size:16px; font-weight:700; margin:0; color:var(--ink);">Past Till Sessions &amp; Closure Audits</h3>
-          <div style="font-size:12px; color:var(--muted); margin-top:2px;">Historical till closing records, verified opening floats and variance logs.</div>
+          <h3 style="font-size:16px; font-weight:700; margin:0; color:var(--ink);">Past Tills</h3>
+          <div style="font-size:12px; color:var(--muted); margin-top:2px;">The last 30 tills at this café, with the count and any difference.</div>
         </div>
-        <button class="z-btn z-btn-outline z-btn-sm" id="btn-export-history" type="button">Export Audit Log</button>
+        <button class="z-btn z-btn-outline z-btn-sm" id="btn-export-history" type="button">Export</button>
       </div>
 
       <div class="table-wrap">
         <table class="z-data-table" style="width:100%;">
           <thead>
             <tr>
-              <th>Session ID</th>
-              <th>Date / Shift</th>
+              <th>Till</th>
+              <th>Date</th>
               <th>Café</th>
               <th>Cashier</th>
               <th style="text-align:right;">Opening Float</th>
@@ -973,20 +879,38 @@ function renderHistoryTab() {
               <th style="text-align:right;">Closing Count</th>
               <th style="text-align:right;">Variance</th>
               <th>Status</th>
-              <th>Action</th>
+              <th>Note</th>
             </tr>
           </thead>
           <tbody>
-            <tr>
+            ${_history.length ? _history.map(renderHistoryRow).join("") : `<tr>
               <td colspan="11" style="text-align:center; padding:32px; color:var(--muted); font-size:13px;">
-                No historical closed till sessions found for this period.
+                No tills have been opened at this café yet.
               </td>
-            </tr>
+            </tr>`}
           </tbody>
         </table>
       </div>
     </div>
   `;
+}
+
+function renderHistoryRow(session) {
+  const t = describeTill(session);
+  const money = (v) => (v === null ? "—" : fmtInr(v));
+  return `<tr>
+    <td><strong>${escapeHtml(t.registerId)}</strong><div style="font-size:11px; color:var(--muted);">${escapeHtml(t.sessionId)}</div></td>
+    <td>${fmtDate(t.businessDate)}</td>
+    <td>${escapeHtml(session.cafeId)}</td>
+    <td>${escapeHtml(t.cashierName)}</td>
+    <td style="text-align:right;">${fmtInr(t.openingFloat)}</td>
+    <td style="text-align:right;">${fmtInr(t.cashSales)}</td>
+    <td style="text-align:right;">${fmtInr(t.totalSafeDrops)}</td>
+    <td style="text-align:right;">${money(t.countedCash)}</td>
+    <td style="text-align:right; font-weight:700; color:${t.variance ? "var(--danger)" : "var(--ink)"};">${money(t.variance)}</td>
+    <td>${statusBadge(t.status)}</td>
+    <td>${escapeHtml(session.closingDeclarationNote || "—")}</td>
+  </tr>`;
 }
 
 // ─── Transaction Table Rows ───────────────────────────────────────────────────
@@ -1017,7 +941,7 @@ function renderTransactionRows() {
     return `
       <tr>
         <td colspan="8" style="text-align:center; padding:48px 16px; color:var(--muted);">
-          <div style="font-size:28px; margin-bottom:8px;">💳</div>
+          <div style="font-size:28px; margin-bottom:8px;"></div>
           <div style="font-weight:700; color:var(--ink); font-size:14px;">No cash transactions found</div>
           <div style="font-size:12px; margin-top:2px;">No records match the selected date, café and filter criteria.</div>
         </td>
@@ -1031,13 +955,13 @@ function renderTransactionRows() {
         <div style="font-weight:700; color:var(--ink);">${tx.cashTransactionId}</div>
         <div style="color:var(--muted); font-size:11px;">${fmtTime(tx.recordedAt)}</div>
       </td>
-      <td style="font-size:12px; font-weight:600;">${(tx.transactionType || "").replaceAll("_", " ")}</td>
+      <td style="font-size:12px; font-weight:600;">${escapeHtml(typeLabel(tx.transactionType))}</td>
       <td>${directionBadge(tx.direction)}</td>
       <td style="font-size:12px;">
-        <div style="font-weight:600; color:var(--ink);">${tx.category || "—"}</div>
-        ${tx.description ? `<div style="color:var(--muted); font-size:11px;">${tx.description}</div>` : ""}
+        <div style="font-weight:600; color:var(--ink);">${escapeHtml(words(tx.category) || "—")}</div>
+        ${tx.description ? `<div style="color:var(--muted); font-size:11px;">${escapeHtml(tx.description)}</div>` : ""}
       </td>
-      <td style="font-size:12px;">${tx.paymentMethod || "CASH"}</td>
+      <td style="font-size:12px;">${escapeHtml(tx.paymentMethod === "UPI" ? "UPI" : words(tx.paymentMethod || "CASH"))}</td>
       <td style="text-align:right; font-weight:700; font-size:13px; color:${tx.direction === 'OUT' ? 'var(--danger)' : 'var(--success)'};">
         ${tx.direction === 'OUT' ? '-' : '+'}${fmtInr(tx.amount)}
       </td>
@@ -1087,47 +1011,71 @@ async function loadData() {
   _loading = true;
   rerenderTable();
 
-  try {
-    const params = new URLSearchParams({
-      cafeId: _selectedCafe || "",
-      businessDate: _selectedDate || getIstDate(),
-      page: String(_page),
-      limit: "25",
-    });
+  const cafeId = _selectedCafe || getDefaultCafe();
+  const businessDate = _selectedDate || getIstDate();
+  const scope = cafeId ? `cafeId=${encodeURIComponent(cafeId)}` : "";
+  const list = new URLSearchParams({ cafeId, businessDate, page: String(_page), limit: "50" });
+  const results = await Promise.allSettled([
+    apiGet(`/cash-transactions?${list}`),
+    apiGet(`/bills/register/sessions?${scope}&businessDate=${businessDate}`),
+    apiGet(`/bills/register/sessions?${scope}&limit=30`),
+    apiGet(`/finance/cash/custody-balances?${scope}`),
+    apiGet(`/bills/tickets/open?${scope}`),
+  ]);
+  const data = results.map((r) => (r.status === "fulfilled" && r.value?.success ? r.value.data : null));
+  const [cash, day, history, custody, tickets] = data;
 
-    const [summaryRes, listRes, sessionRes] = await Promise.allSettled([
-      apiGet(`/cash-transactions/summary?${params.toString()}`).catch(() => null),
-      apiGet(`/cash-transactions?${params.toString()}`).catch(() => null),
-      apiGet(`/bills/register/session/current?cafeId=${encodeURIComponent(_selectedCafe || getDefaultCafe())}`).catch(() => null),
-    ]);
+  _transactions = cash?.cashTransactions || [];
+  _page = cash?.pagination?.page || 1;
+  _totalPages = cash?.pagination?.totalPages || 1;
+  _sessions = day?.sessions || [];
+  _history = history?.sessions || [];
+  _custody = custody;
+  _openTickets = tickets ? tickets.count : null;
+  const failed = results.slice(0, 2).find((r, i) => !data[i]);
+  _loadError = failed ? `The cash book could not be loaded. ${failed.reason?.message || "Try Refresh."}` : "";
 
-    if (summaryRes.status === "fulfilled" && summaryRes.value?.success && summaryRes.value.data) {
-      _summary = summaryRes.value.data;
-    }
-
-    if (listRes.status === "fulfilled" && listRes.value?.success && listRes.value.data) {
-      _transactions = listRes.value.data.cashTransactions || [];
-      if (listRes.value.data.pagination) {
-        _page = listRes.value.data.pagination.page || 1;
-        _totalPages = listRes.value.data.pagination.totalPages || 1;
-      }
-    }
-
-    // Populate current register session for drawer reconciliation persistence
-    if (sessionRes.status === "fulfilled" && sessionRes.value?.success && sessionRes.value.data) {
-      const s = sessionRes.value.data;
-      _sessionInfo.sessionId = s.registerSessionId || s.sessionId || _sessionInfo.sessionId;
-      _sessionInfo.status = s.status || _sessionInfo.status;
-      _sessionInfo.openingFloat = Number(s.openingFloatPaisa || 0) / 100;
-      _sessionInfo.expectedCash = Number(s.expectedCashPaisa || 0) / 100;
-      _sessionInfo.cashierName = s.cashierUserId || state.user?.name || "";
-    }
-  } catch (err) {
-    console.warn("Could not load cash transactions:", err);
-  } finally {
-    _loading = false;
-    rerenderTable();
+  const before = _sessionInfo.sessionId;
+  _sessionInfo = describeTill(_sessions.find((s) => s.status === "OPEN") || _sessions[0]);
+  if (before !== _sessionInfo.sessionId) {
+    _closing = { card: false, signOff: false, note: "" };
+    restoreCount();
   }
+
+  _loading = false;
+  repaint();
+}
+
+/** Redraws the page from what the server last said, unless a form is open on it. */
+function repaint() {
+  if (!_root || !_root.isConnected || !_root.querySelector("#scb-tab-content")) return;
+  if (_root.querySelector("#scb-modal-overlay")) return;
+  _root.innerHTML = renderCashBook();
+  attachEvents(_root);
+}
+
+/** Shows what went wrong, in the server's words. */
+function sayError(err, fallback) {
+  showToast(err?.message || fallback, "coral");
+}
+
+/** Cash put in or taken out. Goes through the open till, so the count matches. */
+async function recordMovement({ transactionType, category, amount, paymentMethod = "CASH", description = "" }) {
+  const type = TX_TYPES.find((t) => t.value === transactionType);
+  if (paymentMethod === "CASH") {
+    if (!tillIsOpen()) throw new Error("Open the till first, so this cash is part of the day's count.");
+    return apiPost("/bills/register/session/event", {
+      registerSessionId: _sessionInfo.sessionId,
+      eventType: type?.dir === "OUT" ? "CASH_OUT" : "CASH_IN",
+      transactionType,
+      category,
+      amountPaisa: Math.round(amount * 100),
+      reason: description,
+    });
+  }
+  return apiPost("/cash-transactions", {
+    cafeId: _selectedCafe || getDefaultCafe(), transactionType, category, amount, paymentMethod, description,
+  });
 }
 
 function attachEvents(root) {
@@ -1147,6 +1095,7 @@ function attachEvents(root) {
     cafeSel.onchange = (e) => {
       _selectedCafe = e.target.value;
       _page = 1;
+      _sessionInfo = { ...EMPTY_TILL };
       loadData();
     };
   }
@@ -1161,30 +1110,12 @@ function attachEvents(root) {
     };
   }
 
-  // Shift Selector
-  const shiftInput = root.querySelector("#scb-shift-select");
-  if (shiftInput) {
-    shiftInput.onchange = (e) => {
-      _selectedShift = e.target.value;
-    };
-  }
-
-  // Apply Button
-  const btnApply = root.querySelector("#btn-apply-filters");
-  if (btnApply) {
-    btnApply.onclick = () => {
-      _page = 1;
-      loadData();
-      showToast("Filters applied.", "mint");
-    };
-  }
-
   // Refresh Button
   const btnRefresh = root.querySelector("#btn-refresh");
   if (btnRefresh) {
-    btnRefresh.onclick = () => {
-      loadData();
-      showToast("Cash book refreshed.", "mint");
+    btnRefresh.onclick = async () => {
+      await loadData();
+      if (!_loadError) showToast("Cash book refreshed.", "mint");
     };
   }
 
@@ -1267,29 +1198,15 @@ function attachTabEvents(root) {
         return;
       }
 
+      const submit = qeForm.querySelector('button[type="submit"]');
+      if (submit) submit.disabled = true;
       try {
-        const payload = {
-          cafeId: _selectedCafe || getDefaultCafe(),
-          transactionType: type,
-          category: category,
-          amount: amount,
-          paymentMethod: paymentMethod,
-          description: desc,
-        };
-
-        const res = await apiPost("/cash-transactions", payload);
-        if (res?.success) {
-          showToast("Cash transaction recorded successfully.", "mint");
-          const amtInput = root.querySelector("#qe-amount");
-          if (amtInput) amtInput.value = "";
-          const descInput = root.querySelector("#qe-desc");
-          if (descInput) descInput.value = "";
-          await loadData();
-        } else {
-          showToast(res?.error?.message || "Failed to record transaction.", "coral");
-        }
+        await recordMovement({ transactionType: type, category, amount, paymentMethod, description: desc });
+        showToast("Cash movement recorded.", "mint");
+        await loadData();
       } catch (err) {
-        showToast("Error: " + (err.message || "Failed to post transaction."), "coral");
+        sayError(err, "The movement was not recorded.");
+        if (submit) submit.disabled = false;
       }
     };
   }
@@ -1298,8 +1215,11 @@ function attachTabEvents(root) {
   root.querySelectorAll(".denom-input").forEach(input => {
     input.oninput = (e) => {
       const denom = Number(e.target.dataset.denom);
-      const val = Number(e.target.value) || 0;
+      const val = Math.max(0, Math.floor(Number(e.target.value) || 0));
       _denomCounts[denom] = val;
+      const subtotal = e.target.closest("div")?.querySelector("[data-subtotal]");
+      if (subtotal) subtotal.textContent = `= ${fmtInr(val * denom)}`;
+      saveCount();
       updateDenomDisplay(root);
     };
   });
@@ -1309,9 +1229,9 @@ function attachTabEvents(root) {
   if (btnClearDenoms) {
     btnClearDenoms.onclick = () => {
       DENOMS.forEach(d => _denomCounts[d] = 0);
+      forgetCount();
       root.querySelectorAll(".denom-input").forEach(i => i.value = "");
-      updateDenomDisplay(root);
-      showToast("Counts reset to zero.", "mint");
+      switchTab("drawer");
     };
   }
 
@@ -1321,71 +1241,8 @@ function attachTabEvents(root) {
     btnGotoDrawer.onclick = () => switchTab("drawer");
   }
 
-  // Drawer Reconciliation Actions
-  const btnSaveCount = root.querySelector("#btn-save-count");
-  if (btnSaveCount) {
-    btnSaveCount.onclick = async () => {
-      const total = countTotal();
-      if (total <= 0) {
-        showToast("Please enter denomination counts before saving.", "coral");
-        return;
-      }
-      try {
-        await apiPost("/cash-transactions", {
-          cafeId: _selectedCafe || getDefaultCafe(),
-          transactionType: "DRAWER_COUNT",
-          category: "DRAWER_DISCREPANCY",
-          amount: total,
-          paymentMethod: "CASH",
-          description: `Drawer count draft – ₹${fmtInr(total)} physical count`,
-          referenceType: "REGISTER_SESSION",
-          referenceId: _sessionInfo.sessionId || "",
-        });
-        showToast(`Count draft of ${fmtInr(total)} saved.`, "mint");
-        await loadData();
-      } catch (err) {
-        showToast("Failed to save count draft: " + (err?.message || "unknown error"), "coral");
-      }
-    };
-  }
-
   const btnReconcile = root.querySelector("#btn-reconcile-confirm");
-  if (btnReconcile) {
-    btnReconcile.onclick = async () => {
-      const variance = calculateVariance();
-      const total = countTotal();
-      const noteEl = root.querySelector("#reconcile-variance-note");
-      const note = noteEl ? noteEl.value.trim() : "";
-
-      if (variance !== 0 && !note) {
-        showToast("Variance explanation is mandatory for closure.", "coral");
-        return;
-      }
-      if (!_sessionInfo.sessionId) {
-        showToast("No active register session found for this café.", "coral");
-        return;
-      }
-
-      try {
-        const res = await apiPost("/bills/register/session/close", {
-          registerSessionId: _sessionInfo.sessionId,
-          countedCashPaisa: Math.round(total * 100),
-          closingDeclarationNote: note || `Drawer reconciled. Variance: ₹${fmtInr(variance)}.`,
-          varianceReason: note || (variance !== 0 ? `Cash variance of ₹${fmtInr(variance)}` : ""),
-        });
-        if (res?.success) {
-          showToast(`Session closed. Variance: ${fmtInr(variance)}.`, "mint");
-          _sessionInfo.status = "CLOSED";
-          await loadData();
-          switchTab("history");
-        } else {
-          showToast(res?.error?.message || "Failed to close session.", "coral");
-        }
-      } catch (err) {
-        showToast("Failed to close session: " + (err?.message || "unknown error"), "coral");
-      }
-    };
-  }
+  if (btnReconcile) btnReconcile.onclick = () => switchTab("eod");
 
   // Cash Movements tab buttons
   const btnMoveSafe = root.querySelector("#btn-movement-safedrop");
@@ -1395,24 +1252,10 @@ function attachTabEvents(root) {
   if (btnMoveBank) btnMoveBank.onclick = () => openBankDepositModal();
 
   const btnMovePetty = root.querySelector("#btn-movement-petty");
-  if (btnMovePetty) btnMovePetty.onclick = () => openMovementModal();
+  if (btnMovePetty) btnMovePetty.onclick = () => openMovementModal("PAID_OUT", "PETTY_CASH_EXPENSE");
 
   const btnMoveTopup = root.querySelector("#btn-movement-topup");
-  if (btnMoveTopup) btnMoveTopup.onclick = () => openStartSessionModal();
-
-  // EDC Batch Settlement
-  const btnSettleEdc = root.querySelector("#btn-settle-edc");
-  if (btnSettleEdc) {
-    btnSettleEdc.onclick = () => {
-      btnSettleEdc.disabled = true;
-      btnSettleEdc.textContent = "Settling EDC Batch #481...";
-      setTimeout(() => {
-        btnSettleEdc.disabled = false;
-        btnSettleEdc.textContent = "Trigger EDC Batch Settlement";
-        showToast("EDC Machine Batch #481 successfully closed & settled.", "mint");
-      }, 1000);
-    };
-  }
+  if (btnMoveTopup) btnMoveTopup.onclick = () => openMovementModal("PAID_IN", "FLOAT_TOPUP");
 
   // EOD Checklist Actions
   const btnPrintCheck = root.querySelector("#btn-print-checklist");
@@ -1422,13 +1265,40 @@ function attachTabEvents(root) {
     };
   }
 
+  const cardTick = root.querySelector("#chk-eod-edc");
+  if (cardTick) cardTick.onchange = () => { _closing.card = cardTick.checked; };
+  const signTick = root.querySelector("#chk-eod-signoff");
+  if (signTick) signTick.onchange = () => { _closing.signOff = signTick.checked; };
+  const noteBox = root.querySelector("#eod-note");
+  if (noteBox) noteBox.oninput = () => { _closing.note = noteBox.value; };
+
   const btnExecClose = root.querySelector("#btn-execute-eod-close");
   if (btnExecClose) {
-    btnExecClose.onclick = () => {
-      _sessionInfo.status = "CLOSED";
-      showToast("Till successfully closed & EOD audit lock activated.", "mint");
-      _root.innerHTML = renderCashBook();
-      attachEvents(_root);
+    btnExecClose.onclick = async () => {
+      const counted = countTotal();
+      const note = _closing.note.trim();
+      const expected = calculateExpectedCash();
+      if (_openTickets) return showToast(`Finish the ${_openTickets} open ${_openTickets === 1 ? "bill" : "bills"} first.`, "coral");
+      if (counted <= 0 && expected > 0) return showToast("Count the cash in the drawer first.", "coral");
+      if (!_closing.card || !_closing.signOff) return showToast("Tick steps 4 and 5 first.", "coral");
+      if (calculateVariance() !== 0 && !note) return showToast("Say why the count does not match.", "coral");
+      btnExecClose.disabled = true;
+      try {
+        const res = await apiPost("/bills/register/session/close", {
+          registerSessionId: _sessionInfo.sessionId,
+          countedCashPaisa: Math.round(counted * 100),
+          closingDeclarationNote: note,
+          varianceReason: note,
+        });
+        const difference = (Number(res?.data?.cashVariancePaisa) || 0) / 100;
+        showToast(difference === 0 ? "Till closed. The count matches." : `Till closed with a difference of ${fmtInr(difference)}.`, "mint");
+        forgetCount();
+        _activeTab = "history";
+        await loadData();
+      } catch (err) {
+        sayError(err, "The till was not closed.");
+        btnExecClose.disabled = false;
+      }
     };
   }
 
@@ -1436,8 +1306,8 @@ function attachTabEvents(root) {
   const btnExpHistory = root.querySelector("#btn-export-history");
   if (btnExpHistory) {
     btnExpHistory.onclick = () => {
-      const ok = exportDomTable(root, { title: "Cash Session Audit History" });
-      showToast(ok ? "Session audit history exported (XLSX)." : "No session history rows to export.", ok ? "mint" : "info");
+      const ok = exportDomTable(root, { title: "Past Tills" });
+      showToast(ok ? "Past tills exported." : "There is nothing to export yet.", ok ? "mint" : "info");
     };
   }
 
@@ -1457,6 +1327,18 @@ function updateDenomDisplay(root) {
 
   const totalEl = root.querySelector("#tab-denom-total");
   if (totalEl) totalEl.textContent = fmtInr(total);
+
+  const drawerCounted = root.querySelector("#drawer-counted");
+  if (drawerCounted) drawerCounted.textContent = fmtInr(total);
+  const box = root.querySelector("#drawer-variance");
+  if (box) {
+    const ok = v === 0;
+    box.style.background = ok ? "rgba(52,211,153,0.1)" : "rgba(251,113,133,0.1)";
+    box.style.borderColor = ok ? "rgba(52,211,153,0.3)" : "rgba(251,113,133,0.3)";
+    const [label, amount] = [box.querySelector("[data-variance-label]"), box.querySelector("[data-variance-amount]")];
+    if (label) { label.textContent = ok ? "Count matches" : v > 0 ? "Cash over" : "Cash short"; label.style.color = ok ? "var(--success)" : "var(--danger)"; }
+    if (amount) { amount.textContent = fmtInr(v); amount.style.color = ok ? "var(--success)" : "var(--danger)"; }
+  }
 
   const kpiCounted = root.querySelector("#kpi-counted");
   if (kpiCounted) kpiCounted.textContent = fmtInr(total);
@@ -1484,267 +1366,162 @@ function rerenderTable() {
 
 // ─── Modal Workflows ──────────────────────────────────────────────────────────
 
-function openStartSessionModal() {
-  const modalRoot = _root?.querySelector("#scb-modal-root") || document.getElementById("scb-modal-root");
+/** One small form over the page. onSubmit throws to keep the form open. */
+function openFormModal({ title, fields, submitLabel, onSubmit }) {
+  const modalRoot = _root?.querySelector("#scb-modal-root");
   if (!modalRoot) return;
-
   modalRoot.innerHTML = `
-    <div id="scb-modal-overlay" style="position:fixed; inset:0; z-index:9999; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,0.65);">
-      <div class="z-card" style="width:100%; max-width:480px; padding:22px 24px; background:var(--surface); border-radius:var(--radius-lg);">
+    <div id="scb-modal-overlay" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}" style="position:fixed; inset:0; z-index:9999; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,0.65);">
+      <div class="z-card" style="width:100%; max-width:460px; max-height:90vh; overflow:auto; padding:22px 24px; background:var(--surface); border-radius:var(--radius-lg);">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
-          <h3 style="font-size:17px; font-weight:800; margin:0; color:var(--ink);">Start New Till Session</h3>
-          <button class="z-btn z-btn-ghost z-btn-sm" id="modal-close" style="font-size:16px; padding:4px 8px;">✕</button>
+          <h3 style="font-size:17px; font-weight:800; margin:0; color:var(--ink);">${escapeHtml(title)}</h3>
+          <button class="z-btn z-btn-ghost z-btn-sm" id="modal-close" type="button" aria-label="Close" style="font-size:16px; padding:4px 8px;">✕</button>
         </div>
-
-        <form id="start-session-form" style="display:flex; flex-direction:column; gap:12px;">
-          <div>
-            <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Café Location</label>
-            <input type="text" class="z-input input-sm" value="${_selectedCafe}" readonly style="width:100%; background:var(--surface-sunken);" />
-          </div>
-
-          <div>
-            <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Shift</label>
-            <select id="modal-shift" class="z-input z-select select-sm" style="width:100%;">
-              <option value="MORNING">Morning Shift (07:00 - 15:30)</option>
-              <option value="EVENING">Evening Shift (15:30 - 23:30)</option>
-            </select>
-          </div>
-
-          <div>
-            <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Assigned Register / Till</label>
-            <input type="text" id="modal-register" class="z-input input-sm" value="TILL-01" required style="width:100%;" />
-          </div>
-
-          <div>
-            <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Opening Float Cash (₹)</label>
-            <input placeholder="e.g. 2000" type="number" id="modal-float" class="z-input input-sm" min="0" step="100" required style="width:100%; font-weight:700; font-size:14px;" />
-          </div>
-
-          <div>
-            <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Opening Notes</label>
-            <textarea id="modal-notes" class="z-input z-textarea input-sm" placeholder="Float verified by supervisor..." style="width:100%; min-height:50px;"></textarea>
-          </div>
-
+        <form style="display:flex; flex-direction:column; gap:12px;">
+          ${fields.map(({ id, label, html }) => `<div>
+            <label for="${id}" style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">${label}</label>
+            ${html}
+          </div>`).join("")}
           <div style="display:flex; gap:10px; margin-top:8px;">
             <button type="button" class="z-btn z-btn-secondary" id="modal-cancel" style="flex:1;">Cancel</button>
-            <button type="submit" class="z-btn z-btn-primary" style="flex:1; font-weight:700;">Open Till</button>
+            <button type="submit" class="z-btn z-btn-primary" style="flex:1; font-weight:700;">${submitLabel}</button>
           </div>
         </form>
       </div>
-    </div>
-  `;
-
+    </div>`;
   const close = () => { modalRoot.innerHTML = ""; };
-  const btnClose = modalRoot.querySelector("#modal-close");
-  if (btnClose) btnClose.onclick = close;
-  const btnCancel = modalRoot.querySelector("#modal-cancel");
-  if (btnCancel) btnCancel.onclick = close;
+  modalRoot.querySelector("#modal-close").onclick = close;
+  modalRoot.querySelector("#modal-cancel").onclick = close;
+  const form = modalRoot.querySelector("form");
+  form.querySelector("input:not([readonly]), select")?.focus();
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const submit = form.querySelector('button[type="submit"]');
+    submit.disabled = true;
+    try {
+      await onSubmit((id) => (form.querySelector(`#${id}`)?.value || "").trim());
+      close();
+      await loadData();
+    } catch (err) {
+      sayError(err, "That was not saved.");
+      submit.disabled = false;
+    }
+  };
+}
 
-  const form = modalRoot.querySelector("#start-session-form");
-  if (form) {
-    form.onsubmit = async (e) => {
-      e.preventDefault();
-      const floatAmount = Number(modalRoot.querySelector("#modal-float")?.value) || 2000;
-      try {
-        await apiPost("/cash-transactions", {
-          cafeId: _selectedCafe || getDefaultCafe(),
-          transactionType: "OPENING_BALANCE",
-          category: "OPENING_FLOAT",
-          amount: floatAmount,
-          paymentMethod: "CASH",
-          description: "Shift opening float verified",
-        });
-        _sessionInfo.openingFloat = floatAmount;
-        _sessionInfo.status = "ACTIVE";
-        showToast("Till session opened successfully.", "mint");
-        close();
-        if (_root) {
-          _root.innerHTML = renderCashBook();
-          attachEvents(_root);
-          loadData();
-        }
-      } catch (err) {
-        showToast("Error opening session: " + err.message, "coral");
-      }
-    };
-  }
+const textField = (id, label, attrs = "") => ({ id, label, html: `<input id="${id}" class="z-input input-sm" style="width:100%;" ${attrs} />` });
+const moneyField = (id, label, placeholder, min = "0.01") => textField(id, label, `type="number" inputmode="decimal" min="${min}" step="0.01" placeholder="${placeholder}" required`);
+
+function openStartSessionModal() {
+  const cafeId = _selectedCafe || getDefaultCafe();
+  openFormModal({
+    title: "Open the till",
+    submitLabel: "Open Till",
+    fields: [
+      textField("modal-register", "Till name", 'type="text" value="TILL-01" maxlength="20" required'),
+      moneyField("modal-float", "Cash in the drawer now (₹)", "e.g. 2000", "0"),
+    ],
+    onSubmit: async (value) => {
+      await apiPost("/bills/register/session/open", {
+        cafeId,
+        registerId: value("modal-register"),
+        openingFloatPaisa: Math.round(Number(value("modal-float")) * 100),
+      });
+      _selectedDate = getIstDate();
+      showToast("Till opened.", "mint");
+    },
+  });
+}
+
+function needOpenTill() {
+  if (tillIsOpen()) return false;
+  showToast("Open the till first.", "coral");
+  return true;
 }
 
 function openSafeDropModal() {
-  const modalRoot = _root?.querySelector("#scb-modal-root") || document.getElementById("scb-modal-root");
-  if (!modalRoot) return;
-
-  modalRoot.innerHTML = `
-    <div id="scb-modal-overlay" style="position:fixed; inset:0; z-index:9999; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,0.65);">
-      <div class="z-card" style="width:100%; max-width:440px; padding:22px 24px; background:var(--surface); border-radius:var(--radius-lg);">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
-          <h3 style="font-size:17px; font-weight:800; margin:0; color:var(--ink);">Safe Drop Transfer</h3>
-          <button class="z-btn z-btn-ghost z-btn-sm" id="modal-close" style="font-size:16px; padding:4px 8px;">✕</button>
-        </div>
-
-        <form id="safedrop-form" style="display:flex; flex-direction:column; gap:12px;">
-          <div>
-            <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Drop Amount (₹)</label>
-            <input type="number" id="sd-amount" class="z-input input-sm" placeholder="e.g. 10000" min="100" step="100" required style="width:100%; font-size:16px; font-weight:800;" />
-          </div>
-
-          <div>
-            <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Safe Bag / Seal Voucher No.</label>
-            <input type="text" id="sd-seal" class="z-input input-sm" placeholder="e.g. BAG-SEAL-0001" required style="width:100%;" />
-          </div>
-
-          <div>
-            <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Witness / Manager ID</label>
-            <input type="text" id="sd-witness" class="z-input input-sm" placeholder="e.g. Staff ID" required style="width:100%;" />
-          </div>
-
-          <div style="display:flex; gap:10px; margin-top:8px;">
-            <button type="button" class="z-btn z-btn-secondary" id="modal-cancel" style="flex:1;">Cancel</button>
-            <button type="submit" class="z-btn z-btn-primary" style="flex:1; font-weight:700;">Execute Safe Drop</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  `;
-
-  const close = () => { modalRoot.innerHTML = ""; };
-  const btnClose = modalRoot.querySelector("#modal-close");
-  if (btnClose) btnClose.onclick = close;
-  const btnCancel = modalRoot.querySelector("#modal-cancel");
-  if (btnCancel) btnCancel.onclick = close;
-
-  const form = modalRoot.querySelector("#safedrop-form");
-  if (form) {
-    form.onsubmit = async (e) => {
-      e.preventDefault();
-      const amount = Number(modalRoot.querySelector("#sd-amount")?.value);
-      const seal = modalRoot.querySelector("#sd-seal")?.value;
-      try {
-        await apiPost("/cash-transactions", {
-          cafeId: _selectedCafe || getDefaultCafe(),
-          transactionType: "BANK_DEPOSIT",
-          category: "SAFE_DROP",
-          amount: amount,
-          paymentMethod: "CASH",
-          description: `Safe Drop Seal: ${seal}`,
-        });
-        _sessionInfo.totalSafeDrops += amount;
-        showToast(`Safe drop of ₹${amount} recorded to vault.`, "mint");
-        close();
-        if (_root) {
-          _root.innerHTML = renderCashBook();
-          attachEvents(_root);
-          loadData();
-        }
-      } catch (err) {
-        showToast("Error: " + err.message, "coral");
-      }
-    };
-  }
+  if (needOpenTill()) return;
+  openFormModal({
+    title: "Move cash to the safe",
+    submitLabel: "Record Safe Drop",
+    fields: [
+      moneyField("sd-amount", `Amount (₹), up to ${fmtInr(_sessionInfo.expectedCash)}`, "e.g. 10000"),
+      textField("sd-seal", "Bag or seal number", 'type="text" maxlength="60"'),
+      textField("sd-witness", "Who checked it", 'type="text" maxlength="60"'),
+    ],
+    onSubmit: async (value) => {
+      const amount = Number(value("sd-amount"));
+      await apiPost("/bills/register/session/event", {
+        registerSessionId: _sessionInfo.sessionId,
+        eventType: "SAFE_DROP",
+        amountPaisa: Math.round(amount * 100),
+        reason: [value("sd-seal") && `Bag ${value("sd-seal")}`, value("sd-witness") && `checked by ${value("sd-witness")}`].filter(Boolean).join(", ") || "Safe drop",
+      });
+      showToast(`${fmtInr(amount)} moved to the safe.`, "mint");
+    },
+  });
 }
 
 function openBankDepositModal() {
-  const modalRoot = _root?.querySelector("#scb-modal-root") || document.getElementById("scb-modal-root");
-  if (!modalRoot) return;
-
-  modalRoot.innerHTML = `
-    <div id="scb-modal-overlay" style="position:fixed; inset:0; z-index:9999; display:flex; align-items:center; justify-content:center; padding:16px; background:rgba(0,0,0,0.65);">
-      <div class="z-card" style="width:100%; max-width:480px; padding:22px 24px; background:var(--surface); border-radius:var(--radius-lg);">
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
-          <h3 style="font-size:17px; font-weight:800; margin:0; color:var(--ink);">Bank Deposit Acknowledgment</h3>
-          <button class="z-btn z-btn-ghost z-btn-sm" id="modal-close" style="font-size:16px; padding:4px 8px;">✕</button>
-        </div>
-
-        <form id="bank-deposit-form" style="display:flex; flex-direction:column; gap:12px;">
-          <div>
-            <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Deposit Amount (₹) *</label>
-            <input type="number" id="bd-amount" class="z-input input-sm" placeholder="e.g. 25000" min="100" step="100" required style="width:100%; font-size:16px; font-weight:800;" />
-          </div>
-
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-            <div>
-              <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Beneficiary Bank *</label>
-              <select id="bd-bank" class="z-input z-select input-sm" style="width:100%; font-weight:600;" required>
-                <option value="HDFC_BANK">HDFC Bank (Current A/c 5020...)</option>
-                <option value="SBI">State Bank of India (A/c 3819...)</option>
-                <option value="FEDERAL_BANK">Federal Bank (A/c 1421...)</option>
-                <option value="ICICI_BANK">ICICI Bank (A/c 0039...)</option>
-              </select>
-            </div>
-            <div>
-              <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Challan / Acknowledgment No. *</label>
-              <input type="text" id="bd-challan" class="z-input input-sm" placeholder="e.g. CHL-2026-9901" required style="width:100%; font-weight:700;" />
-            </div>
-          </div>
-
-          <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
-            <div>
-              <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Deposited By (Staff) *</label>
-              <input type="text" id="bd-staff" class="z-input input-sm" value="${state.user?.name || 'Store Manager'}" required style="width:100%;" />
-            </div>
-            <div>
-              <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Bank Branch</label>
-              <input type="text" id="bd-branch" class="z-input input-sm" placeholder="e.g. Beach Road Branch" style="width:100%;" />
-            </div>
-          </div>
-
-          <div>
-            <label style="font-size:12px; font-weight:700; color:var(--muted); display:block; margin-bottom:3px;">Deposit Notes &amp; Verification Evidence</label>
-            <input type="text" id="bd-notes" class="z-input input-sm" placeholder="Stamped deposit counterfoil retained in store register..." style="width:100%;" />
-          </div>
-
-          <div style="display:flex; gap:10px; margin-top:8px;">
-            <button type="button" class="z-btn z-btn-secondary" id="modal-cancel" style="flex:1;">Cancel</button>
-            <button type="submit" class="z-btn z-btn-primary" style="flex:1; font-weight:700;">Acknowledge &amp; Post Deposit</button>
-          </div>
-        </form>
-      </div>
-    </div>
-  `;
-
-  const close = () => { modalRoot.innerHTML = ""; };
-  const btnClose = modalRoot.querySelector("#modal-close");
-  if (btnClose) btnClose.onclick = close;
-  const btnCancel = modalRoot.querySelector("#modal-cancel");
-  if (btnCancel) btnCancel.onclick = close;
-
-  const form = modalRoot.querySelector("#bank-deposit-form");
-  if (form) {
-    form.onsubmit = async (e) => {
-      e.preventDefault();
-      const amount = Number(modalRoot.querySelector("#bd-amount")?.value);
-      const bank = modalRoot.querySelector("#bd-bank")?.value;
-      const challan = modalRoot.querySelector("#bd-challan")?.value;
-      const staff = modalRoot.querySelector("#bd-staff")?.value;
-      const branch = modalRoot.querySelector("#bd-branch")?.value;
-      const notes = modalRoot.querySelector("#bd-notes")?.value;
-      try {
-        await apiPost("/cash-transactions", {
-          cafeId: _selectedCafe || getDefaultCafe(),
-          transactionType: "BANK_DEPOSIT",
-          category: "BANK_DEPOSIT",
-          amount: amount,
-          paymentMethod: "BANK_TRANSFER",
-          reference: challan,
-          description: `Bank Drop to ${bank} (${branch || 'Main'}). Challan: ${challan}. Deposited by: ${staff}. ${notes}`,
-        });
-        _sessionInfo.totalSafeDrops += amount;
-        showToast(`Bank deposit of ₹${amount} acknowledged against Challan ${challan}.`, "mint");
-        close();
-        if (_root) {
-          _root.innerHTML = renderCashBook();
-          attachEvents(_root);
-          loadData();
-        }
-      } catch (err) {
-        showToast("Error recording deposit: " + err.message, "coral");
-      }
-    };
+  const accounts = _custody?.depositAccounts || [];
+  if (!accounts.length) {
+    showToast("Add the company's bank account under Finance first.", "coral");
+    return;
   }
+  const requestKey = `cashbook-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const safe = (_custody?.safePaisa || 0) / 100;
+  openFormModal({
+    title: "Bank deposit",
+    submitLabel: "Record Deposit",
+    fields: [
+      { id: "bd-source", label: "Cash taken from", html: `<select id="bd-source" class="z-input z-select select-sm" style="width:100%;">
+        <option value="SAFE">The safe (${fmtInr(safe)})</option>
+        ${tillIsOpen() ? `<option value="REGISTER" ${safe <= 0 ? "selected" : ""}>The till (${fmtInr(_sessionInfo.expectedCash)})</option>` : ""}
+      </select>` },
+      moneyField("bd-amount", "Amount (₹)", "e.g. 25000"),
+      { id: "bd-bank", label: "Bank account", html: `<select id="bd-bank" class="z-input z-select select-sm" style="width:100%;" required>${accounts.map((a) => `<option value="${escapeHtml(a.bankAccountId)}">${escapeHtml(a.bankName)} ${escapeHtml(a.maskedAccountNumber || "")}</option>`).join("")}</select>` },
+      textField("bd-challan", "Deposit slip number", 'type="text" maxlength="60" required'),
+    ],
+    onSubmit: async (value) => {
+      const amount = Number(value("bd-amount"));
+      const source = value("bd-source");
+      await apiPost("/finance/cash/bank-deposit", {
+        cafeId: _selectedCafe || getDefaultCafe(),
+        bankAccountId: value("bd-bank"),
+        amountPaisa: Math.round(amount * 100),
+        sourceCustody: source,
+        registerSessionId: source === "REGISTER" ? _sessionInfo.sessionId : null,
+        referenceNumber: value("bd-challan"),
+        idempotencyKey: requestKey,
+      });
+      showToast(`Bank deposit of ${fmtInr(amount)} recorded.`, "mint");
+    },
+  });
 }
 
-function openMovementModal() {
-  switchTab("movements");
+function openMovementModal(type, category) {
+  if (needOpenTill()) return;
+  const direct = Boolean(type);
+  const types = TX_TYPES.filter((t) => ["PAID_IN", "PAID_OUT", "CASH_IN", "CASH_OUT"].includes(t.value));
+  openFormModal({
+    title: direct ? (type === "PAID_IN" ? "Add cash to the till" : "Pay from the till") : "Record cash in or out",
+    submitLabel: "Record",
+    fields: [
+      ...(direct ? [] : [{ id: "mv-type", label: "In or out", html: `<select id="mv-type" class="z-input z-select select-sm" style="width:100%;">${types.map((t) => `<option value="${t.value}">${t.label}</option>`).join("")}</select>` }]),
+      moneyField("mv-amount", "Amount (₹)", "0.00"),
+      { id: "mv-category", label: "What for", html: `<select id="mv-category" class="z-input z-select select-sm" style="width:100%;">${CATEGORIES.filter((c) => !["OPENING_FLOAT", "SAFE_DROP", "BANK_DEPOSIT"].includes(c)).map((c) => `<option value="${c}" ${c === category ? "selected" : ""}>${words(c)}</option>`).join("")}</select>` },
+      textField("mv-note", "Voucher number or note", 'type="text" maxlength="200" required'),
+    ],
+    onSubmit: async (value) => {
+      await recordMovement({
+        transactionType: type || value("mv-type"),
+        category: value("mv-category"),
+        amount: Number(value("mv-amount")),
+        description: value("mv-note"),
+      });
+      showToast("Cash movement recorded.", "mint");
+    },
+  });
 }
 
 function openCloseSessionModal() {
@@ -1752,7 +1529,6 @@ function openCloseSessionModal() {
 }
 
 function openExportModal() {
-  showToast("Opening official EOD print summary...", "mint");
   window.print();
 }
 
@@ -1769,7 +1545,7 @@ function openReverseModal(txId) {
         </div>
 
         <p style="font-size:12.5px; color:var(--muted); margin:0 0 12px 0;">
-          You are reversing transaction <strong style="color:var(--ink);">${txId}</strong>. This will create an immutable audit reversal entry.
+          You are reversing transaction <strong style="color:var(--ink);">${txId}</strong>. The entry stays in the book, marked as reversed.
         </p>
 
         <form id="reverse-form" style="display:flex; flex-direction:column; gap:12px;">

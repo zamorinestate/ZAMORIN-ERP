@@ -45,7 +45,7 @@ const giftCardSchema = new mongoose.Schema(
       type: String,
       trim: true,
       uppercase: true,
-      default: 'ZC-0001',
+      default: null,
       index: true,
     },
 
@@ -116,7 +116,7 @@ const giftCardSchema = new mongoose.Schema(
         amountPaise: { type: Number, required: true },
         balanceAfterPaise: { type: Number, required: true },
         redeemedAt: { type: Date, default: Date.now },
-        cafeId: { type: String, default: 'ZC-0001' },
+        cafeId: { type: String, default: null },
         performedByUserId: { type: String, required: true },
       },
     ],

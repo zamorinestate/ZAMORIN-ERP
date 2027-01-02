@@ -589,7 +589,7 @@ function renderBalancesTab() {
 function renderStatementTab() {
   return `
     <div style="margin-bottom:24px;">
-      <div class="z-card" style="padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); border:1px solid var(--border-subtle);" id="printable-leave-statement">
+      <div class="z-card" style="padding:24px; background:var(--bg-surface-1); border-radius:var(--radius-lg); border:1px solid var(--border-subtle);" id="printable-leave-statement" data-print-area>
         <div class="flex items-center justify-between" style="margin-bottom:20px; padding-bottom:14px; border-bottom:1px solid var(--border-subtle);">
           <div>
             <div style="font-size:18px; font-weight:800; color:var(--text-primary);">Zamorin Estate Pvt. Ltd.</div>

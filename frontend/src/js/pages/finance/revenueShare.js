@@ -70,9 +70,6 @@ export function renderRevenueShare(subroute) {
             <h1 class="page-title" style="font-size:26px; font-weight:700; color:var(--ink); margin:0;">
               Revenue Share &amp; Leased Outlets
             </h1>
-            <span class="z-badge" style="background:rgba(180,83,9,0.12); color:#b45309; font-weight:600; font-size:12px; padding:4px 10px; border-radius:12px;">
-              SCR-026 REV-SHARE
-            </span>
           </div>
           <p class="page-subtitle" style="color:var(--muted); font-size:14px; margin:4px 0 0 0;">
             Primary Master &amp; Owner Governance • Leased Spaces, Operator Agreements, Rate Schedules, Sales Submissions &amp; Settlements

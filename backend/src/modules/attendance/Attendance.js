@@ -308,6 +308,13 @@ const attendanceSchema = new mongoose.Schema(
       default: null,
     },
 
+    // Minutes after the shift start before a check-in counts as late.
+    graceMinutes: {
+      type: Number,
+      min: 0,
+      default: null,
+    },
+
     detectedOvertimeMinutes: {
       type: Number,
       min: 0,
@@ -506,6 +513,7 @@ attendanceSchema.methods.calculateWorkedMinutes =
       scheduledEndAt: this.scheduledEndAt,
       scheduledDurationMinutes: this.scheduledDurationMinutes,
       approvedOvertimeMinutes: this.approvedOvertimeMinutes,
+      gracePeriodMinutes: this.graceMinutes ?? 15,
     });
 
     this.breakMinutes = metrics.breakMinutes;

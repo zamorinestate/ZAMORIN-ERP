@@ -25,6 +25,7 @@ const {
 const {
   MenuItem,
 } = require('../models/MenuItem');
+const { OutletOffering } = require('../models/OutletOffering');
 
 const {
   Cafe,
@@ -33,6 +34,7 @@ const {
 const {
   RegisterSession,
 } = require('../models/RegisterSession');
+const { User } = require('../models/User');
 
 const {
   AuditEvent,
@@ -62,6 +64,7 @@ const { resolveCafeGstin } = require('../utils/cafeTaxIdentity');
 const {
   assertResourceCafeOwnership,
   resolveEffectiveCafeScope,
+  resolveSingleCafeId,
 } = require('../utils/cafeScope');
 
 const auditService = require('../services/auditService');
@@ -523,7 +526,7 @@ const createBill = asyncHandler(async (request, response) => {
   }
   let cafeId = normalizeId(rawCafeId);
   if (role === 'CAFE_ADMIN') {
-    cafeId = request.auth.primaryCafeId || request.auth.assignedCafeIds?.[0] || 'ZC-0001';
+    cafeId = await resolveSingleCafeId(request);
   } else {
     const effectiveCafe = resolveEffectiveCafeScope(request);
     if (effectiveCafe) {
@@ -576,6 +579,14 @@ const createBill = asyncHandler(async (request, response) => {
     itemMap[m.menuItemId] = m;
   }
 
+  // A café may sell an item at its own price. That price wins over the menu price.
+  const offerings = await OutletOffering.find({
+    organisationId: request.auth.organisationId,
+    outletId: cafeId,
+    menuItemId: { $in: itemIds },
+  }).select('menuItemId localPricePaisaOverride').lean();
+  const localPrices = new Map(offerings.map((o) => [o.menuItemId, o.localPricePaisaOverride]));
+
   // GST may be charged only by a café that has a GST number.
   const sellerCafe = await Cafe.findOne({ organisationId: request.auth.organisationId, cafeId })
     .select('registrations')
@@ -591,13 +602,18 @@ const createBill = asyncHandler(async (request, response) => {
 
   for (const li of lineItems) {
     const mId = normalizeId(li.menuItemId);
-    const mItem = itemMap[mId];
+    // An item typed in at the till has no menu record. It may wait on a held bill;
+    // taking the money goes through the order service, which checks its approval.
+    const isOpenItem = li.isOpenItem === true && isImmediateCompletion === false;
+    const mItem = itemMap[mId] || (isOpenItem
+      ? { name: String(li.itemNameSnapshot || 'Open item').trim().slice(0, 120), currentPricePaisa: Math.max(0, Math.round(Number(li.unitPricePaisa) || 0)), taxRatePercent: Number(li.taxRatePercent ?? li.taxRate ?? 5) }
+      : null);
     if (!mItem) {
       throw new ApiError(400, 'MENU_ITEM_NOT_FOUND', `Menu item ${mId} not found.`);
     }
 
     const qty = Math.max(1, Number(li.quantity) || 1);
-    const unitPrice = mItem.currentPricePaisa;
+    const unitPrice = localPrices.get(mId) ?? mItem.currentPricePaisa;
     const modifierPrice = Number(li.modifiers?.modifierPricePaisa) || 0;
     const effectiveUnitPrice = unitPrice + modifierPrice;
     const lineSubtotal = qty * effectiveUnitPrice;
@@ -648,7 +664,8 @@ const createBill = asyncHandler(async (request, response) => {
   let invoiceNumber = null;
   // Cafés without a GST number use their own series, so numbers never repeat once one is added.
   const billSeries = sellerGstin ? 'P' : 'R';
-  try {
+  // A held order is not an invoice yet. It gets a number only when it is paid, so the series has no gaps.
+  if (isImmediateCompletion !== false) try {
     const { allocateInvoiceNumber } = require('../services/gstTaxService');
     const invoiceAlloc = await allocateInvoiceNumber({
       organisationId: request.auth.organisationId,
@@ -741,6 +758,7 @@ const createBill = asyncHandler(async (request, response) => {
     reprints: [],
     businessDate,
     status: shouldComplete ? 'COMPLETED' : 'OPEN',
+    isHeld: !shouldComplete,
     cashierUserId: request.auth.userId,
     saleAttemptId: normalizeId(request.body?.saleAttemptId)
       || (effectiveIdempotencyKey ? `SALE-${effectiveIdempotencyKey}` : `SALE-${seqId}`),
@@ -749,8 +767,12 @@ const createBill = asyncHandler(async (request, response) => {
 
   await bill.save();
 
+  if (!shouldComplete && request.body.replacesHeldBillId) {
+    await closeHeldBill({ request, cafeId, billId: request.body.replacesHeldBillId, note: `Held again as ${seqId}` });
+  }
+
   // If register session exists, update its running metrics
-  if (registerSessionId) {
+  if (registerSessionId && shouldComplete) {
     try {
       const session = await RegisterSession.findOne({ registerSessionId, status: 'OPEN' });
       if (session) {
@@ -1611,6 +1633,67 @@ const getSalesCalendar = asyncHandler(async (request, response) => {
 });
 
 /**
+ * Takes a held order off the open list once it has been paid, held again or
+ * thrown away. Only an unpaid order of the same café can be closed this way.
+ * Without this the same order would be counted twice and block day closing.
+ */
+async function closeHeldBill({ request, cafeId, billId, note, discarded = false }) {
+  const closed = await Bill.findOneAndUpdate(
+    {
+      organisationId: request.auth.organisationId,
+      cafeId,
+      billId: normalizeId(billId),
+      status: 'OPEN',
+      paymentStatus: 'UNPAID',
+      isHeld: true,
+    },
+    {
+      $set: {
+        status: discarded ? 'VOIDED' : 'SPLIT_CLOSED',
+        isHeld: false,
+        ...(discarded ? { voidedByUserId: request.auth.userId, voidedAt: new Date(), voidReason: note } : {}),
+      },
+    },
+    { returnDocument: 'after' }
+  );
+  if (closed) {
+    await recordRequestAudit({
+      request,
+      module: 'POS_BILLING',
+      action: discarded ? 'DISCARD_HELD_ORDER' : 'CLOSE_HELD_ORDER',
+      entityType: 'BILL',
+      entityId: closed.billId,
+      after: { billId: closed.billId, cafeId, totalPaisa: closed.totalPaisa, note },
+      result: 'SUCCESS',
+      riskClassification: discarded ? 'MEDIUM' : 'LOW',
+    });
+  }
+  return closed;
+}
+
+/**
+ * POST /api/v1/bills/tickets/:billId/discard
+ * Throws away a held order that will not be paid. It stays on record as voided.
+ */
+const discardHeldBill = asyncHandler(async (request, response) => {
+  const bill = await Bill.findOne({
+    billId: normalizeId(request.params.billId),
+    organisationId: request.auth.organisationId,
+  }).select('cafeId').lean();
+  if (!bill) throw new ApiError(404, 'BILL_NOT_FOUND', 'This held order was not found.');
+  assertCafeAccess(request, bill.cafeId);
+  const closed = await closeHeldBill({
+    request,
+    cafeId: bill.cafeId,
+    billId: request.params.billId,
+    note: 'Held order discarded at the till',
+    discarded: true,
+  });
+  if (!closed) throw new ApiError(409, 'HELD_ORDER_NOT_OPEN', 'This order is no longer on hold.');
+  return response.status(200).json({ success: true, data: { billId: closed.billId }, correlationId: request.correlationId || null });
+});
+
+/**
  * POST /api/v1/bills/tickets/hold
  * Holds an open ticket.
  */
@@ -1692,7 +1775,7 @@ const openRegisterSession = asyncHandler(async (request, response) => {
   }
   let cafeId = normalizeId(rawCafeId);
   if (role === 'CAFE_ADMIN') {
-    cafeId = request.auth.primaryCafeId || request.auth.assignedCafeIds?.[0] || 'ZC-0001';
+    cafeId = await resolveSingleCafeId(request);
   } else {
     if (!cafeId) {
       throw new ApiError(400, 'CAFE_ID_REQUIRED', 'cafeId is required.');
@@ -1793,7 +1876,7 @@ const recordCashEvent = asyncHandler(async (request, response) => {
     throw new ApiError(400, 'SESSION_ID_REQUIRED', 'registerSessionId is required.');
   }
 
-  const session = await RegisterSession.findOne({
+  let session = await RegisterSession.findOne({
     registerSessionId: normalizeId(registerSessionId),
     organisationId: request.auth.organisationId,
     status: 'OPEN',
@@ -1805,22 +1888,53 @@ const recordCashEvent = asyncHandler(async (request, response) => {
 
   assertCafeAccess(request, session.cafeId);
 
-  const amount = Number(amountPaisa) || 0;
-  session.cashEvents.push({
-    eventType,
-    amountPaisa: amount,
-    reason: typeof reason === 'string' ? reason.trim() : '',
-    actorId: request.auth.userId,
-    timestamp: new Date(),
-  });
-
-  if (eventType === 'CASH_IN') {
-    session.expectedCashPaisa += amount;
-  } else if (eventType === 'CASH_OUT' || eventType === 'SAFE_DROP') {
-    session.expectedCashPaisa = Math.max(0, session.expectedCashPaisa - amount);
+  if (!['CASH_IN', 'CASH_OUT', 'SAFE_DROP', 'NO_SALE_OPEN'].includes(eventType)) {
+    throw new ApiError(400, 'INVALID_CASH_EVENT', 'Choose cash in, cash out, safe drop or no sale.');
+  }
+  const amount = Math.round(Number(amountPaisa) || 0);
+  const note = typeof reason === 'string' ? reason.trim() : '';
+  if (eventType !== 'NO_SALE_OPEN' && amount <= 0) {
+    throw new ApiError(400, 'INVALID_CASH_AMOUNT', 'The cash amount must be greater than zero.');
   }
 
-  await session.save();
+  if (eventType === 'SAFE_DROP') {
+    // One path for safe drops: till, safe and Cash Book move together.
+    const result = await require('../services/cashManagementService').recordCashDrop({
+      organisationId: session.organisationId,
+      cafeId: session.cafeId,
+      registerSessionId: session.registerSessionId,
+      amountPaisa: amount,
+      reason: note || 'Safe drop',
+      authContext: request.auth,
+    });
+    session = result.session;
+  } else if (eventType === 'NO_SALE_OPEN') {
+    session.cashEvents.push({
+      eventType,
+      amountPaisa: 0,
+      reason: note,
+      actorId: request.auth.userId,
+      timestamp: new Date(),
+    });
+    await session.save();
+  } else {
+    const isIn = eventType === 'CASH_IN';
+    const allowedTypes = isIn
+      ? ['CASH_IN', 'PAID_IN', 'CASH_TRANSFER_IN']
+      : ['CASH_OUT', 'PAID_OUT', 'CASH_TRANSFER_OUT'];
+    const askedType = normalizeId(request.body.transactionType);
+    const result = await require('../services/cashLedgerService').recordTillMovement({
+      organisationId: session.organisationId,
+      register: session,
+      direction: isIn ? 'IN' : 'OUT',
+      transactionType: allowedTypes.includes(askedType) ? askedType : eventType,
+      category: normalizeId(request.body.category) || (isIn ? 'FLOAT_TOPUP' : 'PETTY_CASH_EXPENSE'),
+      amountPaisa: amount,
+      description: note,
+      userId: request.auth.userId,
+    });
+    session = result.session;
+  }
 
   await AuditEvent.create({
     organisationId: session.organisationId,
@@ -1915,9 +2029,9 @@ const closeRegisterSession = asyncHandler(async (request, response) => {
 const getRegisterSession = asyncHandler(async (request, response) => {
   const orgId = request.auth.organisationId;
   const role = request.auth.role;
-  let cafeId = request.query.cafeId ? normalizeId(request.query.cafeId) : request.auth.primaryCafeId || request.auth.assignedCafeIds?.[0] || 'ZC-0001';
+  let cafeId = request.query.cafeId ? normalizeId(request.query.cafeId) : await resolveSingleCafeId(request);
   if (role === 'CAFE_ADMIN') {
-    cafeId = request.auth.primaryCafeId || request.auth.assignedCafeIds?.[0] || 'ZC-0001';
+    cafeId = await resolveSingleCafeId(request);
   } else if (role === 'OWNER') {
     const ownerCafes = (Array.isArray(request.auth.assignedCafeIds) ? request.auth.assignedCafeIds : [])
       .map((c) => normalizeId(c))
@@ -1951,6 +2065,41 @@ const getRegisterSession = asyncHandler(async (request, response) => {
 });
 
 /**
+ * GET /api/v1/bills/register/sessions
+ * Till sessions of one café, newest first. With businessDate: that day's
+ * sessions, plus any till still open from an earlier day.
+ */
+const listRegisterSessions = asyncHandler(async (request, response) => {
+  const cafeId = await resolveSingleCafeId(request, request.query.cafeId);
+  assertCafeAccess(request, cafeId);
+
+  const filter = { organisationId: request.auth.organisationId, cafeId };
+  const businessDate = typeof request.query.businessDate === 'string' ? request.query.businessDate.trim() : '';
+  if (businessDate) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) {
+      throw new ApiError(400, 'INVALID_BUSINESS_DATE', 'businessDate must use YYYY-MM-DD format.');
+    }
+    filter.$or = [{ businessDate }, { status: 'OPEN' }];
+  }
+
+  const limit = Math.min(Math.max(Number(request.query.limit) || 30, 1), 100);
+  const sessions = await RegisterSession.find(filter).sort({ openedAt: -1 }).limit(limit).lean();
+
+  const userIds = [...new Set(sessions.map((s) => s.cashierUserId).filter(Boolean))];
+  const users = userIds.length
+    ? await User.find({ organisationId: request.auth.organisationId, userId: { $in: userIds } })
+      .select('userId name').lean()
+    : [];
+  const names = new Map(users.map((u) => [u.userId, u.name]));
+
+  return response.status(200).json({
+    success: true,
+    data: { sessions: sessions.map((s) => ({ ...s, cashierName: names.get(s.cashierUserId) || s.cashierUserId })) },
+    correlationId: request.correlationId || null,
+  });
+});
+
+/**
  * POST /api/v1/bills/:billId/split
  * Processes split tender settlement for an open bill.
  */
@@ -1967,6 +2116,9 @@ const splitBill = asyncHandler(async (request, response) => {
     throw new ApiError(404, 'BILL_NOT_FOUND', `Bill ${billId} not found.`);
   }
   assertResourceCafeOwnership(bill, request, 'Bill');
+  if (bill.paymentStatus === 'PAID' || ['VOIDED', 'REFUNDED'].includes(bill.status)) {
+    throw new ApiError(409, 'BILL_ALREADY_SETTLED', 'This bill is already settled, so its payments cannot be changed.');
+  }
 
   let totalAllocatedPaisa = 0;
   const newTenders = [];
@@ -2093,6 +2245,9 @@ module.exports = {
   recordCashEvent,
   closeRegisterSession,
   getRegisterSession,
+  listRegisterSessions,
+  closeHeldBill,
+  discardHeldBill,
   splitBill,
 };
 

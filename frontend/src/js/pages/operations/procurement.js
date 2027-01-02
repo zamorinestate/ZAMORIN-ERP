@@ -203,7 +203,6 @@ export function renderProcurement(subroute) {
         <div>
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <h1 class="page-title" style="font-size:26px; font-weight:700; color:var(--ink); margin:0;">Procurement Control Centre</h1>
-            <span class="badge" style="background:rgba(180,83,9,0.12); color:#b45309; font-weight:600; font-size:12px; padding:4px 10px; border-radius:12px;">SCR-012 PROC</span>
           </div>
           <p class="page-subtitle" style="font-size:14px; color:var(--muted); margin:4px 0 0;">Source-to-Pay, Supplier Deliveries, GRN Receiving &amp; 3-Way Matching</p>
         </div>
@@ -957,7 +956,7 @@ function renderFilteredOrders(root) {
           }
 
           const hasBill = o.receiptAttachments && o.receiptAttachments.length > 0;
-          const isEditable = !['CLOSED', 'CANCELLED'].includes(o.status);
+          const isEditable = !['CLOSED', 'CANCELLED', 'PARTIALLY_RECEIVED', 'RECEIVED_PENDING_FINAL_POSTING', 'VERIFIED_PENDING_MASTER_APPROVAL', 'RECEIVED'].includes(o.status);
           const isVerifiable = canVerify && ['SUBMITTED', 'APPROVED', 'ORDERED', 'PARTIALLY_RECEIVED', 'VERIFIED_PENDING_MASTER_APPROVAL'].includes(o.status);
           const isApprovable = canApprove && (['SUBMITTED', 'VERIFIED_PENDING_MASTER_APPROVAL'].includes(o.status) || o.needsReapproval);
 

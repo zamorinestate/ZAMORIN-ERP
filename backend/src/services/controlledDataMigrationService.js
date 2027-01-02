@@ -849,7 +849,7 @@ class ControlledDataMigrationService {
               organisationId: cleanOrg,
               lotId,
               itemId: item.itemId,
-              cafeId: run.cafeId || 'ZC-0001',
+              cafeId: run.cafeId,
               supplierLot: item.batchNumber,
               initialQuantity: item.quantity,
               quantityBase: item.quantity,

@@ -17,10 +17,13 @@ const {
   reverseCashTransaction,
 } = require('../controllers/cashController');
 
+const { denyRoles } = require('../middleware/authorize');
+
 const router = express.Router();
 
 router.use(authenticate);
 router.use(attachDeviceContext);
+router.use(denyRoles('STAFF', 'VENDOR'));
 
 router
   .route('/')

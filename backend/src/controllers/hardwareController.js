@@ -2,6 +2,7 @@
 
 const { asyncHandler } = require('../utils/asyncHandler');
 const { ApiError } = require('../utils/ApiError');
+const { resolveSingleCafeId } = require('../utils/cafeScope');
 const hardwareBridgeService = require('../services/hardwareBridgeService');
 const { HardwareTerminal } = require('../models/HardwareTerminal');
 const { Cafe } = require('../models/Cafe');
@@ -349,7 +350,7 @@ const enrollBiometricFingerprint = asyncHandler(async (req, res) => {
   const result = await BiometricFingerprintAdapter.enrollFingerprint({
     userId,
     organisationId: req.auth.organisationId,
-    cafeId: req.auth.cafeId || 'ZC-0001',
+    cafeId: await resolveSingleCafeId(req),
     sampleBase64,
     deviceModel,
     enrolledByUserId: req.auth.userId,
@@ -524,7 +525,7 @@ const syncBiometricClock = asyncHandler(async (req, res) => {
     host,
     port: Number(port),
     timeoutMs: Number(timeoutMs),
-    cafeId: cafeId || req.auth.cafeId || 'ZC-0001',
+    cafeId: await resolveSingleCafeId(req, cafeId),
     organisationId: organisationId || req.auth.organisationId,
   });
   return res.status(200).json({ success: true, data: result });

@@ -529,7 +529,6 @@ export function renderReports(subroute) {
         <div>
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <h1 class="page-title" style="font-size:26px; font-weight:700; color:var(--ink); margin:0;">Reports &amp; Analytics Control Centre</h1>
-            <span class="z-badge" style="background:rgba(180,83,9,0.12); color:#b45309; font-weight:600; font-size:12px; padding:4px 10px; border-radius:12px;">SCR-015 BI</span>
           </div>
           <p class="page-subtitle" style="font-size:14px; color:var(--muted); margin:4px 0 0;">Governed Business Intelligence, Decision Insights &amp; Universal Corporate Exports (ZURF v1)</p>
         </div>
@@ -2960,7 +2959,7 @@ async function renderWorkforceSubtab(root, container) {
   const wf = cachedWorkforce.workforceMetrics || {};
   const headcountCafe = cachedWorkforce.headcountByCafe || [];
   const headcountRole = cachedWorkforce.headcountByRole || [];
-  const schedVsActual = cachedWorkforce.scheduledVsActual || [];
+  const schedVsActual = cachedWorkforce.scheduledVsActual?.byCafe || [];
   const att = cachedWorkforce.attendance || {};
   const ot = cachedWorkforce.overtime || {};
   const pay = cachedWorkforce.payroll || {};
@@ -2969,6 +2968,13 @@ async function renderWorkforceSubtab(root, container) {
 
   const fmt = (v) => Number(v || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 });
   const fmtInt = (v) => Number(v || 0).toLocaleString('en-IN');
+
+  // MISSED_PUNCH becomes "Missed punch".
+  const plain = (code) => {
+    const text = String(code || '').replace(/_/g, ' ').toLowerCase();
+    return escapeHtml(text.charAt(0).toUpperCase() + text.slice(1));
+  };
+  const hours = (minutes) => `${fmtInt(Math.floor((minutes || 0) / 60))}h ${Math.round((minutes || 0) % 60)}m`;
 
   const renderView = (view) => {
     workforceActiveView = view;
@@ -2988,7 +2994,7 @@ async function renderWorkforceSubtab(root, container) {
             <div style="display:flex;flex-direction:column;gap:6px;">
               ${headcountCafe.slice(0, 4).map(c => `
                 <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;">
-                  <span style="font-weight:600;color:var(--ink);">${c.cafeId}</span>
+                  <span style="font-weight:600;color:var(--ink);">${escapeHtml(c.cafeId)}</span>
                   <span style="color:var(--muted);">${c.activeHeadcount} Active (${c.sharePercent}%)</span>
                 </div>
                 <div style="height:4px;background:var(--line);border-radius:2px;overflow:hidden;">
@@ -3004,7 +3010,7 @@ async function renderWorkforceSubtab(root, container) {
               <h4 style="font-size:12px;font-weight:700;color:var(--ink);margin:0;">Shift Coverage & Punctuality</h4>
               <button class="z-btn z-btn-xs z-btn-ghost" data-wf-switch="attendance" style="font-size:11px;" type="button">Details →</button>
             </div>
-            <p style="font-size:11px;color:var(--muted);margin:0 0 10px 0;">Punctuality against scheduled shift rosters with 15-min grace period.</p>
+            <p style="font-size:11px;color:var(--muted);margin:0 0 10px 0;">On-time arrival against each shift, after its grace period.</p>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;text-align:center;">
               <div style="background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:8px;">
                 <div style="font-size:10px;color:var(--muted);">On-Time Rate</div>
@@ -3036,10 +3042,10 @@ async function renderWorkforceSubtab(root, container) {
               ${allExceptions.slice(0, 3).map(e => `
                 <div style="display:flex;justify-content:space-between;align-items:center;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font-size:11px;">
                   <div>
-                    <strong style="color:var(--ink);">${e.employeeName}</strong>
-                    <div style="font-size:10px;color:var(--muted);">${e.cafe} · ${e.type}</div>
+                    <strong style="color:var(--ink);">${escapeHtml(e.employeeName)}</strong>
+                    <div style="font-size:10px;color:var(--muted);">${escapeHtml(e.cafe)} · ${plain(e.type)}</div>
                   </div>
-                  <span class="z-pill ${e.status === 'RESOLVED' ? 'z-pill-mint' : 'z-pill-amber'}" style="font-size:9px;">${e.status}</span>
+                  <span class="z-pill ${e.status === 'RESOLVED' ? 'z-pill-mint' : 'z-pill-amber'}" style="font-size:9px;">${plain(e.status)}</span>
                 </div>
               `).join('') || '<div style="font-size:11px;color:var(--muted);text-align:center;padding:12px;">No active attendance exceptions recorded</div>'}
             </div>
@@ -3058,7 +3064,7 @@ async function renderWorkforceSubtab(root, container) {
               <tbody>
                 ${headcountCafe.map(c => `
                   <tr>
-                    <td><strong>${c.cafeId}</strong></td>
+                    <td><strong>${escapeHtml(c.cafeId)}</strong></td>
                     <td>${c.headcount}</td>
                     <td style="color:var(--mint,#10b981);font-weight:700;">${c.activeHeadcount}</td>
                     <td style="color:var(--muted);">${c.inactiveHeadcount}</td>
@@ -3078,7 +3084,7 @@ async function renderWorkforceSubtab(root, container) {
               <tbody>
                 ${headcountRole.map(r => `
                   <tr>
-                    <td><strong>${r.role}</strong></td>
+                    <td><strong>${plain(r.role)}</strong></td>
                     <td>${r.headcount}</td>
                     <td style="color:var(--mint,#10b981);font-weight:700;">${r.activeHeadcount}</td>
                     <td style="color:var(--muted);">${r.inactiveHeadcount}</td>
@@ -3102,11 +3108,11 @@ async function renderWorkforceSubtab(root, container) {
                 const varColor = s.varianceHours > 0 ? 'var(--coral,#ef4444)' : s.varianceHours < 0 ? 'var(--amber,#d97706)' : 'var(--mint,#10b981)';
                 return `
                   <tr>
-                    <td><strong>${s.cafeId}</strong></td>
+                    <td><strong>${escapeHtml(s.cafeId)}</strong></td>
                     <td>${fmt(s.scheduledHours)}</td>
-                    <td>${fmt(s.actualHours)}</td>
+                    <td>${fmt(s.actualHoursWorked)}</td>
                     <td style="color:${varColor};font-weight:700;">${s.varianceHours > 0 ? '+' : ''}${fmt(s.varianceHours)}</td>
-                    <td><span class="z-pill ${s.rosterCompliancePct >= 90 ? 'z-pill-mint' : 'z-pill-amber'}" style="font-size:9.5px;font-weight:700;">${s.rosterCompliancePct}%</span></td>
+                    <td>${s.rosterCompliancePct === null ? '<span style="color:var(--muted);">No roster</span>' : `<span class="z-pill ${s.rosterCompliancePct >= 90 ? 'z-pill-mint' : 'z-pill-amber'}" style="font-size:9.5px;font-weight:700;">${s.rosterCompliancePct}%</span>`}</td>
                   </tr>
                 `;
               }).join('') || '<tr><td colspan="5" style="text-align:center;padding:12px;color:var(--muted);">No schedule comparison records found</td></tr>'}
@@ -3120,7 +3126,7 @@ async function renderWorkforceSubtab(root, container) {
           <!-- Punctuality Breakdown -->
           <div class="z-card" style="padding:14px;background:var(--surface-sunken);">
             <h4 style="font-size:12px;font-weight:700;color:var(--ink);margin:0 0 4px 0;">Punctuality & Timekeeping Performance</h4>
-            <p style="font-size:10.5px;color:var(--muted);margin:0 0 10px 0;">Attendance events evaluated against published shift slot start times (15-min grace period).</p>
+            <p style="font-size:10.5px;color:var(--muted);margin:0 0 10px 0;">Attendance events evaluated against the start of each shift, after its grace period.</p>
             <div style="display:flex;flex-direction:column;gap:6px;font-size:11.5px;">
               <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--line);">
                 <span style="color:var(--muted);">Total Scheduled Shifts</span><strong>${att.totalScheduledShifts ?? 0}</strong>
@@ -3149,6 +3155,31 @@ async function renderWorkforceSubtab(root, container) {
             </div>
           </div>
 
+          <!-- Per employee -->
+          <div class="z-card" style="padding:14px;background:var(--surface-sunken);grid-column:1/-1;overflow-x:auto;">
+            <h4 style="font-size:12px;font-weight:700;color:var(--ink);margin:0 0 4px 0;">Attendance by Employee</h4>
+            <p style="font-size:10.5px;color:var(--muted);margin:0 0 10px 0;">Days, hours and overtime for each person in this period. The attendance download has the same table.</p>
+            <table class="z-data-table" style="width:100%;font-size:11.5px;">
+              <thead><tr><th>Employee</th><th>Café</th><th>Present</th><th>Late</th><th>Absent</th><th>Leave</th><th>No check-out</th><th>Worked</th><th>Approved OT</th><th>OT to decide</th></tr></thead>
+              <tbody>
+                ${(att.byEmployee || []).map(p => `
+                  <tr>
+                    <td><strong>${escapeHtml(p.employeeName)}</strong></td>
+                    <td>${escapeHtml(p.cafeId)}</td>
+                    <td>${p.daysPresent}</td>
+                    <td>${p.daysLate}${p.lateMinutes ? ` (${p.lateMinutes}m)` : ''}</td>
+                    <td>${p.daysAbsent}</td>
+                    <td>${p.daysOnLeave}</td>
+                    <td>${p.missingCheckOuts}</td>
+                    <td>${hours(p.workedMinutes)}</td>
+                    <td>${hours(p.approvedOvertimeMinutes)}</td>
+                    <td>${hours(p.pendingOvertimeMinutes)}</td>
+                  </tr>
+                `).join('') || '<tr><td colspan="10" style="text-align:center;padding:12px;color:var(--muted);">No attendance in this period</td></tr>'}
+              </tbody>
+            </table>
+          </div>
+
           <!-- Leave Breakdown -->
           <div class="z-card" style="padding:14px;background:var(--surface-sunken);">
             <h4 style="font-size:12px;font-weight:700;color:var(--ink);margin:0 0 4px 0;">Approved Leave Days</h4>
@@ -3158,7 +3189,7 @@ async function renderWorkforceSubtab(root, container) {
               <tbody>
                 ${(att.leaveBreakdown || []).map(l => `
                   <tr>
-                    <td><strong>${l.leaveType}</strong></td>
+                    <td><strong>${plain(l.leaveType)}</strong></td>
                     <td style="font-weight:700;">${l.daysApproved}</td>
                     <td><span class="z-pill z-pill-mint" style="font-size:9px;">APPROVED</span></td>
                   </tr>
@@ -3185,7 +3216,7 @@ async function renderWorkforceSubtab(root, container) {
               <tbody>
                 ${(pay.byCafe || []).map(p => `
                   <tr>
-                    <td><strong>${p.cafeId}</strong></td>
+                    <td><strong>${escapeHtml(p.cafeId)}</strong></td>
                     <td style="font-weight:700;">${pay.wagePrivacyRedacted ? 'REDACTED' : (p.grossPayroll === null ? 'Unavailable' : ('₹' + fmt(p.grossPayroll) + (pay.payrollAvailability === 'PARTIAL_SOURCE' ? ' (Partial)' : '')))}</td>
                     <td>${p.employeeCount || 0}</td>
                     <td>${p.sharePercent ? p.sharePercent + '%' : 'N/A'}</td>
@@ -3225,7 +3256,7 @@ async function renderWorkforceSubtab(root, container) {
                 ${(pay.byRole || []).map(r => `
                   <tr>
                     <td>
-                      <strong>${r.role === 'UNKNOWN_HISTORICAL_JOB_TITLE' ? 'UNKNOWN_HISTORICAL_JOB_TITLE (Unclassified)' : r.role}</strong>
+                      <strong>${r.role === 'UNKNOWN_HISTORICAL_JOB_TITLE' ? 'Job title not recorded' : escapeHtml(r.role)}</strong>
                       ${r.role === 'UNKNOWN_HISTORICAL_JOB_TITLE' ? '<span class="z-pill z-pill-amber" style="font-size:8.5px;margin-left:6px;">Missing Snapshot</span>' : ''}
                     </td>
                     <td style="font-weight:700;">${pay.wagePrivacyRedacted ? 'REDACTED' : (r.grossPayroll === null ? 'Unavailable' : ('₹' + fmt(r.grossPayroll) + (pay.byRoleAvailability === 'PARTIAL_SOURCE' && r.role === 'UNKNOWN_HISTORICAL_JOB_TITLE' ? ' (Unclassified)' : '')))}</td>
@@ -3242,13 +3273,13 @@ async function renderWorkforceSubtab(root, container) {
             <p style="font-size:10.5px;color:var(--muted);margin:0 0 10px 0;">Overtime tracking and sales per labour hour (SPLH).</p>
             <div style="display:flex;flex-direction:column;gap:6px;font-size:11.5px;">
               <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--line);">
-                <span style="color:var(--muted);">Total Overtime Recorded</span><strong>${ot.totalOvertimeHours ?? 0} hrs</strong>
+                <span style="color:var(--muted);">Approved Overtime</span><strong>${ot.totalOvertimeHours ?? 0} hrs</strong>
               </div>
               <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--line);">
                 <span style="color:var(--muted);">Overtime Incidence Rate</span><strong>${ot.overtimeIncidenceRatePct ?? 0}%</strong>
               </div>
               <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--line);">
-                <span style="color:var(--muted);">Unapproved Overtime</span><strong style="color:var(--mint,#10b981);">0 hrs (Governed)</strong>
+                <span style="color:var(--muted);">Overtime Waiting for Approval</span><strong style="color:var(--amber,#d97706);">${ot.pendingOvertimeHours ?? 0} hrs</strong>
               </div>
               <div style="display:flex;justify-content:space-between;padding:5px 0;border-bottom:1px solid var(--line);">
                 <span style="color:var(--muted);">Operational Net Sales</span><strong>₹${fmt(prod.netSales || 0)}</strong>
@@ -3267,7 +3298,7 @@ async function renderWorkforceSubtab(root, container) {
       const filteredEx = allExceptions.filter(e => {
         if (!workforceSearchTerm) return true;
         const term = workforceSearchTerm.toLowerCase();
-        return (e.employeeName || '').toLowerCase().includes(term) || (e.cafe || '').toLowerCase().includes(term) || (e.type || '').toLowerCase().includes(term);
+        return (e.employeeName || '').toLowerCase().includes(term) || (e.cafe || '').toLowerCase().includes(term) || plain(e.type).toLowerCase().includes(term);
       });
 
       body.innerHTML = `
@@ -3277,21 +3308,22 @@ async function renderWorkforceSubtab(root, container) {
               <h4 style="font-size:12px;font-weight:700;color:var(--ink);margin:0;">Workforce & Attendance Exception Centre</h4>
               <p style="font-size:10.5px;color:var(--muted);margin:2px 0 0 0;">Missing punch-outs, late arrivals, overtime, and roster discrepancies.</p>
             </div>
-            <input type="text" id="wf-search-input" class="z-input" placeholder="Search exceptions..." value="${workforceSearchTerm}" style="padding:4px 8px;font-size:11px;width:180px;" />
+            <input type="text" id="wf-search-input" class="z-input" placeholder="Search exceptions..." value="${escapeHtml(workforceSearchTerm)}" style="padding:4px 8px;font-size:11px;width:180px;" />
           </div>
 
           <table class="z-data-table" style="width:100%;font-size:11.5px;">
-            <thead><tr><th>Employee</th><th>Café</th><th>Exception Type</th><th>Duration</th><th>Resolution Status</th></tr></thead>
+            <thead><tr><th>Date</th><th>Employee</th><th>Café</th><th>Exception Type</th><th>Duration</th><th>Resolution Status</th></tr></thead>
             <tbody>
               ${filteredEx.map(e => `
                 <tr>
-                  <td><strong>${e.employeeName}</strong></td>
-                  <td style="color:var(--muted);">${e.cafe}</td>
-                  <td><span class="z-badge warning" style="font-size:9px;">${e.type}</span></td>
+                  <td>${escapeHtml(e.businessDate || '—')}</td>
+                  <td><strong>${escapeHtml(e.employeeName)}</strong></td>
+                  <td style="color:var(--muted);">${escapeHtml(e.cafe)}</td>
+                  <td><span class="z-badge warning" style="font-size:9px;">${plain(e.type)}</span></td>
                   <td>${e.minutes ? `${e.minutes} mins` : '—'}</td>
-                  <td><span class="z-pill ${e.status === 'RESOLVED' ? 'z-pill-mint' : 'z-pill-amber'}" style="font-size:9.5px;font-weight:700;">${e.status}</span></td>
+                  <td><span class="z-pill ${e.status === 'RESOLVED' ? 'z-pill-mint' : 'z-pill-amber'}" style="font-size:9.5px;font-weight:700;">${plain(e.status)}</span></td>
                 </tr>
-              `).join('') || '<tr><td colspan="5" style="text-align:center;padding:16px;color:var(--muted);">No attendance exceptions match criteria</td></tr>'}
+              `).join('') || '<tr><td colspan="6" style="text-align:center;padding:16px;color:var(--muted);">No attendance exceptions match criteria</td></tr>'}
             </tbody>
           </table>
         </div>
@@ -3300,6 +3332,9 @@ async function renderWorkforceSubtab(root, container) {
       body.querySelector('#wf-search-input')?.addEventListener('input', (e) => {
         workforceSearchTerm = e.target.value;
         renderView('exceptions');
+        const box = body.querySelector('#wf-search-input');
+        box.focus();
+        box.setSelectionRange(box.value.length, box.value.length);
       });
     }
 
@@ -3348,7 +3383,7 @@ async function renderWorkforceSubtab(root, container) {
                   const avgTicketInr = ((s.avgTicketPaisa || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2 });
                   return `
                     <tr>
-                      <td><strong>${s.staffName || 'Unassigned Staff'}</strong></td>
+                      <td><strong>${escapeHtml(s.staffName || 'Unassigned Staff')}</strong></td>
                       <td style="font-family:var(--font-mono);color:var(--muted);">${s.staffId || '—'}</td>
                       <td style="text-align:right;font-weight:700;">${s.totalOrdersBilled || s.ordersCount || 0}</td>
                       <td style="text-align:right;font-weight:800;color:var(--mint,#10b981);">₹${netInr}</td>
@@ -3361,7 +3396,7 @@ async function renderWorkforceSubtab(root, container) {
             </table>
           `;
         } catch (err) {
-          box.innerHTML = `<div style="color:var(--coral,#ef4444);padding:16px;text-align:center;font-size:11.5px;">Failed to fetch assignee report: ${err.message || 'Error'}</div>`;
+          box.innerHTML = `<div style="color:var(--coral,#ef4444);padding:16px;text-align:center;font-size:11.5px;">Failed to fetch assignee report: ${escapeHtml(err.message || 'Error')}</div>`;
         }
       };
 
@@ -3396,11 +3431,11 @@ async function renderWorkforceSubtab(root, container) {
       <div style="display:flex;flex-direction:column;gap:6px;">
         <div style="padding:6px 12px;background:rgba(14,165,233,0.06);border:1px solid rgba(14,165,233,0.25);border-radius:6px;font-size:11px;color:var(--primary,#0ea5e9);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
           <span>📋 <strong>Roster Hours:</strong> Published rosters only. Cross-midnight shift durations accurately evaluated.</span>
-          <span style="font-weight:600;">Overall Employee Score: <strong style="color:var(--amber,#d97706);">NOT_CONFIGURED</strong></span>
+          <span style="font-weight:600;">Overall Employee Score: <strong style="color:var(--amber,#d97706);">Not set up</strong></span>
         </div>
         <div style="padding:6px 12px;background:rgba(217,119,6,0.06);border:1px solid rgba(217,119,6,0.25);border-radius:6px;font-size:11px;color:var(--amber,#d97706);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;">
-          <span>⚠️ <strong>Scheduled Labour Cost:</strong> <strong style="color:var(--ink);">UNAVAILABLE</strong> (Hourly wage rate table unlinked to roster slots).</span>
-          <span style="font-weight:600;">Unapproved Overtime: <strong style="color:var(--mint,#10b981);">0 (Strictly Governed)</strong></span>
+          <span>⚠️ <strong>Scheduled Labour Cost:</strong> not available, because hourly wages are not linked to the roster.</span>
+          <span style="font-weight:600;">Overtime waiting for approval: <strong style="color:var(--ink);">${ot.pendingOvertimeHours ?? 0} hrs</strong></span>
         </div>
       </div>
 

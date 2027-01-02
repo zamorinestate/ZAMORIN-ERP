@@ -222,7 +222,6 @@ function renderHeader(userRole, isPrimaryMaster) {
             <h1 style="font-size: 26px; font-weight: 700; color: var(--ink); margin: 0;">
               Zamorin Payroll Control Centre
             </h1>
-            <span class="z-badge" style="background:rgba(180,83,9,0.12); color:#b45309; font-weight:600; font-size:12px; padding:4px 10px; border-radius:12px;">SCR-014 PAYROLL</span>
             ${badge}
           </div>
           <p style="color: var(--muted); font-size: 14px; margin: 4px 0 0; line-height: 1.45;">
