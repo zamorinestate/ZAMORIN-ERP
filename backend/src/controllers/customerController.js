@@ -95,7 +95,7 @@ const {
   recordRequestAudit,
 } = require('../services/auditService');
 
-const { resolveEffectiveCafeScope, assertResourceCafeOwnership } = require('../utils/cafeScope');
+const { resolveEffectiveCafeScope, resolveSingleCafeId, assertResourceCafeOwnership } = require('../utils/cafeScope');
 
 function normalizeId(value) {
   return typeof value === 'string'
@@ -383,7 +383,7 @@ const createCustomer = asyncHandler(async (request, response) => {
     customerType = 'INDIVIDUAL',
     b2bLegalName,
     b2bGstin,
-    preferredCafeId = 'ZC-0001',
+    preferredCafeId = request.auth.primaryCafeId || request.auth.assignedCafeIds?.[0] || '',
     preferredLanguage = 'English',
     consent,
     allowDuplicate = false,
@@ -688,11 +688,13 @@ const listCustomerFeedback = asyncHandler(async (request, response) => {
  * POST /api/v1/customers/feedback
  */
 const createFeedback = asyncHandler(async (request, response) => {
-  const { customerId, cafeId = 'ZC-0001', billId, rating = 5, category = 'SERVICE', comment } = request.body;
+  const { customerId, billId, rating = 5, category = 'SERVICE', comment } = request.body;
 
   if (!comment || typeof comment !== 'string' || !comment.trim()) {
     throw new ApiError(400, 'COMMENT_REQUIRED', 'Feedback comment is required.');
   }
+
+  const cafeId = await resolveSingleCafeId(request, request.body.cafeId);
 
   const seqId = await SequenceCounter.generateId({
     organisationId: request.auth.organisationId,
@@ -954,7 +956,7 @@ const topUpCustomerWalletHandler = asyncHandler(async (request, response) => {
     throw new ApiError(400, 'INVALID_AMOUNT', 'Top-up amount must be a positive integer in paise.');
   }
 
-  const effectiveCafe = resolveEffectiveCafeScope(request) || 'ZC-0001';
+  const effectiveCafe = resolveEffectiveCafeScope(request) || (await resolveSingleCafeId(request));
 
   const result = await topUpWallet({
     organisationId: request.auth.organisationId,
@@ -999,7 +1001,7 @@ const redeemCustomerWalletHandler = asyncHandler(async (request, response) => {
     throw new ApiError(400, 'INVALID_AMOUNT', 'Redemption amount must be a positive integer in paise.');
   }
 
-  const effectiveCafe = resolveEffectiveCafeScope(request) || 'ZC-0001';
+  const effectiveCafe = resolveEffectiveCafeScope(request) || (await resolveSingleCafeId(request));
 
   const result = await redeemWallet({
     organisationId: request.auth.organisationId,
@@ -1087,7 +1089,7 @@ const issueGiftCardHandler = asyncHandler(async (request, response) => {
     throw new ApiError(400, 'INVALID_AMOUNT', 'Gift card initial balance must be a positive integer in paise.');
   }
 
-  const effectiveCafe = resolveEffectiveCafeScope(request) || 'ZC-0001';
+  const effectiveCafe = resolveEffectiveCafeScope(request) || (await resolveSingleCafeId(request));
 
   const result = await issueGiftCard({
     organisationId: request.auth.organisationId,
@@ -1130,7 +1132,7 @@ const redeemGiftCardHandler = asyncHandler(async (request, response) => {
     throw new ApiError(400, 'INVALID_AMOUNT', 'Redemption amount must be a positive integer in paise.');
   }
 
-  const effectiveCafe = resolveEffectiveCafeScope(request) || 'ZC-0001';
+  const effectiveCafe = resolveEffectiveCafeScope(request) || (await resolveSingleCafeId(request));
 
   const result = await redeemGiftCard({
     organisationId: request.auth.organisationId,
@@ -1442,7 +1444,7 @@ const deleteCustomer = asyncHandler(async (request, response) => {
 const requestCustomerOtpHandler = asyncHandler(async (request, response) => {
   const customerId = request.params.customerId ? normalizeId(request.params.customerId) : (request.body.customerId ? normalizeId(request.body.customerId) : null);
   const phone = request.body.phone ? String(request.body.phone).trim() : null;
-  const cafeId = resolveEffectiveCafeScope(request) || 'ZC-0001';
+  const cafeId = resolveEffectiveCafeScope(request) || (await resolveSingleCafeId(request));
 
   const result = await requestCustomerOtp({
     organisationId: request.auth.organisationId,

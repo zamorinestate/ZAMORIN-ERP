@@ -132,7 +132,6 @@ export function renderAdmin(subroute) {
             <h1 class="page-title" style="font-size:26px; font-weight:700; margin:0; color:var(--ink);">
               Administration &amp; Governance
             </h1>
-            <span class="z-badge" style="background:rgba(180,83,9,0.12); color:#b45309; font-weight:600; font-size:12px; padding:4px 10px; border-radius:12px;">SCR-027 ADMIN</span>
             <span class="z-badge" style="background:${isPrimary ? "rgba(16,185,129,0.2)" : "var(--surface-sunken)"}; color:${isPrimary ? "var(--ok)" : "var(--muted)"}; font-weight:700; font-size:11px; padding:4px 8px; border-radius:12px;">
               ${isPrimary ? "PRIMARY MASTER" : "OPERATIONAL MASTER"}
             </span>

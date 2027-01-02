@@ -563,7 +563,7 @@ const billSchema = new mongoose.Schema(
 
     serviceMode: {
       type: String,
-      enum: ['QUICK_SALE', 'DINE_IN', 'TAKEAWAY', 'DELIVERY', 'SCHEDULED_PICKUP'],
+      enum: ['QUICK_SALE', 'DINE_IN', 'TAKEAWAY', 'DELIVERY', 'SCHEDULED_PICKUP', 'STAFF_MEAL', 'COMPLIMENTARY'],
       default: 'QUICK_SALE',
     },
 

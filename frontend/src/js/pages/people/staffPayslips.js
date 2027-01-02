@@ -1629,7 +1629,7 @@ export function renderStaffPayslips() {
             style="color:var(--ink); font-weight:700; font-size:18px; margin:0;"
             class="page-title font-display"
           >
-            My Payslips & Wage Slips (SCR-015)
+            My Payslips & Wage Slips
           </h1>
           <div style="color:var(--muted);" style="font-size:12px; margin-top:3px;">
             View your issued salary statements, earnings, deductions, payment history, annual tax documents and payroll queries.

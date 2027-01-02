@@ -35,7 +35,7 @@ function maskCardNumber(fullNumber) {
  */
 async function topUpWallet({
   organisationId,
-  cafeId = 'ZC-0001',
+  cafeId = null,
   customerId,
   amountPaise,
   sourcePaymentId = null,
@@ -145,7 +145,7 @@ async function topUpWallet({
  */
 async function redeemWallet({
   organisationId,
-  cafeId = 'ZC-0001',
+  cafeId = null,
   customerId,
   amountPaise,
   referenceBillId = null,
@@ -293,7 +293,7 @@ async function redeemWallet({
  */
 async function issueGiftCard({
   organisationId,
-  cafeId = 'ZC-0001',
+  cafeId = null,
   amountPaise,
   purchasedByCustomerId = null,
   validityDays = 365,
@@ -350,7 +350,7 @@ async function issueGiftCard({
  */
 async function redeemGiftCard({
   organisationId,
-  cafeId = 'ZC-0001',
+  cafeId = null,
   giftCardId,
   secretCode,
   amountPaise,

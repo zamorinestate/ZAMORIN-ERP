@@ -24,6 +24,7 @@ const {
 
 const { resolveEffectiveCafeScope, assertResourceCafeOwnership } = require('../utils/cafeScope');
 const auditService = require('../services/auditService');
+const { undoTillMovement } = require('../services/cashLedgerService');
 
 const PAYMENT_METHODS = [
   'CASH',
@@ -759,6 +760,12 @@ const reverseCashTransaction =
             `CR-${datePart}`,
           minimumDigits: 4,
         });
+
+      await undoTillMovement({
+        cashTransaction,
+        userId: request.auth.userId,
+        reason,
+      });
 
       await cashTransaction.reverse({
         userId:

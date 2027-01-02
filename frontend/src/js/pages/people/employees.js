@@ -60,7 +60,6 @@ export function renderEmployees(subroute) {
         <div>
           <div style="display:flex; align-items:center; gap:10px;">
             <h1 style="font-size:26px; font-weight:700; margin:0; color:var(--ink);">Employee Directory &amp; Staffing</h1>
-            <span class="z-badge" style="background:rgba(180,83,9,0.12); color:#b45309; font-weight:600; font-size:12px; padding:4px 10px; border-radius:12px;">SCR-008 HRIS</span>
           </div>
           <p style="font-size:14px; color:var(--muted); margin:4px 0 0;">Authoritative workforce administration, position structure, onboarding, skills matrix, and lifecycle mobility.</p>
         </div>

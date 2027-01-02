@@ -26,7 +26,10 @@ const {
 
 const { authenticate } = require('../middleware/authenticate');
 
+const { denyRoles } = require('../middleware/authorize');
+
 router.use(authenticate);
+router.use(denyRoles('VENDOR'));
 
 // Self-service schedule & requests (must precede /:shiftId)
 router.get('/me/requests', listSelfShiftChangeRequests);

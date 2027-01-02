@@ -10,6 +10,8 @@
 const mongoose = require('mongoose');
 const { CashTransaction } = require('../models/CashTransaction');
 const { RegisterSession } = require('../models/RegisterSession');
+const { SafeCustody } = require('../models/SafeCustody');
+const { ApiError } = require('../utils/ApiError');
 const { SequenceCounter } = require('../models/SequenceCounter');
 
 function getCashBusinessDate(date = new Date()) {
@@ -110,6 +112,109 @@ async function changeOpenRegister({ organisationId, cafeId, registerSessionId, o
   await register.save(options);
 }
 
+/**
+ * One manual till movement from the Cash Book or the drawer screen: money put in
+ * or taken out. Writes the Cash Book entry and moves the till's expected cash in
+ * the same step.
+ */
+async function recordTillMovement({
+  organisationId, register, direction, transactionType, category, amountPaisa, description, userId,
+}) {
+  const amount = Math.round(Number(amountPaisa) || 0);
+  const isIn = direction === 'IN';
+  const { executeTransactionWithRetry } = require('../utils/transactionHelper');
+
+  return executeTransactionWithRetry(async (session) => {
+    const options = session ? { session } : {};
+    const delta = isIn ? amount : -amount;
+    const businessDate = getCashBusinessDate();
+    const cashTransactionId = await nextCashTransactionId(organisationId, businessDate, session);
+
+    const updated = await RegisterSession.findOneAndUpdate(
+      {
+        organisationId,
+        registerSessionId: register.registerSessionId,
+        status: 'OPEN',
+        ...(isIn ? {} : { expectedCashPaisa: { $gte: amount } }),
+      },
+      {
+        $inc: { expectedCashPaisa: delta },
+        $push: {
+          cashEvents: {
+            eventType: isIn ? 'CASH_IN' : 'CASH_OUT',
+            amountPaisa: amount,
+            reason: description || category,
+            actorId: userId,
+            reference: cashTransactionId,
+            timestamp: new Date(),
+          },
+        },
+      },
+      { returnDocument: 'after', ...options }
+    );
+    if (!updated) {
+      throw new ApiError(400, 'INSUFFICIENT_TILL_CASH', 'The till does not hold that much cash, or it was just closed.');
+    }
+
+    const entry = new CashTransaction({
+      cashTransactionId,
+      organisationId,
+      cafeId: register.cafeId,
+      businessDate,
+      transactionType,
+      direction: isIn ? 'IN' : 'OUT',
+      category,
+      amount: amount / 100,
+      paymentMethod: 'CASH',
+      status: 'POSTED',
+      description,
+      referenceType: 'REGISTER_SESSION',
+      referenceId: register.registerSessionId,
+      recordedBy: userId,
+      createdBy: userId,
+    });
+    await entry.save(options);
+    return { session: updated, cashTransaction: entry };
+  });
+}
+
+/**
+ * When a master reverses a till movement, the till (if it is still open) and the
+ * safe go back to what they were. Other kinds of entry are left alone.
+ */
+async function undoTillMovement({ cashTransaction, userId, reason }) {
+  if (cashTransaction.referenceType !== 'REGISTER_SESSION') return;
+  const amountPaisa = Math.round(cashTransaction.amount * 100);
+  const wasIn = cashTransaction.direction === 'IN';
+  if (cashTransaction.category === 'SAFE_DROP') {
+    const safe = await SafeCustody.findOneAndUpdate(
+      {
+        organisationId: cashTransaction.organisationId,
+        cafeId: cashTransaction.cafeId,
+        currentBalancePaisa: { $gte: amountPaisa },
+      },
+      { $inc: { currentBalancePaisa: -amountPaisa }, $set: { lastUpdated: new Date() } }
+    );
+    if (!safe) {
+      throw new ApiError(409, 'SAFE_CASH_ALREADY_MOVED', 'This cash has already left the safe, so the drop cannot be reversed.');
+    }
+  }
+  await changeOpenRegister({
+    organisationId: cashTransaction.organisationId,
+    cafeId: cashTransaction.cafeId,
+    registerSessionId: cashTransaction.referenceId,
+    options: {},
+    deltaPaisa: wasIn ? -amountPaisa : amountPaisa,
+    event: {
+      eventType: wasIn ? 'CASH_OUT' : 'CASH_IN',
+      amountPaisa,
+      reason: `Reversed ${cashTransaction.cashTransactionId}: ${reason}`,
+      actorId: userId,
+      reference: cashTransaction.cashTransactionId,
+    },
+  });
+}
+
 /** Puts back a cash-out that should not stand, for example when an expense is rejected. */
 async function reverseCashOut({ organisationId, category, referenceType, referenceId, userId, reason, adjustRegister = true }) {
   if (mongoose.connection.readyState !== 1) return null;
@@ -134,5 +239,7 @@ module.exports = {
   getCashBusinessDate,
   nextCashTransactionId,
   recordCashOut,
+  recordTillMovement,
   reverseCashOut,
+  undoTillMovement,
 };

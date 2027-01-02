@@ -1,5 +1,7 @@
 'use strict';
 
+const { ApiError } = require('../utils/ApiError');
+
 const {
   RolePermission,
 } = require('../models/RolePermission');
@@ -814,7 +816,18 @@ function blockVendorMutation(request, response) {
   );
 }
 
+/** Turns away whole roles before any handler runs, for reading as well as writing. */
+function denyRoles(...roles) {
+  return (request, response, next) => {
+    if (roles.includes(request.auth?.role)) {
+      return next(new ApiError(403, 'PERMISSION_DENIED', 'You do not have access to this information.'));
+    }
+    return next();
+  };
+}
+
 module.exports = {
+  denyRoles,
   ABSOLUTE_ROLE_RESTRICTIONS,
   authorize,
   requireReason,

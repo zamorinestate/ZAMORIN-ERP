@@ -1,5 +1,8 @@
 'use strict';
 
+const mongoose = require('mongoose');
+
+const { Cafe } = require('../models/Cafe');
 const { ApiError } = require('./ApiError');
 
 /**
@@ -277,8 +280,60 @@ function allowlistWritableFields(body, allowedFields = []) {
   return sanitized;
 }
 
+/**
+ * Resolves the café for an action that needs exactly one café.
+ *
+ * Order: the café asked for, the device or operator café, the user's own café,
+ * then the organisation's only café. Reading may fall back to the first active
+ * café. Anything that writes never guesses between several cafés.
+ *
+ * @param {Object} request Express request object containing req.auth
+ * @param {string} [explicitCafeId] Café already read from the query or body
+ * @returns {Promise<string>} Canonical uppercase Cafe ID
+ */
+async function resolveSingleCafeId(request, explicitCafeId) {
+  const auth = request?.auth || {};
+  const clean = (value) => (typeof value === 'string' ? value.trim().toUpperCase() : '');
+  const own = [auth.primaryCafeId, ...(Array.isArray(auth.assignedCafeIds) ? auth.assignedCafeIds : [])]
+    .map(clean)
+    .filter(Boolean);
+
+  const explicit = clean(explicitCafeId);
+  if (explicit && explicit !== 'ALL') {
+    if (auth.role && auth.role !== 'MASTER' && own.length > 0 && !own.includes(explicit)) {
+      throw new ApiError(
+        403,
+        'CROSS_CAFE_RESOURCE_DENIED',
+        'Cross-café access is denied. You are not authorized for the requested café.'
+      );
+    }
+    return explicit;
+  }
+
+  const bound = clean(auth.deviceContext?.boundCafeId)
+    || clean(auth.operatorSession?.cafeId)
+    || own[0]
+    || clean(auth.cafeId);
+  if (bound) return bound;
+
+  // Only a master reaches this point: everyone else belongs to a café.
+  if (auth.role === 'MASTER' && auth.organisationId && mongoose.connection.readyState === 1) {
+    const cafes = await Cafe.find({ organisationId: auth.organisationId })
+      .select('cafeId status')
+      .sort({ cafeId: 1 })
+      .lean();
+    const open = cafes.filter((cafe) => cafe.status === 'ACTIVE');
+    const reading = request.method === 'GET' || request.method === 'HEAD';
+    if (open.length === 1 || (open.length > 1 && reading)) return open[0].cafeId;
+    if (open.length === 0 && (cafes.length === 1 || (cafes.length > 1 && reading))) return cafes[0].cafeId;
+  }
+
+  throw new ApiError(400, 'CAFE_ID_REQUIRED', 'Choose a café first.');
+}
+
 module.exports = {
   resolveEffectiveCafeScope,
+  resolveSingleCafeId,
   assertResourceCafeOwnership,
   buildEffectiveCafeFilter,
   allowlistWritableFields,

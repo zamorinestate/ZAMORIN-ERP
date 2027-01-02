@@ -24,7 +24,7 @@ const {
 } = require('../services/supervisorApprovalService');
 const { asyncHandler } = require('../utils/asyncHandler');
 const { ApiError } = require('../utils/ApiError');
-const { assertResourceCafeOwnership, resolveEffectiveCafeScope } = require('../utils/cafeScope');
+const { assertResourceCafeOwnership, resolveEffectiveCafeScope, resolveSingleCafeId } = require('../utils/cafeScope');
 
 function normalizeId(value) {
   return typeof value === 'string' ? value.trim().toUpperCase() : '';
@@ -89,6 +89,16 @@ const commitOrder = asyncHandler(async (request, response) => {
       simulatePrinterFailure: Boolean(request.body.simulatePrinterFailure),
     }
   );
+
+  if (orderPayload.heldBillId && result?.success !== false) {
+    const { closeHeldBill } = require('./billController');
+    await closeHeldBill({
+      request,
+      cafeId,
+      billId: orderPayload.heldBillId,
+      note: `Paid as ${result?.bill?.billId || result?.billId || 'a new bill'}`,
+    });
+  }
 
   return response.status(200).json(result);
 });
@@ -682,7 +692,7 @@ const lookupBarcodeOrderController = asyncHandler(async (request, response) => {
 
 const mergeTablesPosController = asyncHandler(async (request, response) => {
   const { targetTableId, sourceTableIds, cafeId } = request.body || {};
-  const targetCafeId = cafeId || request.auth?.primaryCafeId || 'ZC-0001';
+  const targetCafeId = await resolveSingleCafeId(request, cafeId);
   const { TableService } = require('../services/tableService');
   const result = await TableService.mergeTables({
     targetTableId,
@@ -699,7 +709,7 @@ const mergeTablesPosController = asyncHandler(async (request, response) => {
 
 const shiftTablePosController = asyncHandler(async (request, response) => {
   const { fromTableId, toTableId, reason, cafeId } = request.body || {};
-  const targetCafeId = cafeId || request.auth?.primaryCafeId || 'ZC-0001';
+  const targetCafeId = await resolveSingleCafeId(request, cafeId);
   const { TableService } = require('../services/tableService');
   const result = await TableService.shiftTable({
     fromTableId,

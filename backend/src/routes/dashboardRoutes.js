@@ -32,10 +32,13 @@ const {
   upsertTarget,
 } = require('../controllers/dashboardController');
 
+const { denyRoles } = require('../middleware/authorize');
+
 const router = express.Router();
 
 router.use(authenticate);
 router.use(attachDeviceContext);
+router.use(denyRoles('STAFF', 'VENDOR'));
 
 // ── ADM-SCR-001: Cafe Operations Dashboard ───────────────────────────────────
 // Server derives effective cafe from trusted context (device / operator / assigned cafe).

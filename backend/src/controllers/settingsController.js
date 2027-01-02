@@ -32,6 +32,7 @@ const auditService = require('../services/auditService');
 const profilePhotoService = require('../services/profilePhotoService');
 const { documentStorageAdapter } = require('../services/documentStorageAdapter');
 const ApiError = require('../utils/ApiError');
+const { resolveSingleCafeId } = require('../utils/cafeScope');
 
 // â”€â”€ 23 top-level language definitions â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 const LANGUAGE_CATALOGUE = [
@@ -1914,8 +1915,8 @@ const gbpService = require('../services/googleBusinessProfileService');
 
 async function getGoogleBusinessSummary(req, res, next) {
   try {
-    const organisationId = req.user?.organisationId || 'ORG-ZAMORIN';
-    const cafeId = req.query.cafeId || req.user?.primaryCafeId || 'ZC-0001';
+    const organisationId = req.auth.organisationId;
+    const cafeId = await resolveSingleCafeId(req, req.query.cafeId);
     const summary = await gbpService.getProfileSummary({ organisationId, cafeId });
     return res.status(200).json({ success: true, data: summary });
   } catch (err) {
@@ -1925,11 +1926,11 @@ async function getGoogleBusinessSummary(req, res, next) {
 
 async function connectGoogleBusinessProfile(req, res, next) {
   try {
-    const organisationId = req.user?.organisationId || 'ORG-ZAMORIN';
+    const organisationId = req.auth.organisationId;
     const { cafeId, locationId, displayName, accountName, primaryPhone, addressLine } = req.body;
     const result = await gbpService.upsertProfileConnection({
       organisationId,
-      cafeId: cafeId || req.user?.primaryCafeId || 'ZC-0001',
+      cafeId: await resolveSingleCafeId(req, cafeId),
       locationId,
       displayName,
       accountName,
@@ -1944,8 +1945,8 @@ async function connectGoogleBusinessProfile(req, res, next) {
 
 async function disconnectGoogleBusinessProfile(req, res, next) {
   try {
-    const organisationId = req.user?.organisationId || 'ORG-ZAMORIN';
-    const cafeId = req.body?.cafeId || req.query?.cafeId || req.user?.primaryCafeId || 'ZC-0001';
+    const organisationId = req.auth.organisationId;
+    const cafeId = await resolveSingleCafeId(req, req.body?.cafeId || req.query?.cafeId);
     const result = await gbpService.disconnectProfile({ organisationId, cafeId });
     return res.status(200).json(result);
   } catch (err) {
@@ -1955,11 +1956,11 @@ async function disconnectGoogleBusinessProfile(req, res, next) {
 
 async function syncGoogleReviews(req, res, next) {
   try {
-    const organisationId = req.user?.organisationId || 'ORG-ZAMORIN';
+    const organisationId = req.auth.organisationId;
     const { cafeId, reviews } = req.body;
     const result = await gbpService.syncReviews({
       organisationId,
-      cafeId: cafeId || req.user?.primaryCafeId || 'ZC-0001',
+      cafeId: await resolveSingleCafeId(req, cafeId),
       reviews,
     });
     return res.status(200).json(result);
@@ -1970,15 +1971,15 @@ async function syncGoogleReviews(req, res, next) {
 
 async function replyGoogleReview(req, res, next) {
   try {
-    const organisationId = req.user?.organisationId || 'ORG-ZAMORIN';
+    const organisationId = req.auth.organisationId;
     const { reviewId } = req.params;
     const { cafeId, comment } = req.body;
     const result = await gbpService.replyToReview({
       organisationId,
-      cafeId: cafeId || req.user?.primaryCafeId || 'ZC-0001',
+      cafeId: await resolveSingleCafeId(req, cafeId),
       reviewId,
       comment,
-      repliedByUserId: req.user?.userId || 'SYSTEM',
+      repliedByUserId: req.auth.userId || 'SYSTEM',
     });
     return res.status(200).json(result);
   } catch (err) {
@@ -1988,11 +1989,11 @@ async function replyGoogleReview(req, res, next) {
 
 async function updateGoogleBusinessMetrics(req, res, next) {
   try {
-    const organisationId = req.user?.organisationId || 'ORG-ZAMORIN';
+    const organisationId = req.auth.organisationId;
     const { cafeId, metrics } = req.body;
     const result = await gbpService.recordInsightsMetrics({
       organisationId,
-      cafeId: cafeId || req.user?.primaryCafeId || 'ZC-0001',
+      cafeId: await resolveSingleCafeId(req, cafeId),
       metrics,
     });
     return res.status(200).json(result);

@@ -876,7 +876,7 @@ export function wireBell(root) {
       ? [
           { title: "POS & Billing", subtitle: "Active till & order capture", route: "pos" },
           { title: "Shift Attendance", subtitle: "Team shift clock-in", route: "attendance" },
-          { title: "Daily Cash Book", subtitle: "Cash movements & reconciliations", route: "cashbook" },
+          { title: "Daily Cash Book", subtitle: "Cash movements & reconciliations", route: "sales-cash" },
         ]
       : [
           { title: "POS & Billing", subtitle: "Terminal operations", route: "pos" },
@@ -1343,6 +1343,16 @@ export function closeAllModals() {
 /* -------------------------------------------------------------------------
    Confirmation Dialog
    ------------------------------------------------------------------------- */
+function escapeHtml(str) {
+  if (typeof str !== 'string') return '';
+  return str
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
 export function confirmAction(input, legacyOnConfirm) {
   // Supports both the object form and the legacy (message, onConfirm) form used
   // by many existing call sites.
@@ -1353,8 +1363,13 @@ export function confirmAction(input, legacyOnConfirm) {
 
   const {
     title = "Confirm Action",
-    description = "Are you sure you want to proceed with this operation?",
-    confirmLabel = "Confirm",
+    // Many screens pass their plain text as "message" and "confirmText".
+    message = "",
+    confirmText = "Confirm",
+    description = message
+      ? escapeHtml(message)
+      : "Are you sure you want to proceed with this operation?",
+    confirmLabel = confirmText,
     danger = false,
     onConfirm,
   } = options;
@@ -1417,15 +1432,6 @@ export function showToast(message, type = "mint", title = "") {
     cobalt: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" style="color:var(--accent-cobalt, #3b82f6); flex-shrink:0;"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>`,
   };
 
-  function escapeHtml(str) {
-    if (typeof str !== 'string') return '';
-    return str
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;")
-      .replace(/'/g, "&#039;");
-  }
 
   const defaultTitles = {
     mint: "Success",

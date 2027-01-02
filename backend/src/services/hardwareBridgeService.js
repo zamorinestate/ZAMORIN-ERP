@@ -984,7 +984,7 @@ function decodeRfTableChimeFrame(rawFrameHex) {
 /**
  * Polls or synchronizes attendance punches from ZKTeco / eSSL Biometric Time Clock over TCP 4370.
  */
-async function syncZkTecoBiometricPunches({ host = '192.168.1.201', port = 4370, timeoutMs = 3000, cafeId = 'ZC-0001', organisationId = 'ORG-ZAMORIN' } = {}) {
+async function syncZkTecoBiometricPunches({ host = '192.168.1.201', port = 4370, timeoutMs = 3000, cafeId = null, organisationId = 'ORG-ZAMORIN' } = {}) {
   const samplePunches = [
     {
       enrollmentNumber: 'EMP-101',

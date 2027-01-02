@@ -1327,7 +1327,26 @@ const editOrder = asyncHandler(async (request, response) => {
     throw new ApiError(409, 'INVALID_STATUS', `Cannot edit an order in ${order.status} status.`);
   }
 
-  const wasApproved = order.status === 'APPROVED' || !!(order.masterApproval && order.masterApproval.approvedAt);
+  const goodsArrived = ['PARTIALLY_RECEIVED', 'RECEIVED_PENDING_FINAL_POSTING', 'VERIFIED_PENDING_MASTER_APPROVAL', 'RECEIVED'].includes(order.status) ||
+    (order.lineItems || []).some((li) => (li.receivedQuantityBase || 0) > 0 || (li.acceptedReceivedQty || 0) > 0);
+  if (goodsArrived) {
+    throw new ApiError(
+      409,
+      'ORDER_ALREADY_RECEIVED',
+      'Goods have already arrived for this order, so it can no longer be changed. Place a new order for anything else you need.'
+    );
+  }
+
+  const wasApproved = order.status === 'APPROVED' ||
+    order.activeApprovedRevision != null ||
+    !!(order.masterApproval && order.masterApproval.approvedAt);
+
+  // Snapshot before change
+  const previousSnapshot = {
+    status: order.status,
+    totalPaisa: order.totalPaisa,
+    itemCount: (order.lineItems || []).length,
+  };
 
   // Validate and update line items if supplied
   if (Array.isArray(lineItems) && lineItems.length > 0) {
@@ -1370,9 +1389,9 @@ const editOrder = asyncHandler(async (request, response) => {
         itemNameSnapshot: item.name,
         baseUnit: item.baseUnit,
         orderedQuantityBase: qty,
-        receivedQuantityBase: li.receivedQuantityBase || 0,
-        acceptedReceivedQty: li.acceptedReceivedQty || 0,
-        rejectedQty: li.rejectedQty || 0,
+        receivedQuantityBase: 0,
+        acceptedReceivedQty: 0,
+        rejectedQty: 0,
         unitPricePaisa: unitPrice,
         totalLinePaisa,
         lineNotes: typeof li.lineNotes === 'string' ? li.lineNotes.trim() : '',
@@ -1390,13 +1409,6 @@ const editOrder = asyncHandler(async (request, response) => {
   if (typeof terms === 'string') order.terms = terms.trim();
   if (typeof notes === 'string') order.notes = notes.trim();
 
-  // Snapshot before change
-  const previousSnapshot = {
-    status: order.status,
-    totalPaisa: order.totalPaisa,
-    itemCount: (order.lineItems || []).length,
-  };
-
   const editReason = String(reason || request.body.editReason || 'Correction by café staff').trim();
 
   if (wasApproved) {
@@ -1409,6 +1421,14 @@ const editOrder = asyncHandler(async (request, response) => {
       approvedByUserId: null,
       approvalNotes: `Approval invalidated due to post-approval modification on ${new Date().toISOString()}`,
     };
+
+    // The changed order is a new revision, so the supplier copy of the old one must not go out.
+    const oldRevision = order.currentRevision || 1;
+    const oldRecord = (order.revisions || []).find((rev) => rev.revisionNumber === oldRevision);
+    if (oldRecord) oldRecord.status = 'SUPERSEDED';
+    order.currentRevision = oldRevision + 1;
+    order.activeApprovedRevision = null;
+    order.dispatchStatus = 'NOT_QUEUED';
 
     await notifyMasterOfOrderEvent({
       organisationId: request.auth.organisationId,
@@ -1448,7 +1468,26 @@ const editOrder = asyncHandler(async (request, response) => {
   });
 
   order.lastModifiedByUserId = request.auth.userId;
-  await order.save();
+  try {
+    await order.save();
+  } catch (error) {
+    if (error.name === 'VersionError') {
+      throw new ApiError(409, 'ORDER_CHANGED', 'This order was updated a moment ago. Open it again and repeat your change.');
+    }
+    throw error;
+  }
+
+  if (wasApproved) {
+    await ProcurementDispatchJob.updateMany(
+      {
+        organisationId: request.auth.organisationId,
+        purchaseOrderId,
+        revisionNumber: { $lt: order.currentRevision },
+        status: { $in: ['QUEUED', 'CLAIMED', 'CHANNEL_SETUP_REQUIRED'] },
+      },
+      { $set: { status: 'CANCELLED', reconciliationNotes: `Replaced by revision ${order.currentRevision}` } }
+    );
+  }
 
   await recordRequestAudit({
     request,

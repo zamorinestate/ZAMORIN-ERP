@@ -64,7 +64,7 @@ class BiometricFingerprintAdapter {
   static async enrollFingerprint({
     userId,
     organisationId = 'ORG-ZAMORIN',
-    cafeId = 'ZC-0001',
+    cafeId = null,
     sampleBase64,
     rawMinutiaeData,
     deviceModel = 'MANTRA_MFS100',

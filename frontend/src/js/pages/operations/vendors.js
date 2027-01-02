@@ -10,6 +10,22 @@ import { navigate } from "../../router.js";
 
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
+// The same lists the server accepts (backend/src/models/Vendor.js).
+const SUPPLY_CATEGORIES = {
+  FOOD_BEVERAGE: "Food & Beverage", DAIRY: "Dairy", PACKAGING: "Packaging", CLEANING_SUPPLIES: "Cleaning & Hygiene",
+  EQUIPMENT: "Equipment & Spares", MAINTENANCE: "Repairs & Maintenance", STATIONERY: "Stationery",
+  TECHNOLOGY: "Technology", SERVICES: "Other Services", OTHER: "Other",
+};
+const SUPPLIER_TYPES = { GOODS: "Goods", SERVICES: "Services", GOODS_AND_SERVICES: "Goods and services" };
+const PAYMENT_TERMS = {
+  COD: "Cash on delivery", ADVANCE: "Paid in advance", NET_7: "7 days", NET_15: "15 days", NET_30: "30 days",
+  NET_45: "45 days", NET_60: "60 days", CREDIT: "On credit",
+};
+const SUPPLIER_STATUSES = { ACTIVE: "Active", SUSPENDED: "On hold", ONBOARDING: "Being set up", DRAFT: "Draft", BLACKLISTED: "Blacklisted", ARCHIVED: "Archived" };
+const labelOf = (list, value, fallback = "—") => escapeHtml(list[value] || (value ? String(value).replaceAll("_", " ").toLowerCase().replace(/^./, (c) => c.toUpperCase()) : fallback));
+const optionsOf = (list, selected) => Object.entries(list)
+  .map(([value, label]) => `<option value="${value}" ${value === selected ? "selected" : ""}>${escapeHtml(label)}</option>`).join("");
+
 let currentActiveTab = "DIRECTORY";
 let liveVendors = null;
 let liveOrders = null;
@@ -245,6 +261,7 @@ async function ensureActiveTabData() {
   if (currentActiveTab === "AP_QUEUE" && !isLoaded(liveApInvoices)) loaders.push(loadApQueue);
   if (currentActiveTab === "BANK_GOVERNANCE" && customPaymentTypes.length === 0) loaders.push(loadCustomPaymentTypes);
   if (currentActiveTab === "CONTINUITY_RISK" && fallbackSuppliers.length === 0) loaders.push(loadFallbackSuppliers);
+  if (currentActiveTab === "CONTINUITY_RISK" && !isLoaded(liveContinuity) && !attemptedLoads.has("continuity")) loaders.push(loadContinuity);
   if (currentActiveTab === "VENDOR_LEDGER") {
     const vendorId = selectedLedgerVendorId || liveVendors?.[0]?.vendorId || null;
     if (vendorId && (liveLedgerVendorId !== vendorId || !isLoaded(liveLedgerData))) {
@@ -438,7 +455,6 @@ export function renderVendors(subroute) {
         <div>
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
             <h1 class="page-title" style="font-size:26px; font-weight:700; margin:0; color:var(--ink);">Supplier &amp; Vendor Control Centre</h1>
-            <span class="badge" style="background:rgba(180,83,9,0.12); color:#b45309; font-weight:600; font-size:12px; padding:4px 10px; border-radius:12px;">SCR-025 VENDORS</span>
           </div>
           <p class="page-subtitle" style="font-size:14px; color:var(--muted); margin:4px 0 0;">
             Source governance, order placement lifecycle, physical GRN arrival, 3-way matching &amp; server-authoritative MASTER stock posting.
@@ -583,24 +599,14 @@ function renderDirectoryTab(vendors, isMaster) {
         <div style="display:flex;gap:10px;flex-wrap:wrap;flex:1;">
           <input type="text" id="vnd-search-input" class="form-control" placeholder="Search supplier name, ID, or GSTIN..." value="${searchQuery}" style="max-width:320px;" />
           <select id="vnd-filter-cat" class="form-control" style="max-width:180px;">
-            <option value="ALL" ${selectedCategory === "ALL" ? "selected" : ""}>All Categories</option>
-            <option value="FOOD_BEVERAGE" ${selectedCategory === "FOOD_BEVERAGE" ? "selected" : ""}>Food &amp; Beverage</option>
-            <option value="DAIRY" ${selectedCategory === "DAIRY" ? "selected" : ""}>Dairy</option>
-            <option value="PACKAGING" ${selectedCategory === "PACKAGING" ? "selected" : ""}>Packaging</option>
-            <option value="MAINTENANCE" ${selectedCategory === "MAINTENANCE" ? "selected" : ""}>Equipment / Spares</option>
-          </select>
+            <option value="ALL">All Categories</option>${optionsOf(SUPPLY_CATEGORIES, selectedCategory)}
+              </select>
           <select id="vnd-filter-type" class="form-control" style="max-width:160px;">
-            <option value="ALL" ${selectedType === "ALL" ? "selected" : ""}>All Types</option>
-            <option value="GOODS" ${selectedType === "GOODS" ? "selected" : ""}>Goods Supplier</option>
-            <option value="SERVICE" ${selectedType === "SERVICE" ? "selected" : ""}>Pure Service</option>
-            <option value="HYBRID" ${selectedType === "HYBRID" ? "selected" : ""}>Hybrid</option>
-          </select>
+            <option value="ALL">All Types</option>${optionsOf(SUPPLIER_TYPES, selectedType)}
+              </select>
           <select id="vnd-filter-status" class="form-control" style="max-width:150px;">
-            <option value="ALL" ${selectedStatus === "ALL" ? "selected" : ""}>All Statuses</option>
-            <option value="ACTIVE" ${selectedStatus === "ACTIVE" ? "selected" : ""}>Active</option>
-            <option value="SUSPENDED" ${selectedStatus === "SUSPENDED" ? "selected" : ""}>Suspended</option>
-            <option value="ON_HOLD" ${selectedStatus === "ON_HOLD" ? "selected" : ""}>On Hold</option>
-          </select>
+            <option value="ALL">All Statuses</option>${optionsOf(SUPPLIER_STATUSES, selectedStatus)}
+              </select>
         </div>
         <div style="font-size:13px;color:var(--muted);font-weight:600;">Showing ${filtered.length} of ${vendors.length} Suppliers</div>
       </div>
@@ -626,10 +632,10 @@ function renderDirectoryTab(vendors, isMaster) {
                     .map((v) => {
                       const statusBadge =
                         v.status === "ACTIVE"
-                          ? `<span class="badge badge-success">ACTIVE</span>`
+                          ? `<span class="badge badge-success">Active</span>`
                           : v.status === "SUSPENDED"
-                          ? `<span class="badge badge-danger">SUSPENDED</span>`
-                          : `<span class="badge badge-neutral">${v.status}</span>`;
+                          ? `<span class="badge badge-danger">On hold</span>`
+                          : `<span class="badge badge-neutral">${labelOf(SUPPLIER_STATUSES, v.status)}</span>`;
 
                       const primaryContact = (v.contactPersons || []).find((c) => c.isPrimary) || v.contactPersons?.[0] || {};
 
@@ -640,8 +646,8 @@ function renderDirectoryTab(vendors, isMaster) {
                             <div style="font-size:11px;color:var(--muted);font-family:monospace;">${v.vendorId} ${v.tradeName ? `• ${v.tradeName}` : ""}</div>
                           </td>
                           <td>
-                            <div style="font-weight:600;font-size:13px;">${v.category}</div>
-                            <span class="badge badge-neutral" style="font-size:10px;">${v.supplierType || "GOODS"}</span>
+                            <div style="font-weight:600;font-size:13px;">${labelOf(SUPPLY_CATEGORIES, v.category)}</div>
+                            <span class="badge badge-neutral" style="font-size:10px;">${labelOf(SUPPLIER_TYPES, v.supplierType || "GOODS")}</span>
                           </td>
                           <td>
                             <div style="font-size:12px;font-family:monospace;">GST: ${v.gstNumber || "N/A"}</div>
@@ -652,7 +658,7 @@ function renderDirectoryTab(vendors, isMaster) {
                             <div style="font-size:11px;color:var(--muted);">${v.phone || primaryContact.phone || "No phone"}</div>
                           </td>
                           <td>
-                            <div style="font-weight:600;font-size:13px;">${v.paymentTerms || "NET_30"}</div>
+                            <div style="font-weight:600;font-size:13px;">${labelOf(PAYMENT_TERMS, v.paymentTerms || "NET_30")}</div>
                             <div style="font-size:11px;color:var(--muted);">Limit: ₹${(v.creditLimitInr || 0).toLocaleString("en-IN")}</div>
                           </td>
                           <td>
@@ -667,7 +673,7 @@ function renderDirectoryTab(vendors, isMaster) {
                               isMaster
                                 ? `
                                 <button class="btn btn-sm btn-ghost vnd-edit-btn" data-id="${v.vendorId}" type="button" title="Edit Master Data">Edit</button>
-                                <button class="btn btn-sm btn-ghost vnd-hold-btn" data-id="${v.vendorId}" type="button" title="Manage Holds">Holds</button>
+                                <button class="btn btn-sm btn-ghost vnd-hold-btn" data-id="${v.vendorId}" type="button">${v.status === "SUSPENDED" ? "Release hold" : "Put on hold"}</button>
                               `
                                 : ""
                             }
@@ -1129,7 +1135,7 @@ function renderPerformanceTab(vendors) {
                     <div style="font-weight:700; color:var(--ink);">${v.name}</div>
                     <div style="font-size:11px; font-family:var(--font-mono, monospace); color:var(--muted);">${v.vendorId}</div>
                   </td>
-                  <td style="padding:8px 10px;"><span class="badge badge-neutral">${v.category}</span></td>
+                  <td style="padding:8px 10px;"><span class="badge badge-neutral">${labelOf(SUPPLY_CATEGORIES, v.category)}</span></td>
                   <td style="padding:8px 10px;">
                     <div style="font-weight:800; font-family:var(--font-mono, monospace); color:${isExcellent ? "var(--success)" : "#b45309"}; font-size:14px;">${show(m.otifPercent, "%")}</div>
                   </td>
@@ -1150,51 +1156,48 @@ function renderPerformanceTab(vendors) {
 
 // ── Tab 6: Supply Continuity & Single Source Risk Matrix ─────────────────────
 
+function renderContinuityCards() {
+  if (!isLoaded(liveContinuity)) return `<div style="padding:24px;text-align:center;color:var(--muted);">${attemptedLoads.has("continuity") ? "This could not be loaded. Use Refresh to try again." : "Loading items..."}</div>`;
+  if (!liveContinuity.length) return `<div style="padding:24px;text-align:center;color:var(--muted);">No inventory items yet. Add items, then link them to suppliers in each supplier’s catalogue.</div>`;
+  const badges = {
+    NO_APPROVED_SOURCE: ["badge-danger", "No supplier"],
+    SINGLE_SOURCE_WARNING: ["badge-warning", "One supplier"],
+    SECURE_ALTERNATE_EXISTS: ["badge-success", "Two or more"],
+  };
+  const order = Object.keys(badges);
+  const rank = (item) => order.indexOf(item.continuityStatus) - (item.isCritical ? 0.5 : 0);
+  return `<div class="table-wrap"><table class="table" style="width:100%;">
+    <thead><tr><th>Item</th><th>Category</th><th>Suppliers</th><th>Status</th></tr></thead>
+    <tbody>${[...liveContinuity].sort((a, b) => rank(a) - rank(b)).map((item) => {
+      const [tone, text] = badges[item.continuityStatus] || ["badge-neutral", "—"];
+      return `<tr>
+        <td><strong>${escapeHtml(item.itemName || item.itemId)}</strong>${item.isCritical ? ` <span class="badge badge-neutral">Critical</span>` : ""}</td>
+        <td>${labelOf({}, item.category)}</td>
+        <td>${item.suppliers.length ? item.suppliers.map((sup) => `${escapeHtml(sup.vendorName)}${sup.currentPricePaisa ? ` (₹${(sup.currentPricePaisa / 100).toLocaleString("en-IN")})` : ""}`).join(", ") : "—"}</td>
+        <td><span class="badge ${tone}">${text}</span></td>
+      </tr>`;
+    }).join("")}</tbody></table></div>`;
+}
+
+async function loadContinuity() {
+  if (attemptedLoads.has("continuity")) return false;
+  markAttempted("continuity");
+  try {
+    const res = await apiGet("/api/v1/vendors/continuity");
+    if (res?.success) liveContinuity = res.data?.continuity || [];
+  } catch { /* the table says it could not be loaded */ }
+  return true;
+}
+
 function renderContinuityRiskTab(vendors) {
   return `
     <div class="card" style="padding:20px;">
       <div style="margin-bottom:18px;">
-        <h2 style="font-size:18px;font-weight:700;margin:0 0 4px;color:var(--ink);">Supply Continuity &amp; Single-Source Vulnerability Matrix</h2>
-        <p style="font-size:13px;color:var(--muted);margin:0;">Proactive identification of sole-source dependencies across core roasted coffee beans, dairy, packaging, and critical equipment spares.</p>
+        <h2 style="font-size:18px;font-weight:700;margin:0 0 4px;color:var(--ink);">Items that depend on one supplier</h2>
+        <p style="font-size:13px;color:var(--muted);margin:0;">Worked out from the items in each active supplier’s catalogue. Items with one supplier or none need a second choice.</p>
       </div>
 
-      <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:16px;">
-        <div style="border:1px solid var(--border);border-radius:8px;padding:16px;background:var(--surface);">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <div style="font-weight:700;color:var(--ink);">Monsooned Malabar Beans (ITEM-COFFEE-01)</div>
-            <span class="badge badge-warning">Single Source</span>
-          </div>
-          <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">Category: Food &amp; Beverage • Critical Core Menu SKU</div>
-          <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:6px;">
-            <div>Primary: <strong>Specialty Roastery</strong> (₹1,200/kg)</div>
-            <div style="color:#b45309;margin-top:4px;">⚠ Alternate supplier qualification recommended.</div>
-          </div>
-        </div>
-
-        <div style="border:1px solid var(--border);border-radius:8px;padding:16px;background:var(--surface);">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <div style="font-weight:700;color:var(--ink);">Standard Full Cream Milk (ITEM-MILK-01)</div>
-            <span class="badge badge-success">High Security</span>
-          </div>
-          <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">Category: Dairy • Daily Fresh SKU</div>
-          <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:6px;">
-            <div>Primary: <strong>KMF Nandini Depot</strong> (Daily AM delivery)</div>
-            <div style="color:var(--success);margin-top:4px;">✓ Local secondary dairy contingency established.</div>
-          </div>
-        </div>
-
-        <div style="border:1px solid var(--border);border-radius:8px;padding:16px;background:var(--surface);">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <div style="font-weight:700;color:var(--ink);">Espresso Machine Servicing (ITEM-SVC-ESPRESSO)</div>
-            <span class="badge badge-neutral">OEM Exclusive</span>
-          </div>
-          <div style="font-size:12px;color:var(--muted);margin-bottom:10px;">Category: Maintenance • Pure Service Line</div>
-          <div style="font-size:12px;background:var(--bg);padding:10px;border-radius:6px;">
-            <div>Exclusive: <strong>La Marzocco Technical Services</strong></div>
-            <div style="color:var(--muted);margin-top:4px;">OEM sole-source maintenance contract in place.</div>
-          </div>
-        </div>
-      </div>
+      ${renderContinuityCards()}
 
       <!-- Cross-Outlet Fallback Supplier Configuration (F145) -->
       <div style="margin-top:24px; padding-top:16px; border-top:1px solid var(--line);">
@@ -1203,7 +1206,7 @@ function renderContinuityRiskTab(vendors) {
             <h2 style="font-size:15px; font-weight:800; margin:0; color:var(--ink); letter-spacing:-0.01em;">Cross-Outlet Fallback Suppliers</h2>
             <span class="badge badge-neutral" style="font-family:var(--font-mono, monospace); font-weight:700; font-size:11.5px;">${fallbackSuppliers.length}</span>
           </div>
-          <button class="btn btn-sm btn-primary fs-add-btn" data-cafe-id="ZC-0001" type="button">+ Add Fallback</button>
+          <button class="btn btn-sm btn-primary fs-add-btn" type="button">+ Add Fallback</button>
         </div>
         <p style="font-size:12.5px; color:var(--muted); margin:0 0 12px;">
           Configure which vendor to fall back to per café when the primary is unavailable. Per the procurement freeze, this only configures fallback selection inside approved substitutes — it never creates POs or bypasses MASTER approval.
@@ -2046,7 +2049,7 @@ export function wireVendors(container, subroute) {
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;background:var(--bg);padding:14px;border-radius:6px;font-size:13px;">
             <div>
               <div><strong>Supplier ID:</strong> ${vendor.vendorId}</div>
-              <div><strong>Category:</strong> ${vendor.category} (${vendor.supplierType || "GOODS"})</div>
+              <div><strong>Category:</strong> ${labelOf(SUPPLY_CATEGORIES, vendor.category)} (${labelOf(SUPPLIER_TYPES, vendor.supplierType || "GOODS")})</div>
               <div><strong>GSTIN:</strong> ${vendor.gstNumber || "N/A"}</div>
               <div><strong>PAN:</strong> ${vendor.panNumber || "N/A"}</div>
             </div>
@@ -2128,21 +2131,13 @@ export function wireVendors(container, subroute) {
             <div>
               <label class="form-label">Supply Category</label>
               <select id="edit-vnd-cat" class="form-control">
-                <option value="FOOD_BEVERAGE" ${vendor.category === "FOOD_BEVERAGE" ? "selected" : ""}>Food &amp; Beverage</option>
-                <option value="DAIRY" ${vendor.category === "DAIRY" ? "selected" : ""}>Dairy</option>
-                <option value="PACKAGING" ${vendor.category === "PACKAGING" ? "selected" : ""}>Packaging</option>
-                <option value="MAINTENANCE" ${vendor.category === "MAINTENANCE" ? "selected" : ""}>Equipment &amp; Spares</option>
-                <option value="CLEANING" ${vendor.category === "CLEANING" ? "selected" : ""}>Cleaning &amp; Hygiene</option>
+                ${optionsOf(SUPPLY_CATEGORIES, vendor.category)}
               </select>
             </div>
             <div>
               <label class="form-label">Payment Terms</label>
               <select id="edit-vnd-terms" class="form-control">
-                <option value="IMMEDIATE" ${vendor.paymentTerms === "IMMEDIATE" ? "selected" : ""}>Immediate / COD</option>
-                <option value="NET_7" ${vendor.paymentTerms === "NET_7" ? "selected" : ""}>Net 7 Days</option>
-                <option value="NET_15" ${vendor.paymentTerms === "NET_15" ? "selected" : ""}>Net 15 Days</option>
-                <option value="NET_30" ${vendor.paymentTerms === "NET_30" ? "selected" : ""}>Net 30 Days</option>
-                <option value="NET_45" ${vendor.paymentTerms === "NET_45" ? "selected" : ""}>Net 45 Days</option>
+                ${optionsOf(PAYMENT_TERMS, vendor.paymentTerms)}
               </select>
             </div>
           </div>
@@ -2194,29 +2189,40 @@ export function wireVendors(container, subroute) {
       const vendorId = btn.dataset.id;
       const vendor = (liveVendors || SAMPLE_VENDORS).find((v) => v.vendorId === vendorId);
       if (!vendor) return;
-      const isHold = vendor.status === "ON_HOLD";
-      const nextStatus = isHold ? "ACTIVE" : "ON_HOLD";
+      const isHold = vendor.status === "SUSPENDED";
+
+      const change = async (confirmed) => {
+        try {
+          const res = await apiPost(`/api/v1/vendors/${vendorId}/status`, {
+            status: isHold ? "ACTIVE" : "SUSPENDED",
+            reason: isHold ? "Hold released" : "Put on hold",
+            ...(confirmed ? { forceDeactivate: true } : {}),
+          });
+          if (res?.warning === "PREFLIGHT_OPEN_OBLIGATIONS") {
+            const count = (res.openOrders || []).length;
+            confirmAction({
+              title: `${vendor.name} still has open orders`,
+              message: `${count} purchase ${count === 1 ? "order is" : "orders are"} not finished yet. They stay open if you put this supplier on hold.`,
+              confirmText: "Put on hold anyway",
+              onConfirm: () => change(true),
+            });
+            return;
+          }
+          if (!res?.success) throw new Error(res?.message || "The status was not changed.");
+          showToast(isHold ? `${vendor.name} can be ordered from again.` : `${vendor.name} is on hold.`, "success");
+          await refreshFinancialViews();
+        } catch (err) {
+          showToast(err.message || "The status was not changed.", "error");
+        }
+      };
 
       confirmAction({
-        title: isHold ? `Release Hold on ${vendor.name}?` : `Place ${vendor.name} on Hold?`,
+        title: isHold ? `Release the hold on ${vendor.name}?` : `Put ${vendor.name} on hold?`,
         message: isHold
-          ? `Releasing the hold will re-enable purchase order creation and deliveries for this supplier.`
-          : `Placing this supplier on hold will block new purchase orders and flag pending shipments.`,
-        confirmText: isHold ? "Release Hold" : "Place on Hold",
-        onConfirm: async () => {
-          try {
-            const res = await apiPost(`/api/v1/vendors/${vendorId}/status`, { status: nextStatus });
-            if (res?.success) {
-              showToast(`Supplier ${vendorId} status changed to ${nextStatus}.`, "success");
-              // Server confirmed → reload the directory rather than trusting a local echo.
-              await refreshFinancialViews();
-            } else {
-              showToast(res?.message || "Failed to update status.", "error");
-            }
-          } catch (err) {
-            showToast(err.message || `Failed to update status for ${vendorId}.`, "error");
-          }
-        },
+          ? "New purchase orders can be sent to this supplier again."
+          : "New purchase orders to this supplier will be blocked.",
+        confirmText: isHold ? "Release hold" : "Put on hold",
+        onConfirm: () => change(false),
       });
     });
   });
@@ -2679,7 +2685,7 @@ export function wireVendors(container, subroute) {
   // Add Fallback Supplier
   document.querySelectorAll(".fs-add-btn").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const cafeId = btn.dataset.cafeId;
+      const cafeId = state.cafes?.length === 1 ? state.cafes[0].cafeId : "";
       const vendorOptions = (liveVendors || [])
         .filter((v) => v.status === "ACTIVE")
         .map((v) => `<option value="${v.vendorId}">${escapeHtml(v.name)} (${v.vendorId})</option>`)
@@ -2833,19 +2839,13 @@ export function wireVendors(container, subroute) {
             <div>
               <label class="form-label">Supply Category *</label>
               <select id="new-vnd-cat" class="form-control" required>
-                <option value="FOOD_BEVERAGE">Food &amp; Beverage</option>
-                <option value="DAIRY">Dairy</option>
-                <option value="PACKAGING">Packaging</option>
-                <option value="MAINTENANCE">Equipment &amp; Spares</option>
-                <option value="CLEANING">Cleaning &amp; Hygiene</option>
+                ${optionsOf(SUPPLY_CATEGORIES, "FOOD_BEVERAGE")}
               </select>
             </div>
             <div>
               <label class="form-label">Supplier Type *</label>
               <select id="new-vnd-type" class="form-control" required>
-                <option value="GOODS">Goods (Inventory-Bearing)</option>
-                <option value="SERVICE">Pure Service (No Stock Posting)</option>
-                <option value="HYBRID">Hybrid</option>
+                ${optionsOf(SUPPLIER_TYPES, "GOODS")}
               </select>
             </div>
           </div>

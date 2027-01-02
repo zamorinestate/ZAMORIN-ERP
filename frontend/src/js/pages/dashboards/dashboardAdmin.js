@@ -220,7 +220,6 @@ export function renderAdminDashboard() {
             <h1 class="page-title" style="font-size:24px; font-weight:800; margin:0; color:var(--ink); letter-spacing:-0.3px;">
               ${getGreeting()}, ${operatorName.split(" ")[0]} 👋
             </h1>
-            <span class="z-badge z-badge-info" style="font-size:10.5px; font-weight:700; text-transform:uppercase; letter-spacing:0.5px;">SCR-002</span>
             <span class="z-badge z-badge-warning" style="font-size:10px; font-weight:800; letter-spacing:0.5px;">CAFE OPERATIONS</span>
           </div>
           <p style="font-size:13px; color:var(--muted); margin:0 0 10px;" id="admin-dash-subtitle">

@@ -197,7 +197,24 @@ function loadCartDraft() {
   }
 }
 
+// The held order the current cart came from, so paying it (or holding it again) closes the old one.
+function heldSourceKey() { return `zamorin_held_source_${resolvePosCafeId() || "default"}`; }
+function getHeldSource() {
+  try { return localStorage.getItem(heldSourceKey()) || ""; } catch { return ""; }
+}
+function setHeldSource(billId) {
+  try {
+    if (billId) localStorage.setItem(heldSourceKey(), billId);
+    else localStorage.removeItem(heldSourceKey());
+  } catch { /* storage is off: the old ticket stays on the list */ }
+}
+async function refreshOpenTickets() {
+  const openRes = await apiGet("/bills/tickets/open").catch(() => null);
+  if (openRes?.data?.tickets) openTicketsList = openRes.data.tickets;
+}
+
 function clearCartDraft() {
+  setHeldSource("");
   const cafeId = resolvePosCafeId();
   if (!cafeId || typeof localStorage === "undefined") return;
   try {
@@ -2033,7 +2050,7 @@ function wirePOSEventListeners(root) {
         const existingHeld = getLocalHeldCarts(cafeId);
         const { subtotal: subtotalVal, discount: discountVal, gst: gstVal, grandTotal: grandTotalVal } = cartTotals();
 
-        existingHeld.unshift({
+        const localEntry = {
           id: `HOLD-${Date.now()}`,
           timestamp: Date.now(),
           holdName,
@@ -2044,12 +2061,13 @@ function wirePOSEventListeners(root) {
           cart: [...cart],
           discountPaisa,
           discountReason,
-          totalPaisa: grandTotalVal * 100,
-        });
-        saveLocalHeldCarts(cafeId, existingHeld);
+          totalPaisa: Math.round(grandTotalVal * 100),
+        };
 
+        let savedOnServer = true;
         const res = await apiPost("/bills", {
           cafeId,
+          replacesHeldBillId: getHeldSource() || undefined,
           orderType: activeServiceMode,
           serviceMode: activeServiceMode,
           tableNumber: activeServiceMode === "DINE_IN" ? activeTable : "",
@@ -2067,22 +2085,29 @@ function wirePOSEventListeners(root) {
             taxRate: l.taxRate || l.item?.taxRate || 5,
           })),
           isImmediateCompletion: false,
+        }).catch((err) => {
+          // With no connection the order waits on this till only. Anything else is a real refusal.
+          if (err?.status && err.status < 500) throw err;
+          savedOnServer = false;
+          return null;
         });
 
         if (res?.data?.billId) {
+          localEntry.billId = res.data.billId;
           await apiPost("/bills/tickets/hold", {
             billId: res.data.billId,
             holdName,
           });
         }
-        showToast("Order parked on hold successfully (saved to queue).", "mint");
+        existingHeld.unshift(localEntry);
+        saveLocalHeldCarts(cafeId, existingHeld);
+        showToast(savedOnServer ? "Order is on hold." : "No connection. The order is on hold on this till only.", savedOnServer ? "mint" : "warning");
         cart = [];
         discountPaisa = 0;
         currentSupervisorPin = "";
         discountReason = "";
         clearCartDraft();
-        const openRes = await apiGet("/bills/tickets/open");
-        if (openRes?.data?.tickets) openTicketsList = openRes.data.tickets;
+        await refreshOpenTickets();
         refreshPOSView(root);
       } catch (err) {
         showToast(err.message || "Failed to hold ticket", "error");
@@ -2772,54 +2797,63 @@ function openCardReaderModal(grandTotal, root, posAction = "SAVE_AND_PRINT") {
 function openSplitPaymentModal(root, posAction = "SAVE_AND_PRINT") {
   const { subtotal, discount, gst, grandTotal } = cartTotals();
 
-  let cashPart = Math.floor(grandTotal / 2);
-  let upiPart = grandTotal - cashPart;
+  const totalPaisa = Math.round(grandTotal * 100);
+  const halfPaisa = Math.floor(grandTotal / 2) * 100;
+  const parts = [
+    { id: "cash", label: "Cash", method: "CASH", provider: "CASH_REGISTER", paisa: halfPaisa },
+    { id: "upi", label: "UPI", method: "UPI", provider: "BHIM_UPI", paisa: totalPaisa - halfPaisa },
+    { id: "card", label: "Card", method: "CARD", provider: "CARD_MACHINE", paisa: 0 },
+  ];
+  const readPaisa = (id) => Math.max(0, Math.round((Number(document.querySelector(`#split-${id}-input`)?.value) || 0) * 100));
+  const allocated = () => parts.reduce((sum, part) => sum + readPaisa(part.id), 0);
 
-  openModal({
-    title: `Split Payment Settlement · ₹${money(grandTotal)}`,
+  const dialog = openModal({
+    title: `Split payment · ₹${money(grandTotal)}`,
     maxWidth: "460px",
     body: `
       <div style="display:flex;flex-direction:column;gap:12px;font-size:12.5px;">
-        <p style="margin:0;color:var(--muted);">Allocate tender portions across payment methods.</p>
-
-        <div style="display:flex;justify-content:space-between;align-items:center;background:var(--surface-sunken);padding:8px 12px;border-radius:var(--radius-sm);">
-          <label style="font-weight:700;">💵 Cash Portion (₹)</label>
-          <input type="number" id="split-cash-input" class="z-input" value="${cashPart}" min="0" max="${grandTotal}" style="width:120px;font-weight:800;font-family:var(--font-mono);font-size:14px;" />
-        </div>
-
-        <div style="display:flex;justify-content:space-between;align-items:center;background:var(--surface-sunken);padding:8px 12px;border-radius:var(--radius-sm);">
-          <label style="font-weight:700;">📱 UPI Portion (₹)</label>
-          <input type="number" id="split-upi-input" class="z-input" value="${upiPart}" min="0" max="${grandTotal}" style="width:120px;font-weight:800;font-family:var(--font-mono);font-size:14px;" />
-        </div>
-
+        <p style="margin:0;color:var(--muted);">Enter how much was paid each way. Check that the UPI or card money has arrived before you finish.</p>
+        ${parts.map((part) => `
+          <div style="display:flex;justify-content:space-between;align-items:center;background:var(--surface-sunken);padding:8px 12px;border-radius:var(--radius-sm);">
+            <label for="split-${part.id}-input" style="font-weight:700;">${part.label} (₹)</label>
+            <input type="number" id="split-${part.id}-input" class="z-input" value="${part.paisa / 100}" min="0" step="0.01" max="${grandTotal}" style="width:120px;font-weight:800;font-family:var(--font-mono);font-size:14px;" />
+          </div>`).join("")}
         <div style="border-top:1px dashed var(--line);padding-top:8px;display:flex;justify-content:space-between;font-weight:800;font-size:14px;">
-          <span>Allocated Total</span>
-          <span id="split-allocated-total" style="font-family:var(--font-mono);color:var(--bronze-600);">₹${money(grandTotal)}</span>
+          <span id="split-left-label">Left to pay</span>
+          <span id="split-allocated-total" style="font-family:var(--font-mono);color:var(--bronze-600);">₹0.00</span>
         </div>
       </div>
     `,
-    saveLabel: "Complete Split Payment",
+    saveLabel: "Finish payment",
     cancelLabel: "Cancel",
     onSave: async () => {
-      const cAmt = Number(document.querySelector("#split-cash-input")?.value) || 0;
-      const uAmt = Number(document.querySelector("#split-upi-input")?.value) || 0;
-
-      if (cAmt + uAmt < grandTotal) {
-        showToast(`Allocated ₹${cAmt + uAmt} is less than bill total ₹${money(grandTotal)}`, "error");
+      const left = totalPaisa - allocated();
+      if (left !== 0) {
+        showToast(`The parts are ₹${(Math.abs(left) / 100).toFixed(2)} ${left > 0 ? "less" : "more"} than the bill.`, "error");
         return false;
       }
-
-      const tenders = [];
-      if (cAmt > 0) {
-        tenders.push({ paymentMethod: "CASH", amountPaisa: Math.round(cAmt * 100), provider: "CASH_REGISTER", paymentReference: `CASH-${Date.now()}` });
-      }
-      if (uAmt > 0) {
-        tenders.push({ paymentMethod: "UPI", amountPaisa: Math.round(uAmt * 100), provider: "BHIM_UPI", paymentReference: `UPI-${Date.now()}` });
-      }
-
-      await executeFinalSale(grandTotal, "SPLIT", root, "", tenders, posAction);
+      const used = parts.map((part) => ({ ...part, paisa: readPaisa(part.id) })).filter((part) => part.paisa > 0);
+      const tenders = used.map((part) => ({
+        paymentMethod: part.method,
+        amountPaisa: part.paisa,
+        provider: part.provider,
+        paymentReference: `${part.method}-${Date.now()}`,
+      }));
+      await executeFinalSale(grandTotal, used.length === 1 ? used[0].method : "SPLIT", root, "", tenders, posAction);
     },
   });
+
+  const showLeft = () => {
+    const left = totalPaisa - allocated();
+    const amount = document.querySelector("#split-allocated-total");
+    const label = document.querySelector("#split-left-label");
+    if (label) label.textContent = left < 0 ? "Too much" : "Left to pay";
+    if (amount) amount.textContent = `₹${(Math.abs(left) / 100).toFixed(2)}`;
+  };
+  (dialog || document).querySelectorAll("#split-cash-input, #split-upi-input, #split-card-input").forEach((input) => {
+    input.addEventListener("input", showLeft);
+  });
+  showLeft();
 }
 
 async function executeFinalSale(grandTotal, tender, root, paymentRef = "", customTenders = null, posAction = "SAVE_AND_PRINT") {
@@ -2875,6 +2909,7 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
     const payload = {
       action: posAction,           // SAVE | SAVE_AND_PRINT
       cafeId,
+      heldBillId: getHeldSource() || undefined,
       orderType: activeServiceMode,
       serviceMode: activeServiceMode,
       tableNumber: activeServiceMode === "DINE_IN" ? activeTable : "",
@@ -2964,6 +2999,14 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
       res = await apiPost("/pos/orders/commit", payload);
     } catch (commitErr) {
       const status = commitErr?.status || commitErr?.statusCode || commitErr?.httpStatus;
+      // The server refused and saved nothing. Ask a manager for their PIN and try the same sale again.
+      if (status === 403 && APPROVAL_NEEDED_CODES.includes(commitErr?.code)) {
+        isPaymentInProgress = false;
+        currentSupervisorPin = "";
+        openManagerApprovalModal(isZeroCollectMode, commitErr.message, () =>
+          executeFinalSale(grandTotal, tender, root, paymentRef, customTenders, posAction));
+        return;
+      }
       const isRouteNotFound = status === 404 || status === 405;
       if (!isRouteNotFound) {
         // REC-04B: Unknown outcome (timeout, connection drop, 502-504).
@@ -3076,7 +3119,9 @@ async function executeFinalSale(grandTotal, tender, root, paymentRef = "", custo
     customerAuthToken = "";
     isWalletOtpVerified = false;
     isPaymentInProgress = false;
+    const cameFromHold = Boolean(getHeldSource());
     clearCartDraft();
+    if (cameFromHold) await refreshOpenTickets();
 
     openReceiptModal(billData, false);
     refreshPOSView(root);
@@ -3460,6 +3505,10 @@ function loadTicketIntoCart(ticket, root) {
   }));
   activeServiceMode = ticket.serviceMode || "DINE_IN";
   setActiveTableNumber(ticket.tableNumber || activeTable);
+  const cafeId = resolvePosCafeId();
+  saveLocalHeldCarts(cafeId, getLocalHeldCarts(cafeId).filter((held) => held.billId !== ticket.billId));
+  setHeldSource(ticket.billId);
+  saveCartDraft();
   refreshPOSView(root);
 }
 
@@ -3568,6 +3617,36 @@ async function confirmManagerApproval(pin, neededMessage) {
     showToast(err.message || "That PIN was not accepted.", "error");
     return false;
   }
+}
+
+const APPROVAL_NEEDED_CODES = ["FREE_BILL_APPROVAL_REQUIRED", "DISCOUNT_CEILING_EXCEEDED", "OPEN_ITEM_SUPERVISOR_REQUIRED", "CHARGE_EDIT_RESTRICTED"];
+
+// Staff meals, free bills and large discounts need another manager's PIN.
+function openManagerApprovalModal(isFreeBill, reason, onApproved) {
+  const text = isFreeBill ? "A staff meal or free bill needs a manager's approval." : reason;
+  openModal({
+    title: "Manager approval needed",
+    maxWidth: "420px",
+    body: `
+      <div style="display:flex;flex-direction:column;gap:10px;font-size:12.5px;">
+        <p style="margin:0;">${escapeHtml(text || "This sale needs a manager's approval.")}</p>
+        <div>
+          <label for="sale-approval-pin" style="font-weight:700;display:block;margin-bottom:3px;">Manager PIN</label>
+          <input type="password" id="sale-approval-pin" class="z-input" placeholder="Another manager's 6-digit PIN" inputmode="numeric" maxlength="6" autocomplete="off" />
+        </div>
+      </div>
+    `,
+    saveLabel: "Approve",
+    cancelLabel: "Cancel",
+    onSave: async () => {
+      const pin = document.querySelector("#sale-approval-pin")?.value?.trim() || "";
+      if (!(await confirmManagerApproval(pin, "Enter the manager's PIN."))) return false;
+      // Let this window close before the receipt opens.
+      setTimeout(onApproved, 0);
+      return true;
+    },
+  });
+  setTimeout(() => document.querySelector("#sale-approval-pin")?.focus(), 50);
 }
 
 function openVoidModal(order, root) {
@@ -3755,6 +3834,8 @@ function openHeldCartsModal(root) {
         // Remove resumed cart from storage
         const updated = heldCarts.filter((c) => c.id !== heldId);
         saveLocalHeldCarts(cafeId, updated);
+        setHeldSource(targetCart.billId || "");
+        saveCartDraft();
         closeModal();
         showToast("Held cart restored to active ticket.", "mint");
         refreshPOSView(root);
@@ -3778,10 +3859,20 @@ function openHeldCartsModal(root) {
       const heldId = btn.dataset.discardHeld;
       confirmAction({
         title: "Discard Held Cart?",
-        message: "This held ticket will be permanently discarded from local memory.",
+        message: "This held order will be thrown away. It stays in the records as cancelled.",
         confirmLabel: "Discard",
         confirmVariant: "danger",
-        onConfirm: () => {
+        onConfirm: async () => {
+          const held = heldCarts.find((c) => c.id === heldId);
+          if (held?.billId) {
+            try {
+              await apiPost(`/bills/tickets/${encodeURIComponent(held.billId)}/discard`, {});
+            } catch (err) {
+              // Already paid or discarded elsewhere: only this till's copy is left to remove.
+              if (![404, 409].includes(err?.status)) { showToast(err.message || "The order was not discarded.", "error"); return; }
+            }
+            await refreshOpenTickets();
+          }
           const updated = heldCarts.filter((c) => c.id !== heldId);
           saveLocalHeldCarts(cafeId, updated);
           closeModal();

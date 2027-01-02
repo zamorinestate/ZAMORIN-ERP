@@ -26,7 +26,6 @@ export function renderMailOpsCommandCentre() {
         <div>
           <div style="display:flex; align-items:center; gap:10px;">
             <h1 class="page-title" style="font-size:24px; font-weight:800; color:var(--ink); margin:0;">MailOps Command Centre</h1>
-            <span class="z-badge z-badge-accent" style="font-size:11px; padding:2px 8px; font-weight:700;">SCR-012 COMMUNICATIONS</span>
           </div>
           <p class="page-subtitle" style="font-size:13.5px; color:var(--muted); margin:4px 0 0;">
             Operations Nerve Centre &bull; <strong style="color:var(--color-accent-gold-bright);">zamorinestatepvtltd.erp@gmail.com</strong>

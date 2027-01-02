@@ -39,7 +39,7 @@ function maskCustomerPhone(phone, userRole = 'STAFF', isOtpVerified = false) {
 /**
  * Generate 6-digit OTP challenge for customer lookup / redemption (F066)
  */
-async function requestCustomerOtp({ organisationId, cafeId = 'ZC-0001', customerId = null, phone = null }) {
+async function requestCustomerOtp({ organisationId, cafeId = null, customerId = null, phone = null }) {
   let targetPhone = phone;
   let targetCustomer = null;
 

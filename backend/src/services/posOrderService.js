@@ -1514,6 +1514,16 @@ class PosOrderService {
       paymentMethod === 'COMPLIMENTARY'
     );
 
+    // Nobody can give a whole bill away on their own.
+    const isTrainingSale = Boolean(orderPayload.isTraining || options.isTraining);
+    if (isExemptNonCommercial && !isTrainingSale && totalTenderPaidPaisa < totals.totalPaisa) {
+      await requireSupervisor(
+        'FREE_BILL',
+        'FREE_BILL_APPROVAL_REQUIRED',
+        "A staff meal or free bill needs a manager's approval."
+      );
+    }
+
     if ((totalTenderPaidPaisa >= totals.totalPaisa || isExemptNonCommercial) && isImmediateCompletion) {
       paymentStatus = 'PAID';
       dueAmountPaisa = 0;

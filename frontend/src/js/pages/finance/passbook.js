@@ -111,7 +111,6 @@ function renderTopControlBar() {
           <h1 class="page-title" style="font-size:26px; font-weight:700; color:var(--ink); margin:0;">
             Passbook &amp; Treasury Control
           </h1>
-          <span class="z-badge" style="background:rgba(180,83,9,0.12); color:#b45309; font-weight:600; font-size:12px; padding:4px 10px; border-radius:12px;">SCR-024 PASSBOOK</span>
           <span class="z-badge" style="background:rgba(201,154,92,0.2); color:var(--ink); font-weight:800; font-size:11px; padding:4px 8px; border-radius:12px;">PRIMARY MASTER</span>
         </div>
         <p class="page-subtitle" style="font-size:14px; color:var(--muted); margin:4px 0 0 0;">

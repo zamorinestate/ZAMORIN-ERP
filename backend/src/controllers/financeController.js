@@ -25,6 +25,7 @@ const financeStatementsService = require('../services/financeStatementsService')
 const vendorLedgerService = require('../services/vendorLedgerService');
 const zReportService = require('../services/zReportService');
 const { ApiError } = require('../utils/ApiError');
+const { resolveSingleCafeId } = require('../utils/cafeScope');
 const { asyncHandler } = require('../utils/asyncHandler');
 
 function getIstBusinessDate(date = new Date()) {
@@ -1894,7 +1895,7 @@ const createAdvanceDeposit = asyncHandler(async (request, response) => {
   } = request.body;
 
   const effectivePaisa = amountPaisa ? Number(amountPaisa) : amount ? Math.round(Number(amount) * 100) : 0;
-  const effectiveCafe = cafeId || request.auth.primaryCafeId || request.auth.assignedCafeIds?.[0] || 'ZC-0001';
+  const effectiveCafe = await resolveSingleCafeId(request, cafeId);
   ensureCafeAccess(request, effectiveCafe);
 
   const advanceDepositService = require('../services/advanceDepositService');
@@ -2097,7 +2098,7 @@ const recordCashDrop = asyncHandler(async (request, response) => {
   const { cafeId, registerSessionId, amountPaisa, amount, reason, idempotencyKey } = request.body;
 
   const effectivePaisa = amountPaisa ? Number(amountPaisa) : amount ? Math.round(Number(amount) * 100) : 0;
-  const effectiveCafe = cafeId || request.auth.primaryCafeId || request.auth.assignedCafeIds?.[0] || 'ZC-0001';
+  const effectiveCafe = await resolveSingleCafeId(request, cafeId);
   ensureCafeAccess(request, effectiveCafe);
 
   const cashManagementService = require('../services/cashManagementService');
@@ -2130,7 +2131,7 @@ const recordBankDeposit = asyncHandler(async (request, response) => {
   } = request.body;
 
   const effectivePaisa = amountPaisa ? Number(amountPaisa) : amount ? Math.round(Number(amount) * 100) : 0;
-  const effectiveCafe = cafeId || request.auth.primaryCafeId || request.auth.assignedCafeIds?.[0] || 'ZC-0001';
+  const effectiveCafe = await resolveSingleCafeId(request, cafeId);
   ensureCafeAccess(request, effectiveCafe);
 
   const cashManagementService = require('../services/cashManagementService');
@@ -2153,7 +2154,7 @@ const recordBankDeposit = asyncHandler(async (request, response) => {
 
 const getCustodyBalances = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
-  const cafeId = request.query.cafeId || request.auth.primaryCafeId || request.auth.assignedCafeIds?.[0] || 'ZC-0001';
+  const cafeId = await resolveSingleCafeId(request, request.query.cafeId);
   const registerSessionId = request.query.registerSessionId || null;
   ensureCafeAccess(request, cafeId);
 
@@ -2164,7 +2165,13 @@ const getCustodyBalances = asyncHandler(async (request, response) => {
     registerSessionId,
   });
 
-  return response.status(200).json({ success: true, data: result });
+  // What a café admin needs to fill in a deposit: the bank and the last digits, no balances.
+  const depositAccounts = await BankAccount.find({ organisationId, status: 'ACTIVE' })
+    .select('bankAccountId bankName maskedAccountNumber -_id')
+    .lean();
+  if (request.auth.role === 'CAFE_ADMIN') delete result.reconciledBankPaisa;
+
+  return response.status(200).json({ success: true, data: { ...result, depositAccounts } });
 });
 
 const confirmBankDeposit = asyncHandler(async (request, response) => {
@@ -2172,7 +2179,7 @@ const confirmBankDeposit = asyncHandler(async (request, response) => {
   const { depositId } = request.params;
   const { cafeId, reconciliationReference } = request.body || {};
 
-  const effectiveCafe = cafeId || request.query.cafeId || request.auth.primaryCafeId || request.auth.assignedCafeIds?.[0] || 'ZC-0001';
+  const effectiveCafe = await resolveSingleCafeId(request, cafeId || request.query.cafeId);
   ensureCafeAccess(request, effectiveCafe);
 
   const cashManagementService = require('../services/cashManagementService');
@@ -2193,7 +2200,7 @@ const confirmBankDeposit = asyncHandler(async (request, response) => {
  */
 const getDailyPayoutSummary = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
-  const cafeId = request.query.cafeId || request.auth.primaryCafeId || request.auth.assignedCafeIds?.[0] || 'ZC-0001';
+  const cafeId = await resolveSingleCafeId(request, request.query.cafeId);
   ensureCafeAccess(request, cafeId);
 
   const businessDate = request.query.businessDate || new Date().toISOString().split('T')[0];
