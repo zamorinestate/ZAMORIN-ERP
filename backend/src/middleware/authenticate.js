@@ -1,6 +1,7 @@
 'use strict';
 
 const authService = require('../services/authService');
+const { assertCafeHeaderAllowed } = require('../utils/cafeScope');
 
 const ACCESS_TOKEN_COOKIE =
   'zamorin_access_token';
@@ -163,6 +164,13 @@ async function authenticate(
     request.user = request.auth;
     request.authenticatedUser = user;
     request.authenticatedSession = session;
+
+    // Every route: a hand-written x-cafe-id header cannot open another café.
+    try {
+      assertCafeHeaderAllowed(request);
+    } catch (denied) {
+      return next(denied);
+    }
 
     return next();
   } catch (error) {
