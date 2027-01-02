@@ -202,14 +202,14 @@ test('P1-B: Statutory Rule Effective-Dated Architecture & Parity Suite', async (
 
   await t.test('5. Baseline Seeding utility establishes default rules when empty', async () => {
     const seeded = await StatutoryRule.seedBaselineRules();
-    assert.equal(seeded.length, 4); // EPF, ESI, KERALA_PT, KARNATAKA_PT
+    assert.equal(seeded.length, 5); // EPF before and after 17 September 2026, ESI, KERALA_PT, KARNATAKA_PT
 
     const epfCount = await StatutoryRule.countDocuments({ ruleType: 'EPF' });
-    assert.equal(epfCount, 1);
+    assert.equal(epfCount, 2);
 
-    // Running seed again is idempotent (total count stays 4, no duplicates)
+    // Running seed again is idempotent (total count stays 5, no duplicates)
     await StatutoryRule.seedBaselineRules();
     const totalCount = await StatutoryRule.countDocuments();
-    assert.equal(totalCount, 4);
+    assert.equal(totalCount, 5);
   });
 });

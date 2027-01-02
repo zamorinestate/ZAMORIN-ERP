@@ -9,6 +9,8 @@ const {
 } = require('../models/PayrollRun');
 
 const payrollStatutoryService = require('../services/payrollStatutoryService');
+const { withPayDetails, buildBankFile } = require('../services/payrollFilesService');
+const { recordRequestAudit } = require('../services/auditService');
 
 const {
   asyncHandler,
@@ -265,7 +267,7 @@ const getMyPayslip = asyncHandler(
     }
 
     if (request.query?.format === 'PDF' || request.headers?.accept === 'application/pdf') {
-      const pdfResult = await payrollStatutoryService.renderZamorinCorporatePayslipPdf(payslip, {
+      const pdfResult = await payrollStatutoryService.renderZamorinCorporatePayslipPdf(await withPayDetails(organisationId, payslip), {
         tradeName: 'Zamorin Café',
       });
 
@@ -347,7 +349,7 @@ const downloadEmployeeMonthlyPayslip = asyncHandler(
       }
     }
 
-    const pdfResult = await payrollStatutoryService.renderZamorinCorporatePayslipPdf(payslip, {
+    const pdfResult = await payrollStatutoryService.renderZamorinCorporatePayslipPdf(await withPayDetails(organisationId, payslip), {
       tradeName: 'Zamorin Café',
     });
 
@@ -393,23 +395,22 @@ const exportBankDisbursement = asyncHandler(
     const payslipsQuery = Payslip.find({ organisationId, payrollRunId });
     const payslips = payslipsQuery && typeof payslipsQuery.lean === 'function' ? await payslipsQuery.lean() : await payslipsQuery;
 
-    const schedule = payrollStatutoryService.generateBankDisbursementSchedule({
-      payrollRunId,
+    const data = await buildBankFile({ organisationId, run, payslips: payslips || [] });
+    await recordRequestAudit({
+      request,
+      module: 'PAYROLL',
+      action: 'EXPORT_BANK_DISBURSEMENT',
+      entityType: 'PAYROLL_RUN',
+      entityId: payrollRunId,
       cafeId: run.cafeId,
-      paymentRecords: (payslips || []).map((p) => ({
-        employeeName: p.employeeName || p.employeeUserId,
-        employeeNumber: p.employeeNumber || p.employeeUserId,
-        bankAccountNumber: p.bankAccountNumber || '123456789012',
-        bankIfscCode: p.bankIfscCode || 'HDFC0001234',
-        netPayablePaise: p.netSalaryPayablePaise || p.netPayPaise || 0,
-        periodKey: run.periodKey,
-      })),
+      riskClassification: 'CRITICAL',
+      metadata: { records: data.records.length, notInFile: data.notInFile.length },
     });
 
     return response.status(200).json({
       success: true,
       message: 'Bank disbursement schedule generated successfully.',
-      data: schedule,
+      data,
       correlationId: request.correlationId || null,
     });
   }

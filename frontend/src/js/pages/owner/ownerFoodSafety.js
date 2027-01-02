@@ -3,6 +3,7 @@
 // Stage 01 Strategic Expansion Workspace
 // =============================================================================
 
+import { exportDomTable } from '../../utils/exportFile.js';
 import { askText } from "../../utils/dialogs.js";
 import { apiGet, apiPost } from '../../apiClient.js';
 import { showToast, skeleton, openModal, closeModal, confirmAction } from '../../components.js';
@@ -114,10 +115,8 @@ export function wireOwnerFoodSafety() {
   const btnExport = document.getElementById('ofs-btn-export-pdf');
   if (btnExport) {
     btnExport.addEventListener('click', () => {
-      showToast('Generating scoped Food Safety Executive PDF...', 'info');
-      setTimeout(() => {
-        showToast('Food Safety Executive Report exported successfully.', 'success');
-      }, 800);
+      const done = exportDomTable('#app', { format: 'pdf', title: 'Food Safety Report' });
+      showToast(done ? 'Food safety report saved as a PDF.' : 'There is no table on this tab to save.', done ? 'success' : 'info');
     });
   }
 

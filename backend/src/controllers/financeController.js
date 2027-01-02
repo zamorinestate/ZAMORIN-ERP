@@ -2203,14 +2203,14 @@ const getDailyPayoutSummary = asyncHandler(async (request, response) => {
   const cafeId = await resolveSingleCafeId(request, request.query.cafeId);
   ensureCafeAccess(request, cafeId);
 
-  const businessDate = request.query.businessDate || new Date().toISOString().split('T')[0];
+  const businessDate = request.query.businessDate || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
   const { Bill } = require('../models/Bill');
 
   const bills = await Bill.find({
     organisationId,
     cafeId: cafeId.toUpperCase(),
     businessDate,
-    status: { $in: ['COMPLETED', 'OPEN', 'PARTIALLY_REFUNDED'] },
+    status: { $in: ['COMPLETED', 'PARTIALLY_REFUNDED'] },
   }).lean();
 
   let grossSalesPaisa = 0;

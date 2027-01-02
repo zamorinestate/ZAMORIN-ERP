@@ -66,6 +66,13 @@ const {
   voidPayrollRun,
 } = require('../controllers/payrollVoidController');
 
+const {
+  listPayDetailEmployees,
+  readPayDetails,
+  savePayDetails,
+  exportPayrollFile,
+} = require('../controllers/payrollFilesController');
+
 const router = express.Router();
 
 router.use(authenticate);
@@ -85,8 +92,19 @@ router.get(
   downloadEmployeeMonthlyPayslip
 );
 
+router.get('/pay-details', listPayDetailEmployees);
+router.get('/pay-details/:employeeUserId', readPayDetails);
+router.put('/pay-details/:employeeUserId', requireStepUpAuthentication, savePayDetails);
+
+router.get(
+  '/runs/:payrollRunId/files/:kind',
+  requireStepUpAuthentication,
+  exportPayrollFile
+);
+
 router.get(
   '/export/bank-disbursement/:payrollRunId',
+  requireStepUpAuthentication,
   exportBankDisbursement
 );
 

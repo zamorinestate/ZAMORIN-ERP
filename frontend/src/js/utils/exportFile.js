@@ -67,6 +67,8 @@ function download(bytes, filename, mime) {
   const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
   const a = document.createElement("a"); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
+/** Save bytes made in the page as a file, keeping the exact file name. */
+export function saveBytes(bytes, mime, filename) { download(bytes, filename, mime); }
 /** Download rows as a genuine .xlsx or .pdf. format: 'xlsx' | 'pdf'. */
 export function exportTable({ format = "xlsx", title, subtitle = "", filename, columns, rows }) {
   const base = (filename || title || "export").replace(/[^\w.-]+/g, "_").replace(/\.(xlsx|pdf|csv)$/i, "");

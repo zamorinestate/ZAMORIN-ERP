@@ -17,6 +17,7 @@ import {
   openPayrollPayslips,
 } from "./payrollPayslips.js";
 
+import { openPayDetails, openPayrollFiles } from "./payrollFiles.js";
 import { askText } from "../../utils/dialogs.js";
 import { state } from "../../state.js";
 import { navigate } from "../../router.js";
@@ -149,7 +150,7 @@ function getDevComplianceFixture() {
       status: "NO_DATA",
       employeeRatePct: 12,
       employerRatePct: 12,
-      wageCeilingPaise: 1500000,
+      wageCeilingPaise: 2500000,
       actualEmployeeDeductionPaise: null,
       estimatedEmployerContributionPaise: null,
     },
@@ -854,19 +855,17 @@ function renderPaymentsTab(userRole) {
   const isOwner = userRole === "OWNER";
   // Derive payment batches from loaded payroll runs (runs that are approvable / disbursable)
   const batches = (loadedPayrollRuns || []).filter(
-    (r) => r.status === "APPROVED_READY" || r.status === "PAID" || r.status === "PENDING_APPROVAL"
+    (r) => ["SUBMITTED", "APPROVED", "ISSUED", "PAID"].includes(r.status)
   );
 
   const batchCards = batches.length > 0
     ? batches.map((run) => {
-        const batchId = run.paymentBatchId || run.runId || run._id || "—";
+        const batchId = run.payrollRunId;
         const cafeName = run.cafeName || run.cafeId || "Café";
-        const beneficiaries = run.employeeCount || run.beneficiaryCount || 0;
-        const netPaise = run.netPayPaise || 0;
-        const statusClass = run.status === "APPROVED_READY" ? "z-pill-mint"
-          : run.status === "PAID" ? "pill-cobalt" : "z-pill-amber";
-        const canExport = run.status === "APPROVED_READY" || run.status === "PAID";
-        const runId = escapeHtml(run.runId || run._id || "");
+        const beneficiaries = run.employeeCount || 0;
+        const netPaise = run.totalNetPayPaise || 0;
+        const statusClass = run.status === "PAID" ? "pill-cobalt" : run.status === "SUBMITTED" ? "z-pill-amber" : "z-pill-mint";
+        const canExport = run.status !== "SUBMITTED";
         return `
           <div class="z-card z-card-pad">
             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; gap: 8px; flex-wrap: wrap;">
@@ -877,16 +876,15 @@ function renderPaymentsTab(userRole) {
             <div class="kpi-value" style="color: var(--success); margin-bottom: 12px;">${formatMoney(netPaise)}</div>
             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
               ${canExport
-                ? `<button class="z-btn z-btn-sm z-btn-ghost" type="button" data-download-neft data-run-id="${runId}">Export NEFT Format</button>
-                   <button class="z-btn z-btn-sm z-btn-ghost" type="button" data-view-payment-items data-run-id="${runId}">View Beneficiaries</button>`
+                ? `<button class="z-btn z-btn-sm z-btn-ghost" type="button" data-download-neft="${escapeHtml(run.payrollRunId)}">Bank list and files</button>`
                 : `<button class="z-btn z-btn-sm z-btn-ghost" type="button" disabled>Awaiting Run Approval</button>`}
             </div>
           </div>`;
       }).join("")
     : `<div class="z-card z-card-pad" style="text-align: center; padding: 40px 20px; grid-column: 1 / -1;">
         <div style="font-size: 32px; margin-bottom: 12px;">🏦</div>
-        <div style="font-weight: 700; color: var(--ink); font-size: 15px; margin-bottom: 6px;">No Payment Batches Generated</div>
-        <div style="color: var(--muted); font-size: 13px;">Approve payroll runs and generate payment batches to see NEFT disbursement details here.</div>
+        <div style="font-weight: 700; color: var(--ink); font-size: 15px; margin-bottom: 6px;">No payroll run is ready to pay</div>
+        <div style="color: var(--muted); font-size: 13px;">Approve a payroll run to make its bank list here.</div>
       </div>`;
 
   return `
@@ -895,10 +893,10 @@ function renderPaymentsTab(userRole) {
         <div>
           <h3 style="font-size: 18px; font-weight: 700; color: var(--ink); margin: 0 0 6px 0;">Disbursement &amp; Banking Workspace</h3>
           <p style="color: var(--muted); font-size: 13px; margin: 0;">
-            Bank payment batch generation, masked account verification, and NEFT payment registers.
+            Each employee’s bank details, and the bank list for every approved payroll run.
           </p>
         </div>
-        ${!isOwner ? `<button class="z-btn z-btn-primary" type="button" data-generate-payment-batch>⚡ Generate Payment Batch</button>` : ""}
+        ${!isOwner ? `<button class="z-btn z-btn-primary" type="button" data-pay-details>Employee pay details</button>` : ""}
       </div>
       <div class="grid grid-2" style="grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px;">
         ${batchCards}
@@ -1256,14 +1254,9 @@ function wireEvents(root) {
     });
   });
 
-  // Generate Payment Batch button
-  root.querySelector("[data-generate-payment-batch]")?.addEventListener("click", () => {
-    showToast("Payment batch generation initiated. The batch will be available for NEFT export once approved.", "mint");
-  });
-
-  // Export NEFT button
-  root.querySelector("[data-download-neft]")?.addEventListener("click", () => {
-    showToast("NEFT payment batch register downloaded.", "mint");
+  root.querySelectorAll("[data-pay-details]").forEach((btn) => btn.addEventListener("click", () => openPayDetails()));
+  root.querySelectorAll("[data-download-neft]").forEach((btn) => {
+    btn.addEventListener("click", () => openPayrollFiles(loadedPayrollRuns.filter((r) => r.payrollRunId === btn.dataset.downloadNeft)));
   });
 
   // Integrity certificate button — reflects the real cached integrity result rather
@@ -1284,23 +1277,15 @@ function wireEvents(root) {
     });
   });
 
-  // View trace button
+  // The history of a payroll run is a file the Primary Master downloads.
   root.querySelectorAll("[data-view-trace]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      showToast("Displaying immutable audit trace for selected record.", "mint");
-    });
-  });
-
-  // View payment items button
-  root.querySelectorAll("[data-view-payment-items]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      showToast("Showing individual NEFT beneficiary payment items.", "mint");
-    });
+    btn.addEventListener("click", () => openPayrollFiles(loadedPayrollRuns, ["history"]));
   });
 
   // Child Submodule Header Action Buttons
   root.querySelector("#btn-child-sync-prep")?.addEventListener("click", () => {
-    showToast("Attendance pipelines synchronized for active period.", "mint");
+    showToast("Loading the latest figures. Attendance is added to each payslip when you create it.", "info");
+    loadAllPayrollData(root);
   });
   root.querySelector("#btn-child-export-staff")?.addEventListener("click", async () => {
     // Compensation master is built from the same real per-employee payslip rows.
@@ -1329,7 +1314,9 @@ function wireEvents(root) {
     showToast(`${passed}/${evaluated} evaluated quality gates passed.`, passed === evaluated && evaluated > 0 ? "mint" : "amber");
   });
   root.querySelector("#btn-child-add-adj")?.addEventListener("click", () => {
-    showToast("Opening Adjustment / Variable Pay entry form.", "mint");
+    const draft = (loadedPayrollRuns || []).find((r) => ["DRAFT", "CALCULATED"].includes(r.status));
+    if (!draft) return showToast("Create a payroll run first. Bonuses and other changes go on a payslip while its run is a draft.", "amber");
+    handlePayrollAction(root, draft.payrollRunId, "payslips");
   });
   root.querySelector("#btn-child-verify-inv")?.addEventListener("click", () => {
     const kpis = cachedOverview?.kpis || {};
@@ -1349,17 +1336,7 @@ function wireEvents(root) {
     );
   });
   const latestRun = () => (loadedPayrollRuns || []).find((r) => ["APPROVED", "ISSUED", "PAID"].includes(r.status)) || null;
-  root.querySelector("#btn-child-gen-batch")?.addEventListener("click", async () => {
-    const run = latestRun();
-    if (!run) return showToast("No approved payroll run is available for a disbursement schedule.", "amber");
-    try {
-      const res = await apiGet(`/payroll/export/bank-disbursement/${run.payrollRunId}`, { bypassCache: true });
-      const n = res?.data?.lines?.length ?? res?.data?.items?.length ?? res?.data?.count;
-      showToast(`Disbursement schedule for ${run.payrollRunId} loaded${n != null ? ` (${n} lines)` : ""}. Bank release is not connected — nothing was sent.`, "mint");
-    } catch (err) {
-      showToast(apiErrorMessage(err), "coral");
-    }
-  });
+  root.querySelector("#btn-child-gen-batch")?.addEventListener("click", () => openPayrollFiles(loadedPayrollRuns, ["bank"]));
   root.querySelector("#btn-child-bulk-payslips")?.addEventListener("click", async () => {
     const run = (loadedPayrollRuns || []).find((r) => r.status === "APPROVED") || null;
     if (!run) return showToast("Payslips can be issued only for an APPROVED payroll run.", "amber");
@@ -1371,9 +1348,7 @@ function wireEvents(root) {
       showToast(apiErrorMessage(err), "coral");
     }
   });
-  root.querySelector("#btn-child-gen-challans")?.addEventListener("click", () => {
-    showToast("EPF ECR and ESI challan generation is not connected. Nothing was generated.", "amber");
-  });
+  root.querySelector("#btn-child-gen-challans")?.addEventListener("click", () => openPayrollFiles(loadedPayrollRuns, ["epf", "esi"]));
   root.querySelector("#btn-child-export-ytd")?.addEventListener("click", async () => {
     // YTD accumulators are aggregated from real payslip rows across the loaded runs.
     // Without a per-employee payslip feed there is nothing truthful to export.
@@ -1388,12 +1363,8 @@ function wireEvents(root) {
       rows.map((r) => [r.employeeId, r.name, r.ytdGross, r.ytdTds, r.ytdEpf, r.ytdEsi])
     );
   });
-  root.querySelector("#btn-child-export-reports")?.addEventListener("click", () => {
-    showToast("The payroll finance journal export is not connected. No file was produced.", "amber");
-  });
-  root.querySelector("#btn-child-download-audit")?.addEventListener("click", () => {
-    showToast("The payroll audit-trail export is not connected. No file was produced.", "amber");
-  });
+  root.querySelector("#btn-child-export-reports")?.addEventListener("click", () => openPayrollFiles(loadedPayrollRuns, ["journal"]));
+  root.querySelector("#btn-child-download-audit")?.addEventListener("click", () => openPayrollFiles(loadedPayrollRuns, ["history"]));
 }
 
 // Aggregate per-employee YTD payroll accumulators by fetching the real payslip rows
@@ -1467,7 +1438,7 @@ function renderPayrollControlCentre(root) {
       title: "Pre-Payroll Readiness & Prep",
       icon: "📋",
       desc: "Upstream attendance pipelines, advance deduction locks, and leave synchronization.",
-      actionsHtml: `<button class="z-btn z-btn-sm z-btn-secondary" id="btn-child-sync-prep" type="button">Sync Attendance Pipelines</button>`
+      actionsHtml: `<button class="z-btn z-btn-sm z-btn-secondary" id="btn-child-sync-prep" type="button">Refresh figures</button>`
     },
     runs: {
       title: "Monthly Payroll Runs",
@@ -1479,7 +1450,7 @@ function renderPayrollControlCentre(root) {
       title: "Employee Compensation Drilldown",
       icon: "👥",
       desc: "Line-by-line earnings breakdown, tax calculations, EPF/ESI contributions, and net payouts.",
-      actionsHtml: `<button class="z-btn z-btn-sm z-btn-secondary" id="btn-child-export-staff" type="button">Export Staff Master</button>`
+      actionsHtml: `${!isOwner ? `<button class="z-btn z-btn-sm z-btn-primary" type="button" data-pay-details>Employee pay details</button>` : ""}<button class="z-btn z-btn-sm z-btn-secondary" id="btn-child-export-staff" type="button">Export Staff Master</button>`
     },
     exceptions: {
       title: "Exception Centre & Quality Gates",
@@ -1503,7 +1474,7 @@ function renderPayrollControlCentre(root) {
       title: "Payments & Banking Batches",
       icon: "💳",
       desc: "Payment batch generation, NEFT bank registers, and payout status verification.",
-      actionsHtml: `<button class="z-btn z-btn-sm z-btn-primary" id="btn-child-gen-batch" type="button">+ Generate Payment Batch</button>`
+      actionsHtml: `<button class="z-btn z-btn-sm z-btn-primary" id="btn-child-gen-batch" type="button">Make bank list</button>`
     },
     payslips: {
       title: "Payslips Generation & Workspace",
@@ -1515,7 +1486,7 @@ function renderPayrollControlCentre(root) {
       title: "Statutory & Tax Compliance",
       icon: "📜",
       desc: "TDS Section 192, EPF, ESI, and Kerala Professional Tax statutory challans and schedules.",
-      actionsHtml: `<button class="z-btn z-btn-sm z-btn-secondary" id="btn-child-gen-challans" type="button">Generate Challans</button>`
+      actionsHtml: `<button class="z-btn z-btn-sm z-btn-secondary" id="btn-child-gen-challans" type="button">Provident fund and ESI files</button>`
     },
     year_end: {
       title: "Year-End & YTD Accumulators",

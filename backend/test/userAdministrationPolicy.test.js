@@ -86,8 +86,8 @@ test('USER:MANAGE requires MFA, recent step-up, a reason and an audit event', ()
 });
 
 test('permission seeding upgrades an existing stale USER:MANAGE security policy', async () => {
-  const originalFindOne =
-    RolePermission.findOne;
+  const originalFind =
+    RolePermission.find;
   const originalCreate =
     RolePermission.create;
   const originalGenerateId =
@@ -130,11 +130,11 @@ test('permission seeding upgrades an existing stale USER:MANAGE security policy'
     staleUserManage
   );
 
-  RolePermission.findOne =
-    async (filter) =>
-      existingRules.get(
-        `${filter.role}|${filter.permissionCode}`
-      ) || null;
+  RolePermission.find =
+    async () => [...existingRules].map(([key, rule]) => {
+      [rule.role, rule.permissionCode] = key.split('|');
+      return rule;
+    });
 
   RolePermission.create =
     async () => {
@@ -188,8 +188,8 @@ test('permission seeding upgrades an existing stale USER:MANAGE security policy'
       1
     );
   } finally {
-    RolePermission.findOne =
-      originalFindOne;
+    RolePermission.find =
+      originalFind;
     RolePermission.create =
       originalCreate;
     SequenceCounter.generateId =
@@ -198,8 +198,8 @@ test('permission seeding upgrades an existing stale USER:MANAGE security policy'
 });
 
 test('permission seeding creates USER:MANAGE with its sensitive security requirements', async () => {
-  const originalFindOne =
-    RolePermission.findOne;
+  const originalFind =
+    RolePermission.find;
   const originalCreate =
     RolePermission.create;
   const originalGenerateId =
@@ -228,11 +228,11 @@ test('permission seeding creates USER:MANAGE with its sensitive security require
 
   let createdRule = null;
 
-  RolePermission.findOne =
-    async (filter) =>
-      existingRules.get(
-        `${filter.role}|${filter.permissionCode}`
-      ) || null;
+  RolePermission.find =
+    async () => [...existingRules].map(([key, rule]) => {
+      [rule.role, rule.permissionCode] = key.split('|');
+      return rule;
+    });
 
   RolePermission.create =
     async (document) => {
@@ -284,8 +284,8 @@ test('permission seeding creates USER:MANAGE with its sensitive security require
       false
     );
   } finally {
-    RolePermission.findOne =
-      originalFindOne;
+    RolePermission.find =
+      originalFind;
     RolePermission.create =
       originalCreate;
     SequenceCounter.generateId =
@@ -294,7 +294,7 @@ test('permission seeding creates USER:MANAGE with its sensitive security require
 });
 
 test('permission seeding reconciles stale scope, effect, action, description and increments policyVersion idempotently', async () => {
-  const originalFindOne = RolePermission.findOne;
+  const originalFind = RolePermission.find;
   const originalCreate = RolePermission.create;
 
   const staleRule = {
@@ -312,12 +312,10 @@ test('permission seeding reconciles stale scope, effect, action, description and
     },
   };
 
-  RolePermission.findOne = async (filter) => {
-    if (filter.permissionCode === 'USER:MANAGE' && filter.role === 'MASTER') {
-      return staleRule;
-    }
-    return makeExistingRule(DEFAULT_PERMISSION_RULES.find((r) => r.permissionCode === filter.permissionCode && r.role === filter.role) || { role: filter.role, permissionCode: filter.permissionCode });
-  };
+  RolePermission.find = async () => DEFAULT_PERMISSION_RULES.map((rule) => {
+    const isStale = rule.permissionCode === 'USER:MANAGE' && rule.role === 'MASTER';
+    return Object.assign(isStale ? staleRule : makeExistingRule(rule), { role: rule.role, permissionCode: rule.permissionCode });
+  });
 
   try {
     await seedPermissionRules({
@@ -339,7 +337,7 @@ test('permission seeding reconciles stale scope, effect, action, description and
 
     assert.equal(staleRule.policyVersion, 3); // Unchanged on 2nd run
   } finally {
-    RolePermission.findOne = originalFindOne;
+    RolePermission.find = originalFind;
     RolePermission.create = originalCreate;
   }
 });

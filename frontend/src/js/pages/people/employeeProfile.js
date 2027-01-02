@@ -1409,8 +1409,7 @@ function wireTabEvents(root) {
   // Action items resolution
   root.querySelectorAll("[data-resolve-action]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const act = btn.dataset.resolveAction;
-      showToast(`Resolving action "${act}". Opening profile editor.`, "mint");
+      root.querySelector("[data-open-edit-modal]")?.click();
     });
   });
 

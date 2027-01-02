@@ -514,20 +514,7 @@ const decodeRfChime = asyncHandler(async (req, res) => {
  * Body: { host?, port?, timeoutMs?, cafeId?, organisationId? }
  */
 const syncBiometricClock = asyncHandler(async (req, res) => {
-  const {
-    host = '192.168.1.201',
-    port = 4370,
-    timeoutMs = 3000,
-    cafeId,
-    organisationId,
-  } = req.body;
-  const result = await hardwareBridgeService.syncZkTecoBiometricPunches({
-    host,
-    port: Number(port),
-    timeoutMs: Number(timeoutMs),
-    cafeId: await resolveSingleCafeId(req, cafeId),
-    organisationId: organisationId || req.auth.organisationId,
-  });
+  const result = await hardwareBridgeService.syncZkTecoBiometricPunches();
   return res.status(200).json({ success: true, data: result });
 });
 

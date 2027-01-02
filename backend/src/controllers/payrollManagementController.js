@@ -33,6 +33,9 @@ const {
   ApiError,
 } = require('../utils/ApiError');
 
+const { loadPayDetails, missingBankFields } = require('../services/payrollFilesService');
+const { epfContributionWages, epfWageCeilingForPeriod } = require('../services/payrollStatutoryService');
+
 const PAYROLL_MANAGEMENT_ROLES = [
   'MASTER',
   'OWNER',
@@ -96,7 +99,6 @@ function requirePayrollManagementAccess(
 // Indian statutory parameters used for derived-employer-liability estimates and
 // cap-violation checks. Employee deduction ACTUALS always come from Payslip rows;
 // these constants only drive (a) employer-side estimates and (b) ceiling checks.
-const EPF_WAGE_CEILING_PAISE = 1500000; // ₹15,000
 const ESI_WAGE_CEILING_PAISE = 2100000; // ₹21,000
 const EPF_EMPLOYER_RATE = 0.12;
 const ESI_EMPLOYER_RATE = 0.0325;
@@ -142,11 +144,14 @@ function aggregateStatutoryFromPayslips(payslips) {
     if (Number.isFinite(deductions.totalDeductionPaise)) totalDeductionPaise += deductions.totalDeductionPaise;
 
     // Employer-side liabilities are ESTIMATES on capped gross (no employer-contribution
-    // ledger exists). EPF employer matches 12% up to the ₹15,000 wage ceiling; ESI
+    // ledger exists). EPF employer matches 12% on basic pay up to that month's wage ceiling; ESI
     // employer 3.25% applies only when gross is within the ₹21,000 coverage ceiling.
     if (Number.isFinite(gross) && gross >= 0) {
-      employerEpfPaise += Math.round(Math.min(gross, EPF_WAGE_CEILING_PAISE) * EPF_EMPLOYER_RATE);
-      if (gross <= ESI_WAGE_CEILING_PAISE) {
+      // Only people who pay provident fund have an employer share.
+      if (deductions.providentFundPaise > 0) {
+        employerEpfPaise += Math.round(epfContributionWages(ps.earnings?.basicPayPaise ?? gross, ps.periodKey) * EPF_EMPLOYER_RATE);
+      }
+      if (deductions.employeeStateInsurancePaise > 0) {
         employerEsiPaise += Math.round(gross * ESI_EMPLOYER_RATE);
       }
     }
@@ -172,7 +177,7 @@ function aggregateStatutoryFromPayslips(payslips) {
     employerEpfPaise,
     employerEsiPaise,
     employerLiabilitiesPaise: employerEpfPaise + employerEsiPaise,
-    employerLiabilityBasis: 'ESTIMATED (12% EPF on capped ₹15k + 3.25% ESI on ≤₹21k gross; no employer-contribution ledger)',
+    employerLiabilityBasis: 'ESTIMATED (12% provident fund on basic pay up to the wage ceiling and 3.25% ESI on gross, for the people who pay them)',
   };
 }
 
@@ -945,16 +950,22 @@ const getPayrollPayments = asyncHandler(
     }
     payslips = Array.isArray(payslips) ? payslips : [];
 
-    const paymentItems = payslips.map((p, idx) => ({
-      itemId: `PMT-${idx + 1}`,
-      employeeUserId: p.employeeUserId,
-      amountPaise: p.netPayPaise,
-      currency: 'INR',
-      bankAccountMasked: '••••' + String(1000 + idx * 17).slice(-4),
-      ifscCode: 'HDFC0001234',
-      paymentMode: 'NEFT',
-      status: payrollRun.status === 'PAID' ? 'SETTLED' : 'READY',
-    }));
+    const payDetails = await loadPayDetails(request.auth.organisationId, payslips.map((p) => p.employeeUserId));
+    const paymentItems = payslips.map((p, idx) => {
+      const details = payDetails.get(p.employeeUserId) || {};
+      const missing = missingBankFields(details);
+      const isBank = details.paymentMethod !== 'CASH' && details.paymentMethod !== 'CHEQUE';
+      return {
+        itemId: `PMT-${idx + 1}`,
+        employeeUserId: p.employeeUserId,
+        amountPaise: p.netPayPaise,
+        currency: 'INR',
+        bankAccountMasked: isBank ? (details.accountNumberMasked || null) : null,
+        ifscCode: isBank ? (details.ifsc || null) : null,
+        paymentMode: isBank ? 'NEFT' : details.paymentMethod,
+        status: payrollRun.status === 'PAID' ? 'SETTLED' : (isBank && missing.length ? 'BANK_DETAILS_MISSING' : 'READY'),
+      };
+    });
 
     return response.status(200).json({
       success: true,
@@ -1078,7 +1089,7 @@ const getPayrollCompliance = asyncHandler(
         status: schemeStatus(epfApplied),
         employeeRatePct: 12,
         employerRatePct: 12,
-        wageCeilingPaise: EPF_WAGE_CEILING_PAISE, // ₹15,000
+        wageCeilingPaise: epfWageCeilingForPeriod(new Date().toISOString().slice(0, 7)),
         actualEmployeeDeductionPaise: statutory.epfEmployeePaise ?? null,
         estimatedEmployerContributionPaise: statutory.employerEpfPaise ?? null,
       },
@@ -1235,12 +1246,11 @@ const getPayrollIntegrity = asyncHandler(
         const pf = ps.deductions?.providentFundPaise;
         if (intPaise(gross) && intPaise(pf)) {
           evaluatedCount++;
-          const maxPf = Math.round(Math.min(gross, EPF_WAGE_CEILING_PAISE) * 0.12);
-          // Allow a small rounding tolerance of 1 paise per unit.
-          if (pf > maxPf + 1) violations++;
+          const maxPf = Math.round(epfContributionWages(gross, ps.periodKey) * 0.12);
+          if (pf > maxPf + 100) violations++; // filed in whole rupees
         }
       }
-      checks.push({ id: 'CHK-09', name: 'EPF / ESI Statutory Caps', status: evaluatedCount === 0 ? 'UNAVAILABLE' : (violations === 0 ? 'PASS' : 'FAIL'), passed: evaluatedCount > 0 && violations === 0, evaluated: evaluatedCount > 0, detail: evaluatedCount === 0 ? 'No payslips with EPF deductions to verify.' : (violations === 0 ? `EPF within statutory ₹15,000 wage ceiling across ${evaluatedCount} payslip(s).` : `${violations} payslip(s) deduct EPF above the statutory ceiling.`) });
+      checks.push({ id: 'CHK-09', name: 'EPF / ESI Statutory Caps', status: evaluatedCount === 0 ? 'UNAVAILABLE' : (violations === 0 ? 'PASS' : 'FAIL'), passed: evaluatedCount > 0 && violations === 0, evaluated: evaluatedCount > 0, detail: evaluatedCount === 0 ? 'No payslips with EPF deductions to verify.' : (violations === 0 ? `Provident fund is within the legal wage ceiling across ${evaluatedCount} payslip(s).` : `${violations} payslip(s) deduct EPF above the statutory ceiling.`) });
     }
 
     // CHK-10 Audit Trail Completeness — real count of payroll audit events.

@@ -1,6 +1,7 @@
 'use strict';
 
 const { LoanAdvanceService } = require('../services/loanAdvanceService');
+const { loadPayDetails, statutorySuggestion } = require('../services/payrollFilesService');
 const {
   PayrollRun,
 } = require('../models/PayrollRun');
@@ -1130,13 +1131,15 @@ const getPayslipSuggestion = asyncHandler(async (request, response) => {
   const { organisationId } = request.auth;
   const payrollRun = await findManagedDraftPayrollRun(request, normalizePayrollRunId(request.params.payrollRunId));
   const employeeUserId = normalizeEmployeeUserId(request.params.employeeUserId);
-  const [last, loans] = await Promise.all([
+  const [last, loans, payDetails] = await Promise.all([
     Payslip.findOne({ organisationId, employeeUserId, payrollRunId: { $ne: payrollRun.payrollRunId }, status: { $ne: 'VOIDED' } })
       .sort({ periodKey: -1, createdAt: -1 })
       .select('periodKey earnings deductions')
       .lean(),
     LoanAdvanceService.listDueRecoveries({ organisationId, employeeUserIds: [employeeUserId], periodKey: payrollRun.periodKey }),
+    loadPayDetails(organisationId, [employeeUserId]),
   ]);
+  const details = payDetails.get(employeeUserId) || {};
   const pick = (source, fields) => Object.fromEntries(fields.map((field) => [field, source?.[field] || 0]));
   return response.status(200).json({
     success: true,
@@ -1145,9 +1148,11 @@ const getPayslipSuggestion = asyncHandler(async (request, response) => {
       earnings: pick(last?.earnings, ['basicPayPaise', 'houseRentAllowancePaise', 'otherAllowancePaise']),
       deductions: {
         ...pick(last?.deductions, ['providentFundPaise', 'employeeStateInsurancePaise', 'professionalTaxPaise', 'incomeTaxPaise']),
+        ...statutorySuggestion({ details, earnings: last?.earnings, periodKey: payrollRun.periodKey }),
         loanAdvanceDeductionPaise: loans.reduce((sum, loan) => sum + loan.duePaise, 0),
       },
       loans,
+      statutory: { epf: Boolean(details.epfApplicable), esi: Boolean(details.esiApplicable) },
     },
   });
 });

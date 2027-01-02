@@ -109,8 +109,9 @@ function createMaintenanceMiddleware(manager = maintenanceManager) {
       return next();
     }
 
-    // 2. Auth login endpoints must remain accessible so operators can sign in
-    if (path.includes('/auth/login') || path.includes('/auth/refresh') || path.includes('/auth/mfa')) {
+    // 2. Auth login endpoints must remain accessible so operators can sign in,
+    //    and the switch itself (Master and Owner only) so it can be turned off again.
+    if (path.includes('/auth/login') || path.includes('/auth/refresh') || path.includes('/auth/mfa') || path.includes('/auth/step-up') || path.endsWith('/system/maintenance')) {
       return next();
     }
 

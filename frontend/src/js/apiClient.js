@@ -4,6 +4,7 @@
 // Automatic Mutation Invalidation, Stale Request Cancellation & Zero-Lag Transport.
 // =============================================================================
 
+import { isServerUnavailable } from "./utils/serverWake.js";
 import { state } from "./state.js";
 
 // Always use the same-origin proxy. The dev frontend server forwards /api/* to
@@ -870,8 +871,6 @@ export async function refreshAuthenticatedSession() {
       const payload = await readResponsePayload(response);
 
       if (!response.ok) {
-        clearAllAuthTokens();
-        setSessionState(SessionState.EXPIRED);
         throw createApiError(response, payload);
       }
 
@@ -885,8 +884,13 @@ export async function refreshAuthenticatedSession() {
       setSessionState(SessionState.AUTHENTICATED);
       return payload;
     } catch (err) {
-      clearAllAuthTokens();
-      setSessionState(SessionState.EXPIRED);
+      // A server that did not answer has not refused the session, so keep it.
+      if (isServerUnavailable(err)) {
+        setSessionState(SessionState.AUTHENTICATED);
+      } else {
+        clearAllAuthTokens();
+        setSessionState(SessionState.EXPIRED);
+      }
       throw err;
     } finally {
       singleFlightRefreshPromise = null;
@@ -1012,6 +1016,7 @@ export async function requestJson(
           timeoutMs,
         });
       } catch (refreshErr) {
+        if (isServerUnavailable(refreshErr)) throw refreshErr;
         throw new ApiClientError({
           status: 401,
           code: "AUTH_SESSION_INVALID",
@@ -1144,10 +1149,11 @@ export function apiJson(method, path, options = {}) {
   return requestJson(method, path, options);
 }
 
-export async function apiBlob(path, { signal, headers = {} } = {}) {
+export async function apiBlob(path, { signal, headers = {}, timeoutMs, allowStepUpRetry = true } = {}) {
   const response = await performRequest(path, {
     method: "GET",
     signal,
+    timeoutMs,
     headers: {
       Accept: "application/pdf, application/vnd.openxmlformats-officedocument.spreadsheetml.sheet, application/octet-stream, */*",
       ...headers,
@@ -1156,6 +1162,15 @@ export async function apiBlob(path, { signal, headers = {} } = {}) {
 
   if (!response.ok) {
     const payload = await readResponsePayload(response);
+    if (
+      response.status === 403 &&
+      payload?.error?.code === "STEP_UP_AUTHENTICATION_REQUIRED" &&
+      allowStepUpRetry &&
+      typeof stepUpAuthenticationHandler === "function"
+    ) {
+      await stepUpAuthenticationHandler();
+      return apiBlob(path, { signal, headers, timeoutMs, allowStepUpRetry: false });
+    }
     throw createApiError(response, payload);
   }
 
