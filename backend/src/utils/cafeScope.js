@@ -54,9 +54,15 @@ function resolveEffectiveCafeScope(request) {
       deviceContext?.boundCafeId ||
       request.auth.operatorSession?.cafeId ||
       request.auth.effectiveCafeId ||
-      request.headers?.['x-cafe-id'] ||
       ''
     ).trim().toUpperCase();
+
+    // The caller writes the x-cafe-id header, so it may only name a café they belong to.
+    if (!boundCafe) {
+      assertCafeHeaderAllowed(request);
+      const named = String(request.headers?.['x-cafe-id'] || '').trim().toUpperCase();
+      boundCafe = named === 'ALL' ? '' : named;
+    }
 
     // If no explicit hardware device or operator session binding is active:
     if (!boundCafe) {
@@ -331,7 +337,28 @@ async function resolveSingleCafeId(request, explicitCafeId) {
   throw new ApiError(400, 'CAFE_ID_REQUIRED', 'Choose a café first.');
 }
 
+/**
+ * Refuses an x-cafe-id header that names a café the signed-in person does not
+ * belong to. Masters govern every café.
+ */
+function assertCafeHeaderAllowed(request) {
+  const named = String(request.headers?.['x-cafe-id'] || '').trim().toUpperCase();
+  const auth = request.auth || {};
+  if (!named || named === 'ALL' || auth.role === 'MASTER') return;
+  const own = [auth.primaryCafeId, ...(Array.isArray(auth.assignedCafeIds) ? auth.assignedCafeIds : [])]
+    .filter(Boolean)
+    .map((cafeId) => String(cafeId).trim().toUpperCase());
+  if (!own.includes(named)) {
+    throw new ApiError(
+      403,
+      'CROSS_CAFE_RESOURCE_DENIED',
+      'Cross-café access is denied. You are not authorized for the requested café.'
+    );
+  }
+}
+
 module.exports = {
+  assertCafeHeaderAllowed,
   resolveEffectiveCafeScope,
   resolveSingleCafeId,
   assertResourceCafeOwnership,
