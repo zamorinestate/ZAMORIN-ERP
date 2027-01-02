@@ -38,6 +38,52 @@ const STATUTORY_CONFIG = {
   },
 };
 
+// The provident fund wage ceiling went from Rs 15,000 to Rs 25,000 a month on
+// 17 September 2026 (S.O. 5109(E), Code on Social Security, 2020).
+const EPF_REVISED_CEILING = {
+  EFFECTIVE_FROM: '2026-09-17',
+  WAGE_CEILING_PAISA: 2500000,
+  EPS_MAX_CONTRIBUTION_PAISA: 208300,
+};
+
+/** The wage ceiling for a whole month (YYYY-MM). September 2026 reports the higher one. */
+function epfWageCeilingForPeriod(periodKey) {
+  return String(periodKey || '') >= EPF_REVISED_CEILING.EFFECTIVE_FROM.slice(0, 7)
+    ? EPF_REVISED_CEILING.WAGE_CEILING_PAISA
+    : STATUTORY_CONFIG.EPF.WAGE_CEILING_PAISA;
+}
+
+/**
+ * Wages on which provident fund is due in a month. September 2026 is split on a
+ * 30-day basis: 16 days under the old ceiling and 14 days under the new one.
+ */
+function epfContributionWages(wagesPaise, periodKey) {
+  const wages = Math.max(0, Math.round(Number(wagesPaise || 0)));
+  if (periodKey === '2026-09') {
+    return Math.round(
+      (Math.min(wages, STATUTORY_CONFIG.EPF.WAGE_CEILING_PAISA) * 16 +
+        Math.min(wages, EPF_REVISED_CEILING.WAGE_CEILING_PAISA) * 14) / 30
+    );
+  }
+  return Math.min(wages, epfWageCeilingForPeriod(periodKey));
+}
+
+/** Monthly provident fund shares in whole rupees, as they are filed. */
+function epfMonthlyShares({ wagesPaise, periodKey, ageYears = null }) {
+  const wagesRupees = Math.round(epfContributionWages(wagesPaise, periodKey) / 100);
+  const inPension = ageYears === null || ageYears < STATUTORY_CONFIG.EPF.EPS_MAX_AGE;
+  const employeeRupees = Math.round(wagesRupees * STATUTORY_CONFIG.EPF.EMPLOYEE_RATE);
+  const pensionWagesRupees = inPension ? wagesRupees : 0;
+  const pensionRupees = Math.round(pensionWagesRupees * STATUTORY_CONFIG.EPF.EMPLOYER_EPS_RATE);
+  return {
+    wagesRupees,
+    pensionWagesRupees,
+    employeeRupees,
+    pensionRupees,
+    employerProvidentRupees: employeeRupees - pensionRupees,
+  };
+}
+
 const EPF_WAGE_CEILING_PAISA = STATUTORY_CONFIG.EPF.WAGE_CEILING_PAISA;
 const ESI_WAGE_CEILING_PAISA = STATUTORY_CONFIG.ESI.STANDARD_WAGE_CEILING_PAISA;
 
@@ -60,16 +106,18 @@ async function resolveStatutoryRule(ruleType, { jurisdiction = 'ALL_INDIA', effe
 
   // Fallback to baseline frozen statutory configurations (100% backward compatible)
   if (ruleType === 'EPF') {
+    const revised = new Date(effectiveDate || Date.now()) >= new Date(`${EPF_REVISED_CEILING.EFFECTIVE_FROM}T00:00:00+05:30`);
+    const limits = revised ? EPF_REVISED_CEILING : STATUTORY_CONFIG.EPF;
     return {
       ruleType: 'EPF',
       jurisdiction: 'ALL_INDIA',
       employeeRate: STATUTORY_CONFIG.EPF.EMPLOYEE_RATE,
       employerRate: STATUTORY_CONFIG.EPF.EMPLOYER_PF_RATE + STATUTORY_CONFIG.EPF.EMPLOYER_EPS_RATE,
-      wageCeilingPaise: STATUTORY_CONFIG.EPF.WAGE_CEILING_PAISA,
+      wageCeilingPaise: limits.WAGE_CEILING_PAISA,
       configuration: {
         employerPfRate: STATUTORY_CONFIG.EPF.EMPLOYER_PF_RATE,
         employerEpsRate: STATUTORY_CONFIG.EPF.EMPLOYER_EPS_RATE,
-        epsMaxContributionPaise: STATUTORY_CONFIG.EPF.EPS_MAX_CONTRIBUTION_PAISA,
+        epsMaxContributionPaise: limits.EPS_MAX_CONTRIBUTION_PAISA,
         epsMaxAge: STATUTORY_CONFIG.EPF.EPS_MAX_AGE,
       },
     };
@@ -582,10 +630,11 @@ async function renderZamorinCorporatePayslipPdf(payslipData, cafeBranding = {}) 
   const netInWords = p.netPayableInWords || numberToIndianRupeeWords(Math.round(netPay * 100));
 
   // Masked sensitive details
-  const maskedAcc = maskAccountNumber(p.bankAccountNumber || '123456789012');
-  const ifsc = p.bankIfscCode || 'HDFC0001234';
-  const maskedPan = maskPanNumber(p.panNumber || 'ABCDE1234F');
-  const uan = p.uanNumber || '100987654321';
+  const notOnFile = 'Not on file';
+  const maskedAcc = p.bankAccountNumber ? maskAccountNumber(p.bankAccountNumber) : notOnFile;
+  const ifsc = p.bankIfscCode || notOnFile;
+  const maskedPan = p.panNumber ? maskPanNumber(p.panNumber) : notOnFile;
+  const uan = p.uanNumber || notOnFile;
 
   function escapePdf(str) {
     return String(str ?? '').replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)');
@@ -748,7 +797,7 @@ function generateBankDisbursementSchedule({ payrollRunId, cafeId, paymentRecords
       beneficiaryName: String(rec.employeeName || rec.beneficiaryName || 'Employee').trim().toUpperCase(),
       employeeId: rec.employeeNumber || rec.employeeId || `EMP-${idx + 1}`,
       accountNumber: String(rec.bankAccountNumber || rec.accountNumber || '').trim(),
-      ifscCode: String(rec.bankIfscCode || rec.ifscCode || 'HDFC0001234').trim().toUpperCase(),
+      ifscCode: String(rec.bankIfscCode || rec.ifscCode || '').trim().toUpperCase(),
       amountInRupees: amountRupees,
       amountPaisa,
       paymentMethod: Number(amountRupees) >= 200000 ? 'RTGS' : 'NEFT',
@@ -835,5 +884,8 @@ module.exports = {
   maskPanNumber,
   renderZamorinCorporatePayslipPdf,
   generateBankDisbursementSchedule,
+  epfWageCeilingForPeriod,
+  epfContributionWages,
+  epfMonthlyShares,
   getStatutoryTdsFormMapping,
 };

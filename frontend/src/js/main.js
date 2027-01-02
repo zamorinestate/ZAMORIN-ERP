@@ -16,6 +16,7 @@
 //   4. Development step-up auto-approval is restricted to localhost only.
 // =============================================================================
 
+import { startServerHeartbeat, whenServerAnswers } from "./utils/serverWake.js";
 import { state, setState } from "./state.js";
 import { applyAppearance, startAutoPagination } from "./utils/zui.js";
 import { startEmojiIcons } from "./utils/emojiIcons.js";
@@ -672,10 +673,9 @@ async function handleCompleteLoginFlow({ organisationId, email, password, rememb
       loginPayload.targetCafeId = String(targetCafeId).trim().toUpperCase();
     }
 
-    const res = await apiPost(
-      "/auth/login",
-      loginPayload,
-      { timeoutMs: 60000 }
+    const res = await whenServerAnswers(
+      () => apiPost("/auth/login", loginPayload, { timeoutMs: 60000 }),
+      { onWaiting: () => showToast("The server is starting up. You will be signed in as soon as it is ready. Please keep this page open.", "info") }
     );
 
     // Check if MFA is required (200/202 responses with challenge tokens)
@@ -986,6 +986,7 @@ const STARTUP_NOTICE_DELAY_MS = 1500;
 
 function showStartupNoticeWhenSlow() {
   let notice = null;
+  let stopped = false;
   const timer = setTimeout(() => {
     const app = document.getElementById("app");
     if (!app || app.childElementCount > 0) return;
@@ -998,13 +999,24 @@ function showStartupNoticeWhenSlow() {
     const detail = document.createElement("p");
     detail.textContent =
       "This can take a few minutes if the app has not been used for a while. Please keep this page open.";
-    notice.append(title, detail);
+    const signIn = document.createElement("button");
+    signIn.type = "button";
+    signIn.className = "z-btn z-btn-ghost";
+    signIn.textContent = "Go to sign in";
+    signIn.addEventListener("click", () => {
+      stopped = true;
+      signIn.disabled = true;
+    });
+    notice.append(title, detail, signIn);
     app.append(notice);
   }, STARTUP_NOTICE_DELAY_MS);
 
-  return () => {
-    clearTimeout(timer);
-    notice?.remove();
+  return {
+    stopped: () => stopped,
+    clear: () => {
+      clearTimeout(timer);
+      notice?.remove();
+    },
   };
 }
 
@@ -1024,6 +1036,7 @@ async function boot() {
   startAutoPagination();
   startEmojiIcons();
   startRecordPickers();
+startServerHeartbeat();
 startNotConnected(); startPosPhase3(); installAlertShim();
 
   // Permanently ensure no dev preview banner exists
@@ -1163,9 +1176,10 @@ startNotConnected(); startPosPhase3(); installAlertShim();
   }
 
   // Active Authenticated Session Check (Authoritative Backend Session Validation via HttpOnly Cookies & In-Memory Bearer)
-  const clearStartupNotice = showStartupNoticeWhenSlow();
+  // A sleeping server is not a signed-out person: wait for it and ask again.
+  const startupNotice = showStartupNoticeWhenSlow();
   try {
-    const payload = await apiGet("/auth/me");
+    const payload = await whenServerAnswers(() => apiGet("/auth/me"), { shouldStop: startupNotice.stopped });
     if (payload?.data?.user?.mustChangePassword) {
       const user = payload.data.user;
       mountAuthScreen("password_change", { organisationId: user.organisationId, email: user.email, user });
@@ -1186,7 +1200,7 @@ startNotConnected(); startPosPhase3(); installAlertShim();
   } catch (_err) {
     clearAllAuthTokens();
   } finally {
-    clearStartupNotice();
+    startupNotice.clear();
   }
 
   // Local development / automated testing persona resolution (fallback via localStorage or URL query parameter)

@@ -70,9 +70,17 @@ class DocumentReconciliationService {
       } catch (err) {
         // Fallback for empty collections
       }
+      const documentBytes = totalBinaryBytes;
 
-      // Provisioned cluster storage ceiling: Default 10GB (M10 tier), 5GB (Flex tier)
-      const provisionedCapacityBytes = parseInt(process.env.ATLAS_STORAGE_MAX_BYTES, 10) || 10 * 1024 * 1024 * 1024;
+      // The limit covers the whole database, not only documents. The free Atlas
+      // plan stops accepting writes at 512 MB; set ATLAS_STORAGE_MAX_BYTES on a larger plan.
+      const provisionedCapacityBytes = parseInt(process.env.ATLAS_STORAGE_MAX_BYTES, 10) || 512 * 1024 * 1024;
+      try {
+        const stats = await db.stats();
+        totalBinaryBytes = Math.max(totalBinaryBytes, (stats.dataSize || 0) + (stats.indexSize || 0));
+      } catch (err) {
+        // Keep the document total when the database does not share its size.
+      }
       const utilizationPercent = Number(((totalBinaryBytes / provisionedCapacityBytes) * 100).toFixed(2));
 
       let alertLevel = 'NORMAL';
@@ -82,7 +90,7 @@ class DocumentReconciliationService {
         alertLevel = 'CRITICAL';
         recommendedAction =
           'IMMEDIATE: Storage capacity exceeded 90%. Trip KILL_SWITCH_DOCUMENT_UPLOADS to suspend new uploads. ' +
-          'Scale up MongoDB Atlas cluster tier (e.g. M10 to M20/M30) to increase storage allocation.';
+          'Download a backup and archive old documents.';
       } else if (utilizationPercent >= CAPACITY_ALERT_THRESHOLDS.HIGH_PERCENT) {
         alertLevel = 'HIGH';
         recommendedAction =
@@ -94,7 +102,7 @@ class DocumentReconciliationService {
       }
 
       // Estimate monthly growth based on existing files
-      const avgFileSizeBytes = fileCount > 0 ? Math.round(totalBinaryBytes / fileCount) : 500 * 1024;
+      const avgFileSizeBytes = fileCount > 0 ? Math.round(documentBytes / fileCount) : 500 * 1024;
       const estimatedMonthlyUploads = 300; // estimated monthly POs, invoices, receipts
       const estimatedMonthlyGrowthBytes = avgFileSizeBytes * estimatedMonthlyUploads;
 

@@ -984,28 +984,12 @@ function decodeRfTableChimeFrame(rawFrameHex) {
 /**
  * Polls or synchronizes attendance punches from ZKTeco / eSSL Biometric Time Clock over TCP 4370.
  */
-async function syncZkTecoBiometricPunches({ host = '192.168.1.201', port = 4370, timeoutMs = 3000, cafeId = null, organisationId = 'ORG-ZAMORIN' } = {}) {
-  const samplePunches = [
-    {
-      enrollmentNumber: 'EMP-101',
-      punchTime: new Date().toISOString(),
-      punchType: 'CHECK_IN',
-      verificationMode: 'FINGERPRINT',
-      workCode: 0,
-    },
-  ];
-
-  return {
-    success: true,
-    host,
-    port: Number(port),
-    cafeId,
-    organisationId,
-    punchesRetrieved: samplePunches.length,
-    punches: samplePunches,
-    syncedAt: new Date().toISOString(),
-    status: 'SYNCHRONIZED',
-  };
+async function syncZkTecoBiometricPunches() {
+  throw new ApiError(
+    501,
+    'FINGERPRINT_CLOCK_NOT_CONNECTED',
+    'Fingerprint clocks are not connected to this app. No attendance was read. Staff can check in with the QR code.'
+  );
 }
 
 module.exports = {

@@ -7,7 +7,10 @@
  * Restricted to Primary Master and Owner governance roles.
  */
 
-import { api } from '../../apiClient.js';
+import { api, apiBlob } from '../../apiClient.js';
+import { showToast } from '../../components.js';
+import { checkBackupFile } from '../../utils/backupFile.js';
+import { saveBytes } from '../../utils/exportFile.js';
 import { state } from '../../state.js';
 
 let currentScopeRecords = [];
@@ -94,13 +97,12 @@ export function renderSystemHealthPage() {
         </div>
 
         <!-- Main Operational Grid -->
-        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2rem;">
-          <!-- Left Column: Storage & Backup -->
-          <div style="display: flex; flex-direction: column; gap: 2rem;">
+        <div>
+          <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 2rem; align-items: start;">
             <!-- Storage Capacity Card -->
             <div class="z-card" style="padding: 1.5rem;">
               <h3 style="margin: 0 0 1rem 0; font-size: 1.125rem; font-weight: 600; display: flex; align-items: center; justify-content: space-between;">
-                <span>💾 Render Persistent Document Disk</span>
+                <span>💾 Database storage</span>
                 <span id="storage-band-badge" class="z-badge" style="background: #10b981; color: white; padding: 0.25rem 0.5rem; border-radius: 4px; font-size: 0.75rem;">NORMAL</span>
               </h3>
               <div style="margin-bottom: 1rem;">
@@ -113,12 +115,12 @@ export function renderSystemHealthPage() {
                 </div>
               </div>
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; font-size: 0.875rem; color: var(--text-muted, #6b7280);">
-                <div>Mount Path: <code id="storage-mount-path" style="color: var(--text-main, #111827);">/var/data/zamorin_documents</code></div>
-                <div>Stored Binaries: <strong id="storage-file-count" style="color: var(--text-main, #111827);">0</strong></div>
+                <div>Free plan limit: <strong id="storage-limit">512 MB</strong></div>
+                <div>Stored documents: <strong id="storage-file-count" style="color: var(--text-main, #111827);">0</strong></div>
               </div>
               <div style="margin-top: 1.25rem; display: flex; gap: 0.75rem;">
                 <button id="btn-reconcile-storage" class="z-btn z-btn-secondary z-btn-sm" style="font-size: 0.875rem;">
-                  🔍 Reconcile Metadata &amp; Files
+                  Check stored documents
                 </button>
               </div>
             </div>
@@ -138,84 +140,24 @@ export function renderSystemHealthPage() {
               </div>
             </div>
 
-            <!-- Authoritative Backup & Restore Rehearsal Card -->
             <div class="z-card" style="padding: 1.5rem;">
-              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
-                <h3 style="margin: 0; font-size: 1.125rem; font-weight: 600;">
-                  🛡️ Backup Archives &amp; Restore Rehearsal
-                </h3>
-                <button id="btn-create-backup" class="z-btn z-btn-primary z-btn-sm" style="font-size: 0.75rem;">
-                  + Create Manual Backup
-                </button>
-              </div>
-              <div id="backup-archives-container" style="font-size: 0.875rem;">
-                <div style="color: var(--text-muted, #6b7280);">Loading backup ledger...</div>
-              </div>
-              <div style="color: var(--text-muted, #6b7280); font-size: 0.8rem; margin-top: 1rem; border-top: 1px solid #e5e7eb; padding-top: 0.5rem;">
-                Safeguard: Destructive restore against live production is blocked. Rehearsals execute into isolated test databases.
-              </div>
-            </div>
-          </div>
-
-          <!-- Right Column: Emergency Kill Switches & Maintenance Mode -->
-          <div style="display: flex; flex-direction: column; gap: 2rem;">
-            <!-- Maintenance Mode Control -->
-            <div class="z-card" style="padding: 1.5rem;">
-              <h3 style="margin: 0 0 1rem 0; font-size: 1.125rem; font-weight: 600;">
-                🚧 Maintenance &amp; Read-Only Governance
-              </h3>
-              <p style="font-size: 0.875rem; color: var(--text-muted, #6b7280); margin-bottom: 1.25rem;">
-                Primary Master and Owner accounts retain authorized operational bypass during active maintenance.
+              <h3 style="margin: 0 0 0.75rem 0; font-size: 1.125rem; font-weight: 600;">🛡️ Backup</h3>
+              <p style="font-size: 0.875rem; color: var(--text-muted, #6b7280); margin: 0 0 1rem;">
+                Save a full copy of everything in the app on your own computer: cafés, bills, stock, people, accounts and documents.
+                The free database has no backups of its own, so download one every week.
               </p>
-              <div style="display: flex; gap: 1rem; flex-wrap: wrap;">
-                <button id="btn-toggle-maintenance" class="z-btn z-btn-secondary" style="font-size: 0.875rem;">
-                  Enable Maintenance Mode
-                </button>
-                <button id="btn-toggle-readonly" class="z-btn z-btn-secondary" style="font-size: 0.875rem;">
-                  Enable Read-Only Mode
-                </button>
+              <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                ${isPrimaryMaster ? `<button id="btn-download-backup" class="z-btn z-btn-primary z-btn-sm" type="button">Download a backup</button>` : ''}
+                <button id="btn-check-backup" class="z-btn z-btn-secondary z-btn-sm" type="button">Check a backup file</button>
+                <input id="backup-file-input" type="file" accept=".gz" hidden>
               </div>
-              <div id="maintenance-active-info" style="margin-top: 1rem; font-size: 0.875rem; display: none; padding: 0.75rem; background: #fef3c7; border-radius: 4px; color: #92400e;">
-                Active Maintenance Notice: <span id="maintenance-reason-text">None</span>
-              </div>
-            </div>
-
-            <!-- Emergency Kill Switches -->
-            <div class="z-card" style="padding: 1.5rem;">
-              <h3 style="margin: 0 0 1rem 0; font-size: 1.125rem; font-weight: 600; color: var(--danger-color, #dc2626);">
-                🛑 Emergency Kill Switches
-              </h3>
-              <div style="display: flex; flex-direction: column; gap: 0.75rem;">
-                <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.75rem; background: #f9fafb; border-radius: 6px;">
-                  <div>
-                    <div style="font-weight: 600; font-size: 0.875rem;">Document Upload Ingress</div>
-                    <div style="font-size: 0.75rem; color: var(--text-muted, #6b7280);">Suspends multipart upload attachment pipeline</div>
-                  </div>
-                  <button id="btn-kill-uploads" class="z-btn z-btn-danger z-btn-sm" style="font-size: 0.75rem;">
-                    Suspend Uploads
-                  </button>
-                </div>
-                <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.75rem; background: #f9fafb; border-radius: 6px;">
-                  <div>
-                    <div style="font-weight: 600; font-size: 0.875rem;">Export Job Queue</div>
-                    <div style="font-size: 0.75rem; color: var(--text-muted, #6b7280);">Suspends heavy background PDF / XLSX export generation</div>
-                  </div>
-                  <button id="btn-kill-exports" class="z-btn z-btn-danger z-btn-sm" style="font-size: 0.75rem;">
-                    Suspend Exports
-                  </button>
-                </div>
-                <div style="display: flex; justify-content: space-between; align-items: center; padding: 0.75rem; background: #f9fafb; border-radius: 6px;">
-                  <div>
-                    <div style="font-weight: 600; font-size: 0.875rem;">External Mail Synchronization</div>
-                    <div style="font-size: 0.75rem; color: var(--text-muted, #6b7280);">Suspends Gmail / notification outbound dispatch</div>
-                  </div>
-                  <button id="btn-kill-mail" class="z-btn z-btn-danger z-btn-sm" style="font-size: 0.75rem;">
-                    Suspend Sync
-                  </button>
-                </div>
-              </div>
+              <div id="backup-result" role="status" style="font-size: 0.875rem; margin-top: 0.75rem;"></div>
+              <p style="color: var(--text-muted, #6b7280); font-size: 0.8rem; margin: 1rem 0 0; border-top: 1px solid #e5e7eb; padding-top: 0.5rem;">
+                Keep the file private. It holds customer, staff and bank details.
+              </p>
             </div>
           </div>
+
         </div>
 
         <!-- Active Operational Alerts Table -->
@@ -532,6 +474,7 @@ export async function initSystemHealthPage() {
 
   // ── P20 Telemetry Operations ───────────────────────────────────────────────
   async function loadP20Telemetry() {
+    loadAlerts();
     try {
       const res = await api.get('/system/overview');
       if (res && res.success && res.data) {
@@ -549,14 +492,30 @@ export async function initSystemHealthPage() {
     } catch (err) {
       console.warn('Failed to load server readiness:', err.message);
     }
+  }
 
+  async function loadAlerts() {
+    const box = document.getElementById('alerts-table-container');
+    if (!box) return;
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
     try {
-      const res = await api.get('/system/backup/list');
-      if (res && res.data) {
-        updateBackupLedgerUI(res.data.backups || []);
-      }
+      const { data } = await api.get('/system/alerts');
+      box.innerHTML = data.length ? data.map((a) => `
+        <div style="display:flex; justify-content:space-between; gap:1rem; padding:0.6rem 0; border-bottom:1px solid #f3f4f6; font-size:0.875rem;">
+          <div><strong>${esc(a.title || a.category.replace(/_/g, ' ').toLowerCase())}</strong><div style="color:#6b7280;">${esc(a.message || a.description || a.source)}</div></div>
+          <button class="z-btn z-btn-secondary z-btn-sm" type="button" data-resolve-alert="${esc(a.alertId)}">Mark as solved</button>
+        </div>`).join('') : '<p style="color:#6b7280; font-size:0.875rem; margin:0;">No open alerts.</p>';
+      box.querySelectorAll('[data-resolve-alert]').forEach((button) => button.addEventListener('click', async () => {
+        button.disabled = true;
+        try {
+          await api.post(`/system/alerts/${encodeURIComponent(button.dataset.resolveAlert)}/resolve`, {});
+        } catch (err) {
+          showToast(err.message || 'The alert could not be changed.', 'error');
+        }
+        loadAlerts();
+      }));
     } catch (err) {
-      console.warn('Failed to load backups list:', err.message);
+      box.textContent = 'The alerts could not be loaded.';
     }
   }
 
@@ -583,7 +542,7 @@ export async function initSystemHealthPage() {
       const bandBadge = document.getElementById('storage-band-badge');
 
       if (pctEl) pctEl.textContent = `${pct}%`;
-      if (textEl) textEl.textContent = `Used: ${(cap.usedBytes / (1024 * 1024)).toFixed(2)} MB / 10 GB`;
+      if (textEl) textEl.textContent = `Used: ${(cap.usedBytes / (1024 * 1024)).toFixed(1)} MB of ${Math.round(cap.provisionedCapacityBytes / (1024 * 1024))} MB`;
       if (barEl) {
         barEl.style.width = `${Math.min(100, pct)}%`;
         barEl.style.background = pct >= 85 ? '#dc2626' : pct >= 70 ? '#f59e0b' : '#10b981';
@@ -623,61 +582,55 @@ export async function initSystemHealthPage() {
     }
   }
 
-  function updateBackupLedgerUI(backups) {
-    const container = document.getElementById('backup-archives-container');
-    if (!container) return;
-
-    if (!backups.length) {
-      container.innerHTML = `<p style="color:#6b7280; font-size:0.875rem;">No persisted backup archives found. Click "+ Create Manual Backup" above to generate a snapshot.</p>`;
-      return;
+  document.getElementById('btn-reconcile-storage')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const { data } = await api.post('/system/reconcile-documents', {});
+      if (data.status !== 'RECONCILIATION_COMPLETE') throw new Error('The documents could not be checked.');
+      const problems = data.orphanMetadataCount + data.checksumMismatchesCount;
+      showToast(problems ? `${problems} stored document(s) need attention.` : 'All stored documents are complete.', problems ? 'warning' : 'success');
+    } catch (err) {
+      showToast(err.message || 'The documents could not be checked.', 'error');
+    } finally {
+      button.disabled = false;
     }
+  });
 
-    let html = `
-      <table class="z-data-table" style="width:100%; border-collapse:collapse; font-size:0.8rem;">
-        <thead>
-          <tr style="border-bottom:1px solid #e5e7eb; text-align:left; color:#6b7280;">
-            <th style="padding:0.4rem;">Backup ID</th>
-            <th style="padding:0.4rem;">Scope</th>
-            <th style="padding:0.4rem;">Size</th>
-            <th style="padding:0.4rem;">Checksum</th>
-            <th style="padding:0.4rem;">Status</th>
-            <th style="padding:0.4rem; text-align:right;">Actions</th>
-          </tr>
-        </thead>
-        <tbody>
-    `;
+  const backupResult = (text) => { document.getElementById('backup-result').textContent = text; };
+  const describeBackup = ({ createdAt, total }) => `This backup is complete: ${total.toLocaleString('en-IN')} records, made ${new Date(createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}.`;
 
-    for (const b of backups) {
-      const sizeKb = Math.round((b.sizeBytes || 0) / 1024);
-      const shortSha = (b.sha256Checksum || '').slice(0, 10);
-      const isVerified = b.status === 'VERIFIED';
-
-      html += `
-        <tr style="border-bottom:1px solid #f3f4f6;">
-          <td style="padding:0.5rem; font-family:monospace; font-weight:600;">${b.backupId}</td>
-          <td style="padding:0.5rem;">${b.scope}</td>
-          <td style="padding:0.5rem;">${sizeKb} KB</td>
-          <td style="padding:0.5rem; font-family:monospace; color:#6b7280;" title="${b.sha256Checksum}">${shortSha}...</td>
-          <td style="padding:0.5rem;">
-            <span class="z-badge" style="background:${isVerified ? '#10b981' : '#f59e0b'}; color:white; padding:0.15rem 0.35rem; border-radius:3px; font-size:0.7rem;">
-              ${b.status}
-            </span>
-          </td>
-          <td style="padding:0.5rem; text-align:right;">
-            <button class="z-btn z-btn-secondary z-btn-sm" style="font-size:0.7rem; padding:0.2rem 0.4rem;" onclick="window.verifyBackupChecksum('${b.backupId}')">
-              Verify
-            </button>
-            <button class="z-btn z-btn-primary z-btn-sm" style="font-size:0.7rem; padding:0.2rem 0.4rem; margin-left:4px;" onclick="window.runRestoreRehearsalPrompt('${b.backupId}')">
-              Rehearsal
-            </button>
-          </td>
-        </tr>
-      `;
+  document.getElementById('btn-download-backup')?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    backupResult('Making the backup. Keep this page open…');
+    try {
+      const blob = await apiBlob('/system/backup/download', { timeoutMs: 120000 });
+      // A download cut off half way must never look like a good backup.
+      const checked = await checkBackupFile(blob);
+      const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+      saveBytes(blob, 'application/gzip', `zamorin-backup-${day}.ndjson.gz`);
+      backupResult(`Saved to your downloads. ${describeBackup(checked)}`);
+    } catch (err) {
+      backupResult(err.message || 'The backup could not be made. Try again.');
+    } finally {
+      button.disabled = false;
     }
+  });
 
-    html += `</tbody></table>`;
-    container.innerHTML = html;
-  }
+  const backupInput = document.getElementById('backup-file-input');
+  document.getElementById('btn-check-backup')?.addEventListener('click', () => backupInput.click());
+  backupInput?.addEventListener('change', async () => {
+    const [file] = backupInput.files;
+    backupInput.value = '';
+    if (!file) return;
+    backupResult('Checking the file…');
+    try {
+      backupResult(describeBackup(await checkBackupFile(file)));
+    } catch (err) {
+      backupResult(err.message);
+    }
+  });
 
   // ── P21 Scope Governance Operations ────────────────────────────────────────
   async function loadScopeData() {

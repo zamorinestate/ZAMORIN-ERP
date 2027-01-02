@@ -96,8 +96,8 @@ test(
 test(
   'permission seeding creates the four missing employee read rules',
   async () => {
-    const originalFindOne =
-      RolePermission.findOne;
+    const originalFind =
+      RolePermission.find;
     const originalCreate =
       RolePermission.create;
     const originalGenerateId =
@@ -112,48 +112,23 @@ test(
 
     const created = [];
 
-    RolePermission.findOne =
-      async (filter) => {
-        const key =
-          `${filter.role}|${filter.permissionCode}`;
-
-        if (missingKeys.has(key)) {
-          return null;
-        }
-
-        const rule = getRule(
-          filter.role,
-          filter.permissionCode
-        );
-
-        assert.ok(rule);
-
-        return {
-          requiresMfa:
-            Boolean(rule.requiresMfa),
-          requiresStepUpAuthentication:
-            Boolean(
-              rule
-                .requiresStepUpAuthentication
-            ),
-          requiresReason:
-            Boolean(rule.requiresReason),
-          requiresAuditEvent:
-            rule.requiresAuditEvent !== false,
-          requiresReauthentication:
-            Boolean(
-              rule
-                .requiresReauthentication
-            ),
+    RolePermission.find =
+      async () => DEFAULT_PERMISSION_RULES
+        .filter((rule) => !missingKeys.has(`${rule.role}|${rule.permissionCode}`))
+        .map((rule) => ({
+          role: rule.role,
+          permissionCode: rule.permissionCode,
+          requiresMfa: Boolean(rule.requiresMfa),
+          requiresStepUpAuthentication: Boolean(rule.requiresStepUpAuthentication),
+          requiresReason: Boolean(rule.requiresReason),
+          requiresAuditEvent: rule.requiresAuditEvent !== false,
+          requiresReauthentication: Boolean(rule.requiresReauthentication),
           policyVersion: 1,
           updatedBy: 'MU-0001',
           async save() {
-            throw new Error(
-              'An unchanged rule must not be saved.'
-            );
+            throw new Error('An unchanged rule must not be saved.');
           },
-        };
-      };
+        }));
 
     RolePermission.create =
       async (document) => {
@@ -204,8 +179,8 @@ test(
         );
       }
     } finally {
-      RolePermission.findOne =
-        originalFindOne;
+      RolePermission.find =
+        originalFind;
       RolePermission.create =
         originalCreate;
       SequenceCounter.generateId =

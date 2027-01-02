@@ -11,7 +11,7 @@
 const express = require('express');
 const router = express.Router();
 
-const { authenticate } = require('../middleware/authenticate');
+const { authenticate, requireStepUpAuthentication } = require('../middleware/authenticate');
 const { authorize } = require('../middleware/authorize');
 const { operationalAlertService } = require('../services/operationalAlertService');
 const { documentReconciliationService } = require('../services/documentReconciliationService');
@@ -223,6 +223,7 @@ router.post('/backup/drill', async (req, res, next) => {
 
 const { ServerReadinessService } = require('../services/serverReadinessService');
 const { backupRecoveryService } = require('../services/backupRecoveryService');
+const { downloadBackup } = require('../services/backupDownloadService');
 
 /**
  * GET /api/v1/system/readiness
@@ -271,6 +272,35 @@ router.post('/backup/create', async (req, res, next) => {
     });
   } catch (err) {
     next(err);
+  }
+});
+
+/**
+ * GET /api/v1/system/backup/download
+ * Sends a full copy of the database as one file for the Primary Master to keep.
+ */
+router.get('/backup/download', requireStepUpAuthentication, async (req, res, next) => {
+  const day = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
+  try {
+    res.set({
+      'Content-Type': 'application/gzip',
+      'Content-Disposition': `attachment; filename="zamorin-backup-${day}.ndjson.gz"`,
+      'Cache-Control': 'no-store, no-transform',
+    });
+    await downloadBackup({
+      output: res,
+      actor: {
+        userId: req.auth.userId,
+        role: req.auth.role,
+        isPrimaryMaster: Boolean(req.auth.isPrimaryMaster),
+        organisationId: req.auth.organisationId,
+      },
+    });
+  } catch (err) {
+    // Once data is on its way the only honest signal is a broken download.
+    if (res.headersSent) return res.destroy(err);
+    ['Content-Type', 'Content-Disposition'].forEach((h) => res.removeHeader(h));
+    return next(err);
   }
 });
 

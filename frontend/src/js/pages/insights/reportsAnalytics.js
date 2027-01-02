@@ -5,6 +5,7 @@
 // =============================================================================
 import { apiGet, apiPost, apiPatch, apiDelete, apiBlob } from '../../apiClient.js';
 import { showToast, skeleton, openModal, closeModal, renderCafeContextStrip, renderModuleErrorState } from '../../components.js';
+import { exportDomTable } from '../../utils/exportFile.js';
 import { state } from '../../state.js';
 import { ROLES } from '../../navigation.js';
 import { navigate } from '../../router.js';
@@ -6996,11 +6997,15 @@ async function renderExplorerSubtab(root, container) {
   });
 
   // Export triggers
+  const exportDiagnostic = (format) => {
+    const done = exportDomTable(container, { format, title: `Diagnostic ${diagnosticMetric}` });
+    showToast(done ? 'The table was saved.' : 'There is no table here to save.', done ? 'success' : 'info');
+  };
   container.querySelector('#export-diagnostic-pdf-btn')?.addEventListener('click', () => {
-    showToast(`Initiating ZURF PDF diagnostic export for ${diagnosticMetric}...`, 'info');
+    exportDiagnostic('pdf');
   });
   container.querySelector('#export-diagnostic-xlsx-btn')?.addEventListener('click', () => {
-    showToast(`Initiating ZURF XLSX diagnostic export for ${diagnosticMetric}...`, 'info');
+    exportDiagnostic('xlsx');
   });
 }
 
@@ -9144,7 +9149,7 @@ async function renderFavouritesSubtab(root, container) {
     container.querySelectorAll('.btn-open-fav').forEach(btn => {
       btn.addEventListener('click', (e) => {
         const reportId = e.currentTarget.getAttribute('data-id');
-        showToast(`Opening bookmarked report: ${reportId}`, 'info');
+        openExportModal(root, reportId);
       });
     });
 

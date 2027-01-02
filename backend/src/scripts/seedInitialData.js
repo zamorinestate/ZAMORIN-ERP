@@ -641,20 +641,22 @@ async function seedPermissionRules({
   let createdCount = 0;
   let existingCount = 0;
 
+  // One read for all rules: a separate read for each slowed every start.
+  const existingRules = new Map(
+    (await RolePermission.find({
+      organisationId,
+      cafeId: null,
+      isActive: true,
+      archivedAt: null,
+    })).map((rule) => [`${rule.role}|${rule.permissionCode}`, rule])
+  );
+
   for (
     const rule of
     DEFAULT_PERMISSION_RULES
   ) {
-    const existingRule =
-      await RolePermission.findOne({
-        organisationId,
-        role: rule.role,
-        cafeId: null,
-        permissionCode:
-          rule.permissionCode,
-        isActive: true,
-        archivedAt: null,
-      });
+    const existingRule = existingRules
+      .get(`${rule.role}|${rule.permissionCode}`);
 
     if (existingRule) {
       const desiredProperties = {
